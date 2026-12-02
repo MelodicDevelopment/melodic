@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.2.0 (`@melodicdev/components` only)
+
+- `ml-input` exposes two new field tokens: `--ml-input-text-align` (default `start`) and
+  `--ml-input-font-variant-numeric` (default `normal`). Set `--ml-input-text-align: end`
+  and `--ml-input-font-variant-numeric: tabular-nums` to right-align amounts with digits
+  that line up.
+
+Core stays at 4.1.0; the CLI stays at 4.1.1.
+
 ## 4.1.1 (`@melodicdev/cli` only)
 
 - Fixed `melodic add testing` writing a `vitest.config.ts` that could not load

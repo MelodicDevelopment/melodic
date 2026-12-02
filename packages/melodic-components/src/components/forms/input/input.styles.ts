@@ -29,6 +29,8 @@ export const inputStyles = () => css`
 	 * --ml-input-font-family: var(--ml-font-sans)
 	 * --ml-input-font-size: var(--ml-text-sm)
 	 * --ml-input-line-height: var(--ml-leading-normal)
+	 * --ml-input-text-align: start
+	 * --ml-input-font-variant-numeric: normal
 	 * --ml-input-placeholder-color: var(--ml-color-text-muted)
 	 *
 	 * Focus
@@ -108,6 +110,8 @@ export const inputStyles = () => css`
 		font-family: var(--ml-input-font-family, var(--ml-font-sans));
 		font-size: var(--ml-input-font-size, var(--ml-text-sm));
 		line-height: var(--ml-input-line-height, var(--ml-leading-normal));
+		text-align: var(--ml-input-text-align, start);
+		font-variant-numeric: var(--ml-input-font-variant-numeric, normal);
 	}
 
 	.ml-input__field:focus {

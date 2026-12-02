@@ -1202,6 +1202,8 @@ The form controls are not form-associated custom elements: none of them calls `s
 |----------|---------|-------------|
 | `--ml-input-bg` | `var(--ml-color-input-bg)` | Input background |
 | `--ml-input-color` | `var(--ml-color-text)` | Text color |
+| `--ml-input-text-align` | `start` | Text alignment of the field (e.g. `end` for amounts) |
+| `--ml-input-font-variant-numeric` | `normal` | Numeral style of the field (e.g. `tabular-nums` so digits line up) |
 | `--ml-input-border-color` | `var(--ml-color-border)` | Border color |
 | `--ml-input-border-width` | `var(--ml-border)` | Border width |
 | `--ml-input-border-radius` | `var(--ml-radius)` | Border radius |
