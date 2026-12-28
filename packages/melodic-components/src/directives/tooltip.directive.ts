@@ -3,7 +3,7 @@ import type { AttributeDirectiveCleanupFunction } from '@melodicdev/core/templat
 // Registers the <ml-tooltip> custom element the directive instantiates.
 import '../components/overlays/tooltip/index.js';
 import type { TooltipComponent } from '../components/overlays/tooltip/tooltip.component.js';
-import { setCrossRootDescription, clearCrossRootDescription } from '../utils/accessibility/cross-root-aria.js';
+import { TriggerDescription } from '../components/overlays/tooltip/trigger-description.js';
 
 /**
  * Tooltip attribute directive - attaches an ml-tooltip to an element
@@ -37,8 +37,8 @@ interface TooltipDirectiveState {
 	tooltip: TooltipHostElement;
 	/** Set by cleanup; a same-tick directive re-run clears it to adopt the tooltip. */
 	pendingRemoval: boolean;
-	/** True when the directive set aria-describedby (and so should remove it). */
-	ownsDescribedBy: boolean;
+	/** The tooltip text carried on the element (see TriggerDescription). */
+	description: TriggerDescription;
 	show: EventListener;
 	hide: EventListener;
 }
@@ -91,6 +91,8 @@ function createState(element: Element): TooltipDirectiveState {
 	const component = tooltip.component;
 	const show: EventListener = () => {
 		ensureInserted(element, tooltip);
+		// The control inside the element may have been rendered since.
+		describe(element, state);
 		component?.show();
 	};
 	const hide: EventListener = () => {
@@ -104,7 +106,7 @@ function createState(element: Element): TooltipDirectiveState {
 	element.addEventListener('focusin', show);
 	element.addEventListener('focusout', hide);
 
-	const state: TooltipDirectiveState = { tooltip, pendingRemoval: false, ownsDescribedBy: false, show, hide };
+	const state: TooltipDirectiveState = { tooltip, pendingRemoval: false, description: new TriggerDescription(), show, hide };
 
 	// Mirror ml-tooltip's slotted-trigger ARIA wiring. The content lives inside
 	// the tooltip's shadow root, where neither an IDREF nor an element
@@ -113,65 +115,27 @@ function createState(element: Element): TooltipDirectiveState {
 	//
 	// The tooltip has only just been created here, so its shadow content does
 	// not exist yet; wiring it synchronously silently described nothing at all.
-	describeWhenReady(element, tooltip, state);
+	describeAfterRender(element, state);
 
 	return state;
 }
 
-/**
- * Attach the description once the tooltip has rendered its content.
- *
- * Melodic renders on a microtask, so the content element appears shortly after
- * the tooltip is constructed. A couple of microtask turns is enough; the
- * fallback timeout covers a tooltip whose first render is deferred further.
- */
-function describeWhenReady(element: Element, tooltip: TooltipHostElement, state: TooltipDirectiveState): void {
-	if (element.hasAttribute('aria-describedby')) {
-		return; // the consumer wired their own description; never overwrite it
+/** Copy the rendered tooltip text onto the element that takes focus. */
+function describe(element: Element, state: TooltipDirectiveState): void {
+	const content = state.tooltip.shadowRoot?.querySelector('.ml-tooltip__content') ?? null;
+	if (content && !state.pendingRemoval) {
+		state.description.apply(element, content);
 	}
-
-	const attach = (): boolean => {
-		const content = tooltip.shadowRoot?.querySelector('.ml-tooltip__content') as HTMLElement | null;
-		if (!content || state.pendingRemoval) {
-			return false;
-		}
-
-		setCrossRootDescription(element, [content]);
-		state.ownsDescribedBy = true;
-		return true;
-	};
-
-	if (attach()) {
-		return;
-	}
-
-	void Promise.resolve()
-		.then(() => attach())
-		.then((done) => {
-			if (!done) {
-				setTimeout(attach, 0);
-			}
-		});
 }
 
 /**
- * The description is the tooltip's text copied onto the element, so it must
- * be refreshed once the tooltip has re-rendered with new content.
+ * Describe once the tooltip has rendered its (new) content, which Melodic does
+ * on a microtask. The timeout covers a first render that is deferred further,
+ * of the tooltip or of the element's own shadow content.
  */
-function redescribeAfterRender(element: Element, state: TooltipDirectiveState): void {
-	if (!state.ownsDescribedBy) {
-		return; // first render (describeWhenReady handles it) or consumer-owned
-	}
-
-	const refresh = (): void => {
-		const content = state.tooltip.shadowRoot?.querySelector('.ml-tooltip__content') as HTMLElement | null;
-		if (content && !state.pendingRemoval && state.ownsDescribedBy) {
-			setCrossRootDescription(element, [content]);
-		}
-	};
-
-	void Promise.resolve().then(refresh);
-	setTimeout(refresh, 0);
+function describeAfterRender(element: Element, state: TooltipDirectiveState): void {
+	void Promise.resolve().then(() => describe(element, state));
+	setTimeout(() => describe(element, state), 0);
 }
 
 function destroyState(element: Element, state: TooltipDirectiveState): void {
@@ -180,10 +144,7 @@ function destroyState(element: Element, state: TooltipDirectiveState): void {
 	element.removeEventListener('focusin', state.show);
 	element.removeEventListener('focusout', state.hide);
 
-	if (state.ownsDescribedBy) {
-		state.ownsDescribedBy = false;
-		clearCrossRootDescription(element);
-	}
+	state.description.clear();
 
 	state.tooltip.anchorEl = null;
 	// Disconnecting runs the tooltip component's onDestroy (timers, autoUpdate,
@@ -217,7 +178,7 @@ function tooltipDirective(element: Element, value: unknown): AttributeDirectiveC
 	// tooltip's attributeChangedCallback each time.
 	if (state.tooltip.getAttribute('content') !== content) {
 		state.tooltip.setAttribute('content', content);
-		redescribeAfterRender(element, state);
+		describeAfterRender(element, state);
 	}
 	const resolvedPlacement = placement ?? 'top';
 	if (state.tooltip.getAttribute('placement') !== resolvedPlacement) {

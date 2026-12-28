@@ -37,6 +37,7 @@ export function buttonTemplate(c: ButtonComponent) {
 				class=${classes}
 				role="button"
 				@click=${c.handleClick}
+				aria-label=${c.hostLabel}
 				aria-disabled=${c.isDisabled ? 'true' : 'false'}
 				aria-busy=${c.loading ? 'true' : 'false'}
 			>
@@ -51,6 +52,7 @@ export function buttonTemplate(c: ButtonComponent) {
 			class=${classes}
 			?disabled=${c.isDisabled}
 			@click=${c.handleClick}
+			aria-label=${c.hostLabel}
 			aria-disabled=${c.isDisabled ? 'true' : 'false'}
 			aria-busy=${c.loading ? 'true' : 'false'}
 		>

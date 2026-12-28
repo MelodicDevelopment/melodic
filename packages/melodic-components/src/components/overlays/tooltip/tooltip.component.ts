@@ -1,11 +1,11 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import type { Placement } from '../../../types/index.js';
 import { OverlayPositioner } from '../../../utils/overlay/index.js';
 import { newID, type UniqueID } from '../../../functions/new-id.function.js';
 import { tooltipTemplate } from './tooltip.template.js';
 import { tooltipStyles } from './tooltip.styles.js';
-import { setCrossRootDescription } from '../../../utils/accessibility/cross-root-aria.js';
+import { TriggerDescription } from './trigger-description.js';
 
 /**
  * ml-tooltip - Tooltip component that shows on hover/focus
@@ -29,7 +29,7 @@ import { setCrossRootDescription } from '../../../utils/accessibility/cross-root
 	styles: tooltipStyles,
 	attributes: ['content', 'placement', 'delay']
 })
-export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class TooltipComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Tooltip content text */
@@ -57,6 +57,7 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 
 	private _showTimeout: number | null = null;
 	private _hideTimeout: number | null = null;
+	private readonly _description = new TriggerDescription();
 	private readonly _positioner = new OverlayPositioner(() => ({
 		placement: this.placement,
 		offset: 8,
@@ -64,7 +65,7 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 		placementAttribute: true
 	}));
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// Re-wire aria-describedby whenever the slotted trigger changes.
 		this.elementRef.shadowRoot?.addEventListener('slotchange', this.syncTriggerAria);
 		this.syncTriggerAria();
@@ -76,21 +77,35 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 		this.syncTriggerAria();
 	}
 
-	public onDestroy(): void {
-		if (this._showTimeout) clearTimeout(this._showTimeout);
-		if (this._hideTimeout) clearTimeout(this._hideTimeout);
-		this.stopPositioning();
-		document.removeEventListener('keydown', this.handleDocumentKeydown, true);
+	public onDisconnect(): void {
+		this.clearTimers();
+		this.dismiss();
 		this.elementRef.shadowRoot?.removeEventListener('slotchange', this.syncTriggerAria);
+		this._description.clear();
 	}
 
-	public show = (): void => {
+	private clearTimers(): void {
+		if (this._showTimeout) {
+			clearTimeout(this._showTimeout);
+			this._showTimeout = null;
+		}
 		if (this._hideTimeout) {
 			clearTimeout(this._hideTimeout);
 			this._hideTimeout = null;
 		}
+	}
+
+	public show = (): void => {
+		// Hover and focus both call this. A timer that is overwritten instead of
+		// cleared can no longer be cancelled by hide(), and shows the tooltip
+		// after the pointer has left.
+		this.clearTimers();
+		// The control inside the trigger may have been rendered since.
+		this.syncTriggerAria();
+		if (this.isVisible) return;
 
 		this._showTimeout = window.setTimeout(() => {
+			this._showTimeout = null;
 			this.isVisible = true;
 			this.startPositioning();
 			// WCAG 1.4.13: hoverable/focusable additional content must be
@@ -100,12 +115,10 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 	};
 
 	public hide = (): void => {
-		if (this._showTimeout) {
-			clearTimeout(this._showTimeout);
-			this._showTimeout = null;
-		}
+		this.clearTimers();
 
 		this._hideTimeout = window.setTimeout(() => {
+			this._hideTimeout = null;
 			this.dismiss();
 		}, 100);
 	};
@@ -120,14 +133,7 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 	private readonly handleDocumentKeydown = (event: KeyboardEvent): void => {
 		if (event.key !== 'Escape') return;
 
-		if (this._showTimeout) {
-			clearTimeout(this._showTimeout);
-			this._showTimeout = null;
-		}
-		if (this._hideTimeout) {
-			clearTimeout(this._hideTimeout);
-			this._hideTimeout = null;
-		}
+		this.clearTimers();
 		this.dismiss();
 	};
 
@@ -147,11 +153,11 @@ export class TooltipComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 		const trigger = (slot?.assignedElements() ?? [])[0] as HTMLElement | undefined;
 		const content = root?.querySelector('.ml-tooltip__content') as HTMLElement | null;
 
-		if (!trigger || trigger.hasAttribute('aria-describedby')) {
-			return;
+		if (trigger) {
+			this._description.apply(trigger, content);
+		} else {
+			this._description.clear();
 		}
-
-		setCrossRootDescription(trigger, content ? [content] : []);
 	};
 
 	private startPositioning(): void {

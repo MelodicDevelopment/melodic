@@ -40,13 +40,9 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
-      # Lint has substantial pre-existing debt (3,720 errors as of 2026-11-16,
-      # 1,046 of them auto-fixable — up from ~2,800 in July, so it is growing).
-      # Kept non-blocking so CI is green on arrival; flip to enforced once the
-      # backlog is burned down.
-      - name: Lint (non-blocking)
-        run: npm run lint
-        continue-on-error: true
+      # Errors block; warnings (`no-explicit-any`) do not.
+      - name: Lint
+        run: npm run lint -- --quiet
 
       - name: Unit tests
         run: npm run test:unit
@@ -253,6 +249,14 @@ jobs:
 
       - name: Bundle smoke check
         run: npm run smoke:bundle
+
+      # Real mouse and keyboard input against the component bundle: popover
+      # toggling, focus and event retargeting that happy-dom cannot reproduce.
+      - name: Component smoke check
+        run: |
+          npm run build:lib
+          npm run build:components
+          npm run smoke:components
 
       # The size regression that shipped in 4.0.x: a "min" bundle that is not
       # actually minified gzips LARGER than the readable one.

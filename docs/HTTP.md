@@ -81,16 +81,16 @@ await http.get('/users', {
 
 Supported config options include:
 
-- `headers`: request headers
+- `headers`: request headers, merged over `defaultHeaders`. Names are case-insensitive, so `authorization` replaces a default `Authorization`
 - `params`: query params (merged into the URL)
 - `body`: request body for `delete`. `post`, `put` and `patch` take the body as their second argument and ignore this option
-- `deduplicate`: when `true` (the default for `GET`), identical inflight requests share one fetch and one interceptor pass. Two requests are identical only when their method, URL, query `params`, `headers` (case-insensitive names, any order), `credentials`, `mode`, `responseType` and body all match — a request carrying a different `Authorization` header is never merged with another
+- `deduplicate`: when `true` (the default for `GET`), identical inflight requests share one fetch and one interceptor pass. Two requests are identical only when their method, URL, query `params`, `headers` (case-insensitive names, any order), `credentials`, `mode`, `cache`, `redirect`, `responseType` and body all match — a request carrying a different `Authorization` header is never merged with another
 - `onProgress`: receive progress updates (if the browser provides them)
 - `responseType`: `'json' | 'text' | 'blob' | 'arrayBuffer'` — decode the body as this type instead of inferring it from `content-type`. By default any JSON content type (`application/json`, `application/problem+json`, `application/vnd.api+json`, …) is parsed, `text/*` is returned as a string, and a known binary type (images, audio, video, fonts, PDF, zip, octet-stream) as a `Blob`; anything else is read as text, so pass `responseType: 'blob'` for downloads such as spreadsheets
 - `signal`: an `AbortSignal` that aborts the request (`controller.signal`, `AbortSignal.timeout(…)`); combined with `timeout`
 - `timeout`: abort the request after this many milliseconds; the request rejects with `AbortError`
 - `abortController`: **deprecated** — pass `signal` (`controller.signal`) instead. Still honored
-- `credentials` / `mode`: forwarded to `fetch`
+- `credentials` / `mode` / `cache` / `redirect` / `keepalive`: forwarded to `fetch`
 - `cancel`: manual cancellation flag
 
 ## Interceptors

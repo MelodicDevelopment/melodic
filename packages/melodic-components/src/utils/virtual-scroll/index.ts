@@ -66,7 +66,12 @@ export class VirtualScroller {
 		const viewportHeight = this._viewport.clientHeight;
 		const scrollTop = this._viewport.scrollTop;
 		const rowH = rowHeight();
-		const newStart = Math.max(0, Math.floor(scrollTop / rowH) - buffer);
+		// Never start past the last screenful. When the item count shrinks while
+		// scrolled, scrollTop still holds the old offset; an unclamped start kept
+		// a top spacer sized for rows that no longer exist, which in turn kept
+		// the viewport scrolled into it — an empty list that never recovered.
+		const lastStart = Math.max(0, count - Math.ceil(viewportHeight / rowH) - buffer);
+		const newStart = Math.min(lastStart, Math.max(0, Math.floor(scrollTop / rowH) - buffer));
 		const newEnd = Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowH) + buffer);
 		onUpdate(newStart, newEnd);
 	}

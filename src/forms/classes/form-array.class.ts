@@ -41,18 +41,25 @@ export class FormArray<T = unknown> extends AbstractControl<T[]> {
 		return this.controls()[index];
 	}
 
-	public push(control: AbstractControl<T>): void {
-		control.parent = this;
-		this.controls.update((current) => [...current, control]);
+	/**
+	 * Append one or more controls. Each call recomputes the array's value once,
+	 * so add many rows with one call instead of one call per row.
+	 */
+	public push(...added: AbstractControl<T>[]): void {
+		this.insert(this.controls().length, ...added);
 	}
 
-	public insert(index: number, control: AbstractControl<T>): void {
-		control.parent = this;
-		this.controls.update((current) => {
-			const next = [...current];
-			next.splice(index, 0, control);
-			return next;
-		});
+	/** Insert one or more controls at `index`, in the order given. */
+	public insert(index: number, ...added: AbstractControl<T>[]): void {
+		if (added.length === 0) {
+			return;
+		}
+
+		for (const control of added) {
+			control.parent = this;
+		}
+
+		this.controls.update((current) => [...current.slice(0, index), ...added, ...current.slice(index)]);
 	}
 
 	public removeAt(index: number): void {
@@ -108,13 +115,21 @@ export class FormArray<T = unknown> extends AbstractControl<T[]> {
 		return this.controls().map((c) => c.getRawValue());
 	}
 
+	/** @internal */
+	public override applyPatch(value: unknown, options?: SetValueOptions): void {
+		// Server data commonly holds null for an absent nested object.
+		if (value !== null && value !== undefined) {
+			this.patchValue(value as T[], options);
+		}
+	}
+
 	public patchValue(value: T[], options?: SetValueOptions): void {
 		// One aggregate value/validation pass for the whole write, not one per child.
 		batch(() => {
 			const controls = this.controls();
 			value.forEach((v, i) => {
 				if (v !== undefined) {
-					controls[i]?.setValue(v, options);
+					controls[i]?.applyPatch(v, options);
 				}
 			});
 			if (options?.markAsPristine) {
@@ -130,6 +145,8 @@ export class FormArray<T = unknown> extends AbstractControl<T[]> {
 			controls.forEach((control, i) => {
 				control.reset(value?.[i]);
 			});
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 

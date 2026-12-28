@@ -129,6 +129,7 @@ export {
 	repeat,
 	repeatRaw,
 	styleMap,
+	svg,
 	unregisterAttributeDirective,
 	unsafeHTML,
 	when

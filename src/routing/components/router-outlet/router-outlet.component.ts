@@ -297,7 +297,16 @@ export class RouterOutletComponent {
 	 * so would let a route that is not part of the guarded chain render.
 	 */
 	private async renderFromContext(): Promise<void> {
-		if (!this._context || this.routes.length === 0) {
+		if (!this._context) {
+			return;
+		}
+
+		if (this.routes.length === 0) {
+			// The parent stayed mounted but its new route has no children.
+			this._renderGeneration++;
+			this.clearCurrentElement();
+			this._currentComponent = null;
+			this._currentSignature = null;
 			return;
 		}
 

@@ -37,7 +37,8 @@ import { defineLegacyAliases } from '../../../functions/index.js';
 		'step-number',
 		'first',
 		'last',
-		'compact'
+		'compact',
+		'tab-stop'
 	]
 })
 export class StepComponent implements IElementRef {
@@ -87,6 +88,9 @@ export class StepComponent implements IElementRef {
 
 	/** Compact/dots mode (managed by parent) */
 	public compact = false;
+
+	/** In the tab order (managed by parent) */
+	public tabStop = false;
 
 	/** Handle click on step */
 	public handleClick = (): void => {

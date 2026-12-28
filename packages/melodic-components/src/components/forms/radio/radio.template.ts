@@ -8,7 +8,7 @@ export function radioTemplate(c: RadioComponent) {
 				'ml-radio': true,
 				[`ml-radio--${c.size}`]: true,
 				'ml-radio--checked': c.checked,
-				'ml-radio--disabled': c.disabled
+				'ml-radio--disabled': c.isDisabled
 			})}
 		>
 			<input
@@ -18,7 +18,9 @@ export function radioTemplate(c: RadioComponent) {
 				value="${c.value}"
 				tabindex=${c.tabbable ? '0' : '-1'}
 				.checked=${c.checked}
-				?disabled=${c.disabled}
+				?disabled=${c.isDisabled}
+				aria-label=${c.label ? undefined : c.hostLabel}
+				aria-describedby=${c.hint ? 'hint' : undefined}
 				@change=${c.handleChange}
 			/>
 			<span class="ml-radio__circle">
@@ -26,6 +28,6 @@ export function radioTemplate(c: RadioComponent) {
 			</span>
 			${when(!!c.label, () => html`<span class="ml-radio__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.hint, () => html`<span class="ml-radio__hint">${c.hint}</span>`)}
+		${when(!!c.hint, () => html`<span id="hint" class="ml-radio__hint">${c.hint}</span>`)}
 	`;
 }

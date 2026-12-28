@@ -156,3 +156,38 @@ describe('ToastService top-layer container', () => {
 		expect(states).toEqual(['closed', 'open']);
 	});
 });
+
+describe('ml-toast re-attachment', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		document.body.innerHTML = '';
+	});
+
+	it('goes on with the time that was left after being detached and attached again', async () => {
+		vi.useFakeTimers();
+		const toast = createComponent('ml-toast', { attributes: { 'toast-title': 'Hi', duration: '1000' } });
+		await vi.advanceTimersByTimeAsync(600);
+		toast.remove();
+		await vi.advanceTimersByTimeAsync(5000);
+
+		document.body.appendChild(toast);
+		await vi.advanceTimersByTimeAsync(300);
+		expect(toast.isConnected).toBe(true);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(toast.isConnected).toBe(false);
+	});
+
+	it('still pauses on hover after being attached again', async () => {
+		vi.useFakeTimers();
+		const toast = createComponent('ml-toast', { attributes: { 'toast-title': 'Hi', duration: '1000' } });
+		toast.remove();
+		await vi.advanceTimersByTimeAsync(0);
+		document.body.appendChild(toast);
+		toast.dispatchEvent(new Event('mouseenter'));
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(toast.isConnected).toBe(true);
+		toast.dispatchEvent(new Event('mouseleave'));
+		await vi.advanceTimersByTimeAsync(1100);
+		expect(toast.isConnected).toBe(false);
+	});
+});

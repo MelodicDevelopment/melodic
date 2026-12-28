@@ -1,6 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef } from '@melodicdev/core';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { radioTemplate } from './radio.template.js';
 import { radioStyles } from './radio.styles.js';
 
@@ -19,7 +20,7 @@ import { radioStyles } from './radio.styles.js';
 	selector: 'ml-radio',
 	template: radioTemplate,
 	styles: radioStyles,
-	attributes: ['name', 'value', 'label', 'hint', 'size', 'checked', 'disabled']
+	attributes: ['name', 'value', 'label', 'hint', 'size', 'checked', 'disabled', 'aria-label']
 })
 export class RadioComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -45,11 +46,23 @@ export class RadioComponent implements IElementRef {
 	/** Disabled state */
 	public disabled = false;
 
+	/** Disabled state of the parent group (managed by ml-radio-group) */
+	public groupDisabled = false;
+
 	/**
 	 * Whether the radio participates in the tab order (roving tabindex).
 	 * Managed by ml-radio-group; standalone radios remain tabbable.
 	 */
 	public tabbable = true;
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
+	public get isDisabled(): boolean {
+		return this.disabled || this.groupDisabled;
+	}
 
 	public handleChange = (): void => {
 		this.checked = true;

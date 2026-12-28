@@ -111,3 +111,42 @@ describe('ml-dashboard-page slot reactivity', () => {
 		expect(shadowQuery(el, '.ml-dashboard__metrics')).toBeNull();
 	});
 });
+
+describe('ml-dashboard-page aside column and re-attachment', () => {
+	let el: any;
+
+	afterEach(() => removeComponent(el));
+
+	const addAside = async (): Promise<void> => {
+		const aside = document.createElement('div');
+		aside.slot = 'aside';
+		el.appendChild(aside);
+		await settle();
+	};
+
+	it('reserves the aside column only when there is an aside to show', async () => {
+		el = createComponent('ml-dashboard-page');
+		await settle();
+		const dashboard = shadowQuery(el, '.ml-dashboard')!;
+		expect(dashboard.classList.contains('ml-dashboard--with-aside')).toBe(false);
+
+		await addAside();
+		expect(dashboard.classList.contains('ml-dashboard--with-aside')).toBe(true);
+
+		el.layout = 'full';
+		await settle();
+		expect(dashboard.classList.contains('ml-dashboard--with-aside')).toBe(false);
+	});
+
+	it('still notices slotted content after being attached again', async () => {
+		el = createComponent('ml-dashboard-page');
+		await settle();
+		el.remove();
+		await settle();
+		document.body.appendChild(el);
+		await settle();
+
+		await addAside();
+		expect(shadowQuery(el, '.ml-dashboard__aside')).not.toBeNull();
+	});
+});

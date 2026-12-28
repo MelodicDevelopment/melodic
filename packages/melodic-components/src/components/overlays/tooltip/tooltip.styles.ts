@@ -74,7 +74,7 @@ export const tooltipStyles = () => css`
 
 	.ml-tooltip__content--visible {
 		opacity: 1;
-		transform: scale(1);
+		transform: none;
 	}
 
 	.ml-tooltip__arrow {

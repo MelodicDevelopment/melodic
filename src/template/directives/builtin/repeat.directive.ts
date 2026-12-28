@@ -141,19 +141,18 @@ function updateList<T>(
 		return;
 	}
 
-	// Track old items by key so we can reuse and remove efficiently. A key may
-	// appear more than once in a malformed list, so each key holds a QUEUE:
+	// Old positions by key, so items can be reused and removed efficiently. A key
+	// may appear more than once in a malformed list, so each key holds a QUEUE:
 	// every old item is then either reused or removed, never silently dropped.
-	const oldItemsByKey = new Map<unknown, RepeatItem[]>();
-	const oldIndexByKey = new Map<unknown, number>();
+	// Positions rather than items: each duplicate needs its OWN old index, or the
+	// move calculation takes an out-of-order item for one already in place.
+	const oldIndexesByKey = new Map<unknown, number[]>();
 	for (let i = 0; i < oldItems.length; i++) {
-		const oldItem = oldItems[i];
-		const bucket = oldItemsByKey.get(oldItem.key);
+		const bucket = oldIndexesByKey.get(oldItems[i].key);
 		if (bucket) {
-			bucket.push(oldItem);
+			bucket.push(i);
 		} else {
-			oldItemsByKey.set(oldItem.key, [oldItem]);
-			oldIndexByKey.set(oldItem.key, i);
+			oldIndexesByKey.set(oldItems[i].key, [i]);
 		}
 	}
 
@@ -169,13 +168,14 @@ function updateList<T>(
 		for (let i = 0; i < newItems.length; i++) {
 			const item = newItems[i];
 			const key = newKeys[i];
-			const bucket = oldItemsByKey.get(key);
+			const bucket = oldIndexesByKey.get(key);
 
 			if (bucket && bucket.length > 0) {
 				// Reuse existing item
-				const oldItem = bucket.shift()!;
+				const oldIndex = bucket.shift()!;
+				const oldItem = oldItems[oldIndex];
 				if (bucket.length === 0) {
-					oldItemsByKey.delete(key);
+					oldIndexesByKey.delete(key);
 				}
 
 				// Re-render with new data
@@ -184,7 +184,7 @@ function updateList<T>(
 
 				newEntries.push({
 					item: oldItem,
-					oldIndex: oldIndexByKey.get(key) ?? -1,
+					oldIndex,
 					isNew: false
 				});
 				reused++;
@@ -217,9 +217,9 @@ function updateList<T>(
 		// yet, so the whole range between the markers is old content.
 		removeAllItems(state);
 	} else {
-		for (const bucket of oldItemsByKey.values()) {
-			for (const oldItem of bucket) {
-				removeItemRange(oldItem);
+		for (const bucket of oldIndexesByKey.values()) {
+			for (const oldIndex of bucket) {
+				removeItemRange(oldItems[oldIndex]);
 			}
 		}
 	}

@@ -12,6 +12,10 @@ export function radioGroupTemplate(c: RadioGroupComponent) {
 			})}
 			role="radiogroup"
 			aria-labelledby=${c.label ? 'legend' : undefined}
+			aria-label=${c.label ? undefined : c.hostLabel}
+			aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+			aria-invalid=${c.error ? 'true' : undefined}
+			aria-required=${c.required ? 'true' : undefined}
 		>
 			${when(
 				!!c.label,
@@ -24,13 +28,13 @@ export function radioGroupTemplate(c: RadioGroupComponent) {
 			)}
 
 			<div class="ml-radio-group__options">
-				<slot></slot>
+				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-radio-group__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-radio-group__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-radio-group__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`
 			)}
 		</fieldset>
 	`;

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import '../../../src/components/sections/app-shell/app-shell.component';
 import {
 	flush,
@@ -110,5 +110,68 @@ describe('ml-app-shell', () => {
 		await flush();
 		expect(el.mobileOpen).toBe(false);
 		expect(shadowHasClass(el, '.ml-app-shell', 'ml-app-shell--mobile-open')).toBe(false);
+	});
+});
+
+describe('ml-app-shell mobile drawer', () => {
+	let el: any;
+	const listeners = new Set<(event: any) => void>();
+	const originalMatchMedia = window.matchMedia;
+
+	beforeEach(() => {
+		listeners.clear();
+		(window as any).matchMedia = () => ({
+			matches: false,
+			addEventListener: (_type: string, listener: (event: any) => void) => listeners.add(listener),
+			removeEventListener: (_type: string, listener: (event: any) => void) => listeners.delete(listener)
+		});
+	});
+
+	afterEach(() => {
+		removeComponent(el);
+		(window as any).matchMedia = originalMatchMedia;
+	});
+
+	it('is inert while closed on mobile only', async () => {
+		el = createComponent('ml-app-shell');
+		await flush();
+		const sidebar = shadowQuery(el, '.ml-app-shell__sidebar')!;
+		expect(sidebar.hasAttribute('inert')).toBe(true);
+		expect(shadowHasClass(el, '.ml-app-shell', 'ml-app-shell--mobile')).toBe(true);
+
+		el.mobileOpen = true;
+		await flush();
+		expect(sidebar.hasAttribute('inert')).toBe(false);
+
+		el.mobileOpen = false;
+		el.mobile = false;
+		await flush();
+		expect(sidebar.hasAttribute('inert')).toBe(false);
+		expect(shadowHasClass(el, '.ml-app-shell', 'ml-app-shell--mobile')).toBe(false);
+	});
+
+	it('moves focus to the first slotted control when the drawer opens', async () => {
+		el = document.createElement('ml-app-shell');
+		el.innerHTML = '<nav slot="sidebar"><button id="first">Home</button></nav>';
+		document.body.appendChild(el);
+		await flush();
+
+		shadowQuery<HTMLButtonElement>(el, '.ml-app-shell__menu-btn')!.click();
+		await flush();
+		await flush();
+		expect(document.activeElement?.id).toBe('first');
+	});
+
+	it('listens for the breakpoint again after each re-attachment, and stops after each removal', async () => {
+		el = createComponent('ml-app-shell');
+		await flush();
+		for (let cycle = 0; cycle < 2; cycle++) {
+			el.remove();
+			await flush();
+			expect(listeners.size).toBe(0);
+			document.body.appendChild(el);
+			await flush();
+			expect(listeners.size).toBe(1);
+		}
 	});
 });

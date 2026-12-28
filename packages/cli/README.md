@@ -89,7 +89,9 @@ Add a new app to a monorepo (requires a root `package.json` with
 `workspaces`). The app is seeded from the same template as the monorepo's
 initial app, wired to the shared config library when `libs/config` exists, and
 `dev:<name>` / `build:<name>` / `preview:<name>` scripts are added to the root
-`package.json`.
+`package.json`. When those names already run an app in another directory, the
+scripts include the directory instead (`dev:packages-apps-admin`); the command
+prints the one to use.
 
 ```sh
 melodic add app admin
@@ -100,7 +102,8 @@ npm run dev:admin
 
 Add a new shared workspace library (requires a monorepo root). The package is
 scoped to your repo (`@<repo>/<name>`), never to `@melodicdev`. Run
-`npm install` afterwards so the workspace link is created.
+`npm install` afterwards so the workspace link is created. A name that another
+workspace package already has is refused, in any directory.
 
 ```sh
 melodic add lib utils

@@ -127,7 +127,7 @@ of them. Either works, and a project should pick one style and keep it.
 
 ```typescript
 import { MelodicComponent, emit } from '@melodicdev/core/components';
-import { html, css, repeat, when, classMap, styleMap, live } from '@melodicdev/core/template';
+import { html, css, svg, repeat, when, classMap, styleMap, live } from '@melodicdev/core/template';
 import { signal, computed, effect, untracked, batch } from '@melodicdev/core/signals';
 import { Injectable, Service, inject, createToken } from '@melodicdev/core/injection';
 import { bootstrap } from '@melodicdev/core/bootstrap';
@@ -369,6 +369,7 @@ All optional. Define the method and it is called.
 | `onDestroy()` | Permanent removal only | Final cleanup |
 | `onPropertyChange(name, old, new)` | A reactive property is changing | Reacting to an input changing |
 | `onAttributeChange(name, old, new)` | An observed attribute changed | |
+| `onError(error, phase)` | The template or a hook threw | Reporting; return `true` to handle it and render a fallback |
 | `onRouteChange(change)` | A routed component's params, query string or resolved data changed while it stayed mounted | Refetching for the new params |
 
 Moving an element in the DOM disconnects and reconnects it without destroying it:
@@ -467,6 +468,8 @@ html`
 - A plain `${items.map(...)}` reuses nodes **by index**. That is correct for static or
   append-only lists. For a list that is sorted, filtered or spliced, per-node state (focus,
   an open menu, a typed value) ends up on the wrong row; use `repeat()`.
+- A fragment inside an `<svg>` needs the `svg` tag, not `html`:
+  `` html`<svg>${points.map((p) => svg`<circle cx="${p.x}" r="2" />`)}</svg>` ``.
 
 ### Other directives
 
@@ -496,7 +499,8 @@ share base styles with all your components, mark the stylesheet:
 ```
 
 Melodic adopts every `melodic-styles` sheet into each component's shadow root. The tag
-must be in the initial HTML and the file must be same-origin.
+must be in the initial HTML and the file must be same-origin. After changing the tags at
+runtime, call `await refreshGlobalStyles()`.
 
 ---
 
@@ -639,6 +643,9 @@ export const authGuard = createGuard(({ targetPath }) =>
 export const userResolver = createResolver(({ params }) => inject(UserService).get(params.id));
 ```
 
+Both also receive a `signal` that aborts when a newer navigation supersedes theirs; pass it
+to the HTTP call to cancel it.
+
 Guards and resolvers run once per navigation, for programmatic navigation, the initial
 load and back/forward alike. A redirect target's own guards always run. Guards are a
 user-experience feature: lazy chunks are public files, so enforce authorization on the
@@ -720,6 +727,7 @@ Semantics to know:
 | Programmatic `setValue` does not mark dirty | Only user input does. Call `markAsDirty()` yourself if needed |
 | `setValue` / `patchValue` write to disabled controls | `disabled` keeps the user out, not your code, so `form.patchValue(serverData)` fills read-only fields |
 | `markAsTouched()` touches one control | `markAllAsTouched()` cascades. Use it on submit |
+| Inputs write strings, `type="number"` included | Pass `valueAs: 'number'` to get numbers, and `null` when empty |
 | `updateOn: 'blur' \| 'submit'` | Controls when user input is written to the model. A programmatic `setValue` always validates |
 
 Validators return an error **code**; the message is resolved separately, in this order:
@@ -763,7 +771,8 @@ export class UserService {
 
 - Every method resolves to `{ data, status, headers, config }`.
 - Request options: `params`, `headers`, `timeout` (ms), `signal` (an `AbortSignal`),
-  `responseType`, `credentials`, `mode`, `deduplicate`, `onProgress`.
+  `responseType`, `credentials`, `mode`, `cache`, `redirect`, `keepalive`, `deduplicate`,
+  `onProgress`.
 - The body is decoded from the response's content type: JSON types (including
   `application/problem+json` and other `+json` types) are parsed, `text/*` is a string,
   known binary types are a `Blob`. Pass `responseType: 'blob'` (or `'text'`,
@@ -890,7 +899,8 @@ export type AppConfig = typeof appConfig;
 
 - The result is a plain object resolved at import time. Import it directly where that is
   convenient, or register it with `provideConfig(appConfig)` and inject `APP_CONFIG`.
-- Environment blocks **deep-merge** into `base` (arrays replace).
+- Environment blocks **deep-merge** into `base` (arrays and class instances replace). With
+  `extends`, they may also override inherited keys directly.
 - The environment is `VITE_ENV` when set to `dev`/`qa`/`prod`, otherwise it follows Vite's
   mode (`vite build --mode qa` gives `qa`), otherwise `prod` for production builds and
   `dev` for everything else.

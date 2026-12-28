@@ -3,15 +3,13 @@ import type { DataGridComponent } from './data-grid.component.js';
 import type { DataGridColumn } from './data-grid.types.js';
 import { renderCell } from '../table-core/index.js';
 
-function pinStyle(c: DataGridComponent, col: DataGridColumn): string {
-	if (col.pinned === 'left') return `left: ${c.getPinnedLeftOffset(col.key)}px`;
-	if (col.pinned === 'right') return `right: ${c.getPinnedRightOffset(col.key)}px`;
-	return '';
-}
-
 export function dataGridTemplate(c: DataGridComponent) {
-	const gtc = c.gridTemplateColumns;
-	const totalW = c.totalGridWidth;
+	// Once per render: these used to be recomputed for every cell.
+	const layout = c.getColumnLayout();
+	const gtc = layout.gridTemplateColumns;
+	const totalW = layout.totalWidth;
+	const lastPage = c.totalPages;
+	const pinStyle = (col: DataGridColumn): string => layout.pinStyles.get(col.key) ?? '';
 
 	return html`
 		<div class=${classMap({
@@ -20,7 +18,8 @@ export function dataGridTemplate(c: DataGridComponent) {
 			'ml-data-grid--striped': c.striped,
 			'ml-data-grid--hoverable': c.hoverable,
 			'ml-data-grid--selectable': c.selectable,
-			'ml-data-grid--virtual': c.virtual
+			'ml-data-grid--virtual': c.virtual,
+			'ml-data-grid--loading': c.loading
 		})}>
 
 			${when(!!c.gridTitle || !!c.description, () => html`
@@ -34,7 +33,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 			`)}
 
 			<div class="ml-data-grid__viewport">
-				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1}>
+				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? 'true' : undefined}>
 
 					<!-- Header row -->
 					<div class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
@@ -50,7 +49,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 								/>
 							</div>
 						`)}
-						${repeat(c.orderedColumns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
+						${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 							<div
 								class=${classMap({
 									'ml-data-grid__th': true,
@@ -59,13 +58,14 @@ export function dataGridTemplate(c: DataGridComponent) {
 									'ml-data-grid__th--sorted': c.sortKey === col.key,
 									'ml-data-grid__th--pinned-left': col.pinned === 'left',
 									'ml-data-grid__th--pinned-right': col.pinned === 'right',
-									'ml-data-grid__th--pinned-left-edge': col.key === c.lastLeftPinnedKey,
-									'ml-data-grid__th--pinned-right-edge': col.key === c.firstRightPinnedKey,
+									'ml-data-grid__th--pinned-left-edge': col.key === layout.lastLeftPinnedKey,
+									'ml-data-grid__th--pinned-right-edge': col.key === layout.firstRightPinnedKey,
 									'ml-data-grid__th--drag-over': c.dragOverKey === col.key,
 									'ml-data-grid__th--dragging': c.draggingKey === col.key,
 									'ml-data-grid__th--resizing': c.resizingKey === col.key
 								})}
-								style=${pinStyle(c, col)}
+								style=${pinStyle(col)}
+								data-column-key=${col.key}
 								draggable=${col.reorderable !== false ? 'true' : 'false'}
 								@dragstart=${(e: DragEvent) => c.handleDragStart(col.key, e)}
 								@dragover=${(e: DragEvent) => c.handleDragOver(col.key, e)}
@@ -113,14 +113,14 @@ export function dataGridTemplate(c: DataGridComponent) {
 							${when(c.selectable, () => html`
 								<div class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
 							`)}
-							${repeat(c.orderedColumns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
+							${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 								<div
 									class=${classMap({
 										'ml-data-grid__filter-cell': true,
 										'ml-data-grid__filter-cell--pinned-left': col.pinned === 'left',
 										'ml-data-grid__filter-cell--pinned-right': col.pinned === 'right'
 									})}
-									style=${pinStyle(c, col)}
+									style=${pinStyle(col)}
 									role="cell"
 								>
 									${when(!!col.filterable, () => html`
@@ -173,17 +173,17 @@ export function dataGridTemplate(c: DataGridComponent) {
 										/>
 									</div>
 								`)}
-								${repeat(c.orderedColumns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
+								${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 									<div
 										class=${classMap({
 											'ml-data-grid__td': true,
 											[`ml-data-grid__td--${col.align ?? 'left'}`]: true,
 											'ml-data-grid__td--pinned-left': col.pinned === 'left',
 											'ml-data-grid__td--pinned-right': col.pinned === 'right',
-											'ml-data-grid__td--pinned-left-edge': col.key === c.lastLeftPinnedKey,
-											'ml-data-grid__td--pinned-right-edge': col.key === c.firstRightPinnedKey
+											'ml-data-grid__td--pinned-left-edge': col.key === layout.lastLeftPinnedKey,
+											'ml-data-grid__td--pinned-right-edge': col.key === layout.firstRightPinnedKey
 										})}
-										style=${pinStyle(c, col)}
+										style=${pinStyle(col)}
 										role="cell"
 									>
 										${renderCell(col, row, c.startIndex + i)}
@@ -199,20 +199,32 @@ export function dataGridTemplate(c: DataGridComponent) {
 					`)}
 
 				</div>
+
+				<div class="ml-data-grid__state" role="status">
+					<div class=${classMap({
+						'ml-data-grid__loading': true,
+						'ml-data-grid__state--hidden': !c.loading,
+						'ml-data-grid__state--sr-only': c.loading && c.processedRows.length > 0
+					})}><slot name="loading">${c.loadingText}</slot></div>
+					<div class=${classMap({
+						'ml-data-grid__empty': true,
+						'ml-data-grid__state--hidden': !c.showEmpty
+					})}><slot name="empty">${c.emptyText}</slot></div>
+				</div>
 			</div>
 
 			<!-- Footer / Pagination -->
 			<div class="ml-data-grid__footer">
 				<span class="ml-data-grid__footer-count">
 					${when(
-						c.selectable && c.selectedIndices.length > 0,
-						() => html`${c.selectedIndices.length} of ${c.totalRows} rows selected`,
+						c.selectable && c.selectedCount > 0,
+						() => html`${c.selectedCount} of ${c.totalRows} rows selected`,
 						() => html`${c.totalRows} rows`
 					)}
 				</span>
 				<div class="ml-data-grid__footer-pagination">
-					${when(c.totalPages > 1, () => html`
-						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${c.totalPages}</span>
+					${when(lastPage > 1, () => html`
+						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
 						<div class="ml-data-grid__page-controls">
 							<button
 								class="ml-data-grid__page-btn"
@@ -223,19 +235,19 @@ export function dataGridTemplate(c: DataGridComponent) {
 							<button
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
-								@click=${() => c.goToPage(c.currentPage - 1)}
+								@click=${() => c.goToPage(Math.min(c.currentPage - 1, lastPage))}
 								aria-label="Previous page"
 							><ml-icon icon="caret-left" size="xs"></ml-icon></button>
 							<button
 								class="ml-data-grid__page-btn"
-								.disabled=${c.currentPage === c.totalPages}
+								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(c.currentPage + 1)}
 								aria-label="Next page"
 							><ml-icon icon="caret-right" size="xs"></ml-icon></button>
 							<button
 								class="ml-data-grid__page-btn"
-								.disabled=${c.currentPage === c.totalPages}
-								@click=${() => c.goToPage(c.totalPages)}
+								.disabled=${c.currentPage >= lastPage}
+								@click=${() => c.goToPage(lastPage)}
 								aria-label="Last page"
 							><ml-icon icon="caret-double-right" size="xs"></ml-icon></button>
 						</div>

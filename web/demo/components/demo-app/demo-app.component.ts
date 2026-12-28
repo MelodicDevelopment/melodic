@@ -1,3 +1,5 @@
+// Replaced at build time (vite.config.demo.ts).
+// eslint-disable-next-line @typescript-eslint/naming-convention
 declare const __ML_COMPONENTS_VERSION__: string;
 
 import { MelodicComponent, Service, html } from '@melodicdev/core';
@@ -187,7 +189,7 @@ export class DemoApp implements IElementRef {
 		}
 	};
 
-	_simulateUpload(index: number): void {
+	private _simulateUpload(index: number): void {
 		let progress = 0;
 		const interval = setInterval(() => {
 			progress += Math.random() * 15 + 5;

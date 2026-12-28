@@ -4,7 +4,7 @@ import type { DropdownComponent } from './dropdown.component.js';
 export function dropdownTemplate(c: DropdownComponent) {
 	return html`
 		<div class="ml-dropdown">
-			<div class="ml-dropdown__trigger" @click=${c.toggle}>
+			<div class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div

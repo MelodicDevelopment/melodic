@@ -5,7 +5,9 @@ export type CalendarEventColor = 'gray' | 'blue' | 'purple' | 'green' | 'pink' |
 export interface CalendarEvent {
 	id: string;
 	title: string;
+	/** ISO date or timestamp */
 	start: string;
+	/** ISO date (the last day, inclusive) or timestamp */
 	end: string;
 	color?: CalendarEventColor;
 	allDay?: boolean;
@@ -28,6 +30,8 @@ export interface CalendarTimeColumn {
 	dayNumber: number;
 	isToday: boolean;
 	events: PositionedEvent[];
+	/** All-day events on this date (not part of the time grid) */
+	allDayEvents?: CalendarEvent[];
 }
 
 export interface PositionedEvent {

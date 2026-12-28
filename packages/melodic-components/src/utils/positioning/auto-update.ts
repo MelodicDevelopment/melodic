@@ -20,6 +20,14 @@ function getScrollAncestors(element: Element): Element[] {
 	let node: Node | null = element;
 
 	while (node) {
+		// Slotted content scrolls with the element that renders its slot, which
+		// is in the host's shadow tree and not among its DOM parents.
+		const slot: HTMLSlotElement | null = node instanceof Element ? (node.assignedSlot ?? null) : null;
+		if (slot) {
+			node = slot;
+			continue;
+		}
+
 		const parent: Node | null = node.parentNode;
 
 		if (parent instanceof ShadowRoot) {

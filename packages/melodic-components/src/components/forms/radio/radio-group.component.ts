@@ -2,6 +2,7 @@ import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef, OnInit } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import type { Orientation } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { radioGroupTemplate } from './radio-group.template.js';
 import { radioGroupStyles } from './radio-group.styles.js';
 
@@ -30,7 +31,7 @@ registerAdapter<string>((el) => el.tagName === 'ML-RADIO-GROUP', {
 	selector: 'ml-radio-group',
 	template: radioGroupTemplate,
 	styles: radioGroupStyles,
-	attributes: ['label', 'name', 'value', 'hint', 'error', 'orientation', 'disabled', 'required']
+	attributes: ['label', 'name', 'value', 'hint', 'error', 'orientation', 'disabled', 'required', 'aria-label']
 })
 export class RadioGroupComponent implements IElementRef, OnInit {
 	public elementRef!: HTMLElement;
@@ -59,6 +60,14 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 	/** Required state */
 	public required = false;
 
+	/** Radios whose initial `checked` state has already been considered. */
+	private readonly _knownRadios = new WeakSet<Element>();
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
 	public onInit(): void {
 		// Listen for changes from child radios
 		this.elementRef.addEventListener('ml:change', this.handleChildChange as EventListener);
@@ -67,11 +76,10 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 		this.elementRef.addEventListener('keydown', this.handleKeyDown);
 	}
 
-	public onCreate(): void {
-		// Re-sync when slotted radios are added/removed.
-		const slot = this.elementRef.shadowRoot?.querySelector('slot');
-		slot?.addEventListener('slotchange', () => this.updateChildRadios());
-	}
+	/** Re-sync when slotted radios are added/removed. */
+	public handleSlotChange = (): void => {
+		this.updateChildRadios();
+	};
 
 	public onRender(): void {
 		// Sync child radios after every render (post-commit), so programmatic
@@ -81,7 +89,9 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 	}
 
 	private handleChildChange = (event: CustomEvent): void => {
-		if (event.target === this.elementRef) {
+		// Only radios report a selection. Any other control placed in the group
+		// (a text field next to "Other") emits ml:change for its own value.
+		if ((event.target as Element | null)?.tagName !== 'ML-RADIO') {
 			return;
 		}
 
@@ -118,6 +128,12 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 			return;
 		}
 
+		const originRadio = event.composedPath().find((node): node is Element => (node as Element).tagName === 'ML-RADIO') ?? null;
+		if (!originRadio && event.target !== this.elementRef) {
+			// Arrow keys typed in another control inside the group are its own.
+			return;
+		}
+
 		const radios = this.getEnabledRadios();
 		if (radios.length === 0) return;
 
@@ -125,7 +141,6 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 
 		// Current position: the radio that received the key, falling back to the
 		// checked radio, falling back to just before/at the first.
-		const originRadio = (event.target as HTMLElement | null)?.closest?.('ml-radio') ?? null;
 		let index = originRadio ? radios.indexOf(originRadio) : -1;
 		if (index === -1) {
 			index = radios.findIndex((radio) => this.getRadioValue(radio) === this.value && this.value !== '');
@@ -170,7 +185,10 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 	private updateChildRadios(): void {
 		const radios = this.elementRef.querySelectorAll('ml-radio');
 		if (this.value === '') {
+			// Adopt a radio's own initial `checked` once. Afterwards `checked` only
+			// mirrors the group's value, and reading it back undid every reset.
 			for (const radio of radios) {
+				if (this._knownRadios.has(radio)) continue;
 				const isChecked = (radio as any).checked === true || radio.hasAttribute('checked');
 				if (isChecked) {
 					this.value = this.getRadioValue(radio);
@@ -196,7 +214,8 @@ export class RadioGroupComponent implements IElementRef, OnInit {
 				(radio as any).name = this.name;
 			}
 
-			(radio as any).disabled = this.disabled;
+			this._knownRadios.add(radio);
+			(radio as any).groupDisabled = this.disabled;
 
 			const radioValue = this.getRadioValue(radio);
 			(radio as any).checked = this.value !== '' && radioValue === this.value;

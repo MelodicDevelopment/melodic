@@ -13,7 +13,10 @@ export function cardTemplate(c: CardComponent) {
 				'ml-card--hoverable': c.hoverable,
 				'ml-card--clickable': c.clickable
 			})}
+			role=${c.clickable ? 'button' : undefined}
+			tabindex=${c.clickable ? '0' : undefined}
 			@click=${c.handleClick}
+			@keydown=${c.handleKeyDown}
 		>
 			<div class=${classMap({
 				'ml-card__header': true,

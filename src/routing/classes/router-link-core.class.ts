@@ -2,7 +2,7 @@ import { Injector } from '../../injection';
 import { RouterService } from '../services/router.service';
 import type { INavigationOptions } from '../interfaces/inavigation-options.interface';
 import { isSafeUrl } from '../functions/is-safe-url.function';
-import { toRootRelative } from '../functions/url-parts.function';
+import { appendQueryParams, toRootRelative } from '../functions/url-parts.function';
 
 /**
  * Options shared by the `:routerLink` directive and the `<router-link>`
@@ -95,15 +95,7 @@ export class RouterLinkCore {
 		// A scheme-less href without a leading slash is root-relative — that is
 		// how the router matches it and how the active state compares it, so
 		// the anchor (new tab, copy link) must point at the same place.
-		let path = toRootRelative(href) ?? href;
-		const queryParams = this._options.queryParams;
-
-		if (queryParams && Object.keys(queryParams).length > 0) {
-			const params = new URLSearchParams(queryParams);
-			path = `${path}${path.includes('?') ? '&' : '?'}${params.toString()}`;
-		}
-
-		return path;
+		return appendQueryParams(toRootRelative(href) ?? href, this._options.queryParams);
 	}
 
 	/** True when the link points at another origin, which the router cannot route. */

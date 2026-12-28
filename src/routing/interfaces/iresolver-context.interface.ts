@@ -6,4 +6,6 @@ export interface IResolverContext {
 	params: Record<string, string>;
 	queryParams: URLSearchParams;
 	targetPath: string;
+	/** Aborts when a newer navigation supersedes this one. The router always sets it. */
+	signal?: AbortSignal;
 }

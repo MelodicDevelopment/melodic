@@ -8,5 +8,6 @@ export type {
 	OnDestroy,
 	OnAttributeChange,
 	OnPropertyChange,
+	OnError,
 	ILifeCycleHooks
 } from './ilife-cycle-hooks.interface';

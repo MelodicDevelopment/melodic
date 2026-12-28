@@ -107,13 +107,21 @@ export class FormGroup<T = Record<string, unknown>> extends AbstractControl<Form
 		return FormGroup.computeValue(this.controls(), true);
 	}
 
+	/** @internal */
+	public override applyPatch(value: unknown, options?: SetValueOptions): void {
+		// Server data commonly holds null for an absent nested object.
+		if (value !== null && value !== undefined) {
+			this.patchValue(value as Partial<FormGroupValue<T>>, options);
+		}
+	}
+
 	public patchValue(value: Partial<FormGroupValue<T>>, options?: SetValueOptions): void {
 		// One aggregate value/validation pass for the whole write, not one per child.
 		batch(() => {
 			const controls = this.controls();
 			for (const key of Object.keys(value)) {
 				if (value[key as keyof T] !== undefined) {
-					controls[key as keyof T]?.setValue(value[key as keyof T] as T[keyof T], options);
+					controls[key as keyof T]?.applyPatch(value[key as keyof T], options);
 				}
 			}
 			if (options?.markAsPristine) {
@@ -130,6 +138,8 @@ export class FormGroup<T = Record<string, unknown>> extends AbstractControl<Form
 				const resetValue = value?.[key as keyof T];
 				controls[key as keyof T].reset(resetValue as T[keyof T]);
 			}
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 

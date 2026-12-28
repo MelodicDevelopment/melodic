@@ -106,7 +106,23 @@ export class RouterService {
 	// Our belief about which history entry is current, so a blocked back/forward
 	// can step back by the right delta instead of overwriting the wrong entry.
 	private _historyIndex = 0;
-	private _ignorePopStates = 0;
+	// The entry the rendered view belongs to. Differs from `_historyIndex` only
+	// while a back/forward is still being decided.
+	private _committedIndex = 0;
+	// The index a corrective `history.go()` is on its way to; the popstate it
+	// produces is ours, not the user's.
+	private _correctingTo: number | null = null;
+	// Set from the moment the browser moves (popstate) until a route commits or
+	// the move is undone: the URL then does not belong to the rendered view.
+	private _uncommittedPopState: { targetIndex: number | null; state: unknown } | null = null;
+	// Fragment of the current entry, to tell a new native `#hash` entry from a
+	// click on the hash that is already showing.
+	private _currentHash = window.location.hash;
+	// The committed "not found" view stands in for a page that failed to load,
+	// so navigating to the same URL again must retry it.
+	private _commitFailed = false;
+	// Aborts the signal handed to the in-flight navigation's guards/resolvers.
+	private _navigationAbort: AbortController | null = null;
 	private _scrollPositions = new Map<number, { x: number; y: number }>();
 	private _scrollRestoration = true;
 	private _previousScrollRestoration: ScrollRestoration | null = null;
@@ -125,6 +141,7 @@ export class RouterService {
 		this._events = signal<INavigationEvent | null>(null);
 
 		this._historyIndex = this.readHistoryIndex(history.state) ?? 0;
+		this._committedIndex = this._historyIndex;
 		this.ensureHistoryStamp();
 		this.enableScrollRestoration(true);
 
@@ -271,7 +288,12 @@ export class RouterService {
 	}
 
 	private emit(type: NavigationEventType, id: number, url: string, trigger: INavigationEvent['trigger'], extra: Partial<INavigationEvent> = {}): void {
-		this._events.set({ type, id, url, trigger, ...extra });
+		try {
+			this._events.set({ type, id, url, trigger, ...extra });
+		} catch (error) {
+			// A failing progress bar must not decide whether navigation works.
+			console.error(`[Melodic] A subscriber to router.events threw on '${type}':`, error);
+		}
 		emitDevtools(`nav:${type}` as 'nav:start', () => ({ id, url, trigger, ...extra }));
 	}
 
@@ -363,10 +385,40 @@ export class RouterService {
 	}
 
 	/** Store the matches/context AND notify outlets via the committed signal. */
-	private commit(result: IRouteMatchResult): void {
+	private commit(result: IRouteMatchResult, failed: boolean = false): void {
+		this.settlePosition(failed);
 		this.setCurrentMatches(result);
 		this.publishRouteState(result);
 		this._committedRoute.set(result);
+	}
+
+	/** The current history entry now belongs to the committed view. */
+	private settlePosition(failed: boolean): void {
+		this._committedIndex = this._historyIndex;
+		this._currentHash = window.location.hash;
+		this._uncommittedPopState = null;
+		this._commitFailed = failed;
+	}
+
+	/**
+	 * Claim a new navigation, aborting the one it supersedes. A redirect hop
+	 * continues the navigation it came from, so it aborts nothing.
+	 */
+	private claimNavigation(isRedirect: boolean = false): { navId: number; signal: AbortSignal } {
+		if (!isRedirect) {
+			this._navigationAbort?.abort(new DOMException('Navigation superseded', 'AbortError'));
+		}
+
+		this._navigationAbort = new AbortController();
+
+		return { navId: ++this._navigationId, signal: this._navigationAbort.signal };
+	}
+
+	/** The navigation is over: a later one must not abort its signal. */
+	private releaseNavigation(navId: number): void {
+		if (this._navigationId === navId) {
+			this._navigationAbort = null;
+		}
 	}
 
 	/** Keep the reactive params/query/resolved-data mirrors in step. */
@@ -382,7 +434,16 @@ export class RouterService {
 	 * outlet on startup; also re-run when the root outlet's routes change.
 	 */
 	public async initialNavigation(): Promise<INavigationResult> {
-		const navId = ++this._navigationId;
+		const { navId, signal } = this.claimNavigation();
+
+		try {
+			return await this.runInitialNavigation(navId, signal);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
+
+	private async runInitialNavigation(navId: number, signal: AbortSignal): Promise<INavigationResult> {
 		// This navigation targets the CURRENT location. A pending target left by
 		// an imperative navigation it supersedes would otherwise leak into
 		// guard/resolver contexts and the published query params.
@@ -413,13 +474,13 @@ export class RouterService {
 
 		if (resolved.error) {
 			// Lazy load failed: render the 404 view rather than a blank page.
-			this.commit({ matches: [], params: {}, isExactMatch: false });
+			this.commit({ matches: [], params: {}, isExactMatch: false }, true);
 			this.emit('error', navId, currentUrl, 'initial', { error: resolved.error });
 			return { success: false, error: resolved.error };
 		}
 
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal);
 			if (this._navigationId !== navId) {
 				this.emit('superseded', navId, currentUrl, 'initial');
 				return { success: false, error: 'Navigation superseded' };
@@ -433,7 +494,7 @@ export class RouterService {
 				return { success: false, error: 'Navigation blocked by guard' };
 			}
 
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal);
 			if (this._navigationId !== navId) {
 				this.emit('superseded', navId, currentUrl, 'initial');
 				return { success: false, error: 'Navigation superseded' };
@@ -441,7 +502,7 @@ export class RouterService {
 			if (!resolverResult.success) {
 				// Commit an empty result so outlets render their 404 view
 				// (mirrors the previous initial-load behavior).
-				this.commit({ matches: [], params: {}, isExactMatch: false });
+				this.commit({ matches: [], params: {}, isExactMatch: false }, true);
 				const error = resolverResult.error ?? 'Navigation blocked by resolver';
 				this.emit('error', navId, currentUrl, 'initial', { error });
 				return { success: false, error };
@@ -482,7 +543,7 @@ export class RouterService {
 			console.error(`[Melodic] ${error}`);
 			return { success: false, error };
 		}
-		path = local;
+		path = this.resolveRelativeToCurrent(local);
 
 		const fullPath = appendQueryParams(path, queryParams);
 		const chain = redirect ? redirect.chain : [];
@@ -490,7 +551,7 @@ export class RouterService {
 
 		// Claim this navigation. Any newer navigate() bumps the id, letting this
 		// one detect it was superseded after an await and bail before committing.
-		const navId = ++this._navigationId;
+		const { navId, signal } = this.claimNavigation(redirect !== null);
 		const { pathname, search, hash } = this.parseUrl(fullPath);
 		this._pendingTarget = { pathname, queryParams: new URLSearchParams(search) };
 
@@ -500,7 +561,9 @@ export class RouterService {
 			const error = `Redirect limit (${MAX_REDIRECTS}) exceeded: ${[...chain, fullPath].join(' → ')}`;
 			console.error(`[Melodic] ${error}`);
 			this._pendingTarget = null;
+			this.releaseNavigation(navId);
 			this.emit('error', navId, fullPath, 'imperative', { error });
+			this.restoreCommittedEntry();
 			return { success: false, error };
 		}
 
@@ -518,14 +581,25 @@ export class RouterService {
 			skipResolvers
 		});
 
+		let committed = false;
+
 		try {
 			// Same-URL navigation: leave history and resolved data alone and
 			// only re-apply scrolling, unless the caller asked for a reload.
-			const targetUrl = `${pathname}${search}`;
-			if (onSameUrlNavigation === 'ignore' && targetUrl === this._currentPath && this._committedRoute() !== null) {
+			// "Same" means the rendered view AND the address bar: while a
+			// back/forward is undecided they differ, and ignoring the call
+			// would leave the URL of one page over the view of another.
+			const targetUrl = this.toLocationForm(`${pathname}${search}`);
+			const isCurrentUrl =
+				targetUrl === this._currentPath && targetUrl === `${window.location.pathname}${window.location.search}` && this._committedRoute() !== null;
+
+			if (onSameUrlNavigation === 'ignore' && isCurrentUrl && !this._commitFailed) {
 				if (hash) {
-					// A hash-only change still gets its own history entry.
+					// A hash-only change still gets its own history entry, and
+					// leaving this one must not lose where it was scrolled to.
+					this.rememberScrollPosition();
 					this.pushOrReplace(replace, data, fullPath);
+					this._committedIndex = this._historyIndex;
 					this.scrollToHash(hash.slice(1));
 				} else if (scrollToTop) {
 					window.scrollTo(0, 0);
@@ -536,7 +610,7 @@ export class RouterService {
 			}
 
 			if (!skipDeactivation && this._currentMatches.length > 0) {
-				const deactivateResult = await this.runDeactivationGuards(fullPath);
+				const deactivateResult = await this.runDeactivationGuards(fullPath, signal);
 				if (this._navigationId !== navId) {
 					return superseded();
 				}
@@ -549,6 +623,7 @@ export class RouterService {
 						return this.navigateInternal(deactivateResult, redirectOptions(), { chain: [...chain, fullPath], skipDeactivation: true });
 					}
 					this.emit('blocked', navId, fullPath, 'imperative', { error: 'Navigation blocked by guard' });
+					this.restoreCommittedEntry();
 					return { success: false, error: 'Navigation blocked by guard' };
 				}
 			}
@@ -577,11 +652,12 @@ export class RouterService {
 
 			if (resolved.error) {
 				this.emit('error', navId, fullPath, 'imperative', { error: resolved.error });
+				this.restoreCommittedEntry();
 				return { success: false, error: resolved.error };
 			}
 
 			if (!skipGuards && matchResult.matches.length > 0) {
-				const guardResult = await this.runGuards(matchResult);
+				const guardResult = await this.runGuards(matchResult, signal);
 				if (this._navigationId !== navId) {
 					return superseded();
 				}
@@ -594,29 +670,42 @@ export class RouterService {
 						return this.navigateInternal(guardResult, redirectOptions(), { chain: [...chain, fullPath], skipDeactivation: true });
 					}
 					this.emit('blocked', navId, fullPath, 'imperative', { error: 'Navigation blocked by guard' });
+					this.restoreCommittedEntry();
 					return { success: false, error: 'Navigation blocked by guard' };
 				}
 			}
 
 			if (!skipResolvers && matchResult.matches.length > 0) {
-				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal);
 				if (this._navigationId !== navId) {
 					return superseded();
 				}
 				if (!resolverResult.success) {
 					const error = resolverResult.error ?? 'Navigation blocked by resolver';
 					this.emit('error', navId, fullPath, 'imperative', { error });
+					this.restoreCommittedEntry();
 					return { success: false, error };
 				}
 			}
 
 			// Params/context must be current before the history update fires
 			// NavigationEvent…
+			const previousMatch = this._contextService.getCurrentMatchResult();
 			this.setCurrentMatches(matchResult);
 
 			this.rememberScrollPosition();
-			this.pushOrReplace(replace, data, fullPath);
+			try {
+				// Retrying a page that failed to load replaces its entry.
+				this.pushOrReplace(replace || (this._commitFailed && isCurrentUrl), data, fullPath);
+			} catch (error) {
+				// The browser refused the entry (uncloneable `data`, …), so
+				// the old page is still the current one.
+				this.setCurrentMatches(previousMatch ?? { matches: [], params: {}, isExactMatch: false });
+				throw error;
+			}
 			this._currentPath = targetUrl;
+			this.settlePosition(false);
+			committed = true;
 
 			// …while outlets must only render once window.location reflects the
 			// target (components commonly read the location on create).
@@ -635,13 +724,88 @@ export class RouterService {
 				success: true,
 				url: fullPath
 			};
+		} catch (error) {
+			// `navigate()` never rejects: most callers do not await it.
+			console.error(`[Melodic] Navigation to '${fullPath}' failed:`, error);
+
+			if (committed) {
+				// A subscriber threw after the route was already in place.
+				this.emit('end', navId, fullPath, 'imperative', { result: this._committedRoute() ?? undefined });
+				return { success: true, url: fullPath };
+			}
+
+			const message = error instanceof Error ? error.message : String(error);
+			this.emit('error', navId, fullPath, 'imperative', { error: message });
+			if (this._navigationId === navId) {
+				this.restoreCommittedEntry();
+			}
+			return { success: false, error: message };
 		} finally {
+			this.releaseNavigation(navId);
+
 			// Only clear if we're still the latest navigation, so a newer navigate
 			// that set its own pending target isn't wiped by an older one finishing.
 			if (this._navigationId === navId) {
 				this._pendingTarget = null;
 			}
 		}
+	}
+
+	/**
+	 * `?page=2` and `#top` address the current page; an empty path is the root,
+	 * like every other path without a leading slash.
+	 */
+	private resolveRelativeToCurrent(path: string): string {
+		if (path === '') {
+			return '/';
+		}
+
+		if (path.startsWith('?')) {
+			return `${window.location.pathname}${path}`;
+		}
+
+		return path.startsWith('#') ? `${window.location.pathname}${window.location.search}${path}` : path;
+	}
+
+	/** Spell a path the way `window.location` will (`/café` → `/caf%C3%A9`). */
+	private toLocationForm(path: string): string {
+		try {
+			const url = new URL(path, window.location.href);
+			return `${url.pathname}${url.search}`;
+		} catch {
+			return path;
+		}
+	}
+
+	/**
+	 * Undo a browser back/forward that did not end in a committed route, so the
+	 * address bar matches the view again. Does nothing when the browser has not
+	 * moved.
+	 */
+	private restoreCommittedEntry(): void {
+		const moved = this._uncommittedPopState;
+		if (!moved) {
+			return;
+		}
+
+		this._uncommittedPopState = null;
+
+		if (moved.targetIndex === null) {
+			history.replaceState(moved.state, '', this._currentPath);
+			return;
+		}
+
+		// Step back to the entry we were on instead of overwriting the entry
+		// the browser already moved to ([A,B,C] → [A,C,C]).
+		const delta = this._committedIndex - moved.targetIndex;
+		if (delta === 0) {
+			// `history.go(0)` reloads the page.
+			history.replaceState(moved.state, '', this._currentPath);
+			return;
+		}
+
+		this._correctingTo = this._committedIndex;
+		history.go(delta);
 	}
 
 	public async navigateByName(name: string, params: Record<string, string> = {}, options: INavigationOptions = {}): Promise<INavigationResult> {
@@ -677,7 +841,7 @@ export class RouterService {
 		history.go(delta);
 	}
 
-	public async runDeactivationGuards(targetPath: string): Promise<boolean | string> {
+	public async runDeactivationGuards(targetPath: string, signal?: AbortSignal): Promise<boolean | string> {
 		for (const match of this._currentMatches) {
 			const guards = match.route.canDeactivate ?? [];
 
@@ -686,10 +850,15 @@ export class RouterService {
 					matches: this._currentMatches,
 					params: this._contextService.getCurrentParams(),
 					isExactMatch: true
-				});
+				}, signal);
 				context.targetPath = targetPath;
 
 				const result = await this.executeGuard(guard, 'canDeactivate', context);
+
+				// Superseded: the caller discards the answer, so ask no more.
+				if (signal?.aborted) {
+					return false;
+				}
 
 				if (result !== true) {
 					return result;
@@ -700,13 +869,18 @@ export class RouterService {
 		return true;
 	}
 
-	public async runGuards(matchResult: IRouteMatchResult): Promise<boolean | string> {
+	public async runGuards(matchResult: IRouteMatchResult, signal?: AbortSignal): Promise<boolean | string> {
 		for (const match of matchResult.matches) {
 			const guards = match.route.canActivate ?? [];
 
 			for (const guard of guards) {
-				const context = this.createGuardContext(match, matchResult);
+				const context = this.createGuardContext(match, matchResult, signal);
 				const result = await this.executeGuard(guard, 'canActivate', context);
+
+				// Superseded: the caller discards the answer, so ask no more.
+				if (signal?.aborted) {
+					return false;
+				}
 
 				if (result !== true) {
 					return result;
@@ -727,12 +901,16 @@ export class RouterService {
 			const result: AsyncGuardResult = fn.call(guard, context);
 			return result instanceof Promise ? await result : result;
 		} catch (error) {
+			if (context.signal?.aborted) {
+				// The guard gave up because its navigation was superseded.
+				return false;
+			}
 			console.error(`[Melodic] ${method} guard for '${context.targetPath}' threw; treating as blocked:`, error);
 			return false;
 		}
 	}
 
-	private createGuardContext(match: IRouteMatch, matchResult: IRouteMatchResult): IGuardContext {
+	private createGuardContext(match: IRouteMatch, matchResult: IRouteMatchResult, signal?: AbortSignal): IGuardContext {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
@@ -741,8 +919,10 @@ export class RouterService {
 			// guards/resolvers run), not the current location.
 			queryParams: this.targetQueryParams(),
 			targetPath: this.targetPathname(),
-			currentPath: window.location.pathname,
-			data: match.route.data
+			// During back/forward the browser is already on the target URL.
+			currentPath: this._uncommittedPopState ? this.parseUrl(this._currentPath).pathname : window.location.pathname,
+			data: match.route.data,
+			signal
 		};
 	}
 
@@ -762,7 +942,7 @@ export class RouterService {
 	 * navigation clear or overwrite the resolved data of the navigation that
 	 * actually won.
 	 */
-	public async runResolvers(matchResult: IRouteMatchResult, isCurrent: () => boolean = () => true): Promise<{ success: boolean; error?: string }> {
+	public async runResolvers(matchResult: IRouteMatchResult, isCurrent: () => boolean = () => true, signal?: AbortSignal): Promise<{ success: boolean; error?: string }> {
 		const collected: Array<{ depth: number; data: Record<string, unknown> }> = [];
 
 		for (let depth = 0; depth < matchResult.matches.length; depth++) {
@@ -773,7 +953,7 @@ export class RouterService {
 				continue;
 			}
 
-			const context = this.createResolverContext(match, matchResult);
+			const context = this.createResolverContext(match, matchResult, signal);
 			const entries = Object.entries(resolvers);
 
 			const settled = await Promise.all(
@@ -785,6 +965,10 @@ export class RouterService {
 					}
 				})
 			);
+
+			if (!isCurrent()) {
+				return { success: false, error: 'Navigation superseded' };
+			}
 
 			const failure = settled.find((entry) => 'error' in entry);
 			if (failure && 'error' in failure) {
@@ -824,24 +1008,41 @@ export class RouterService {
 	private async handlePopState(event: PopStateEvent): Promise<void> {
 		// Our own corrective history.go() produces a popstate we must not treat
 		// as a user navigation.
-		if (this._ignorePopStates > 0) {
-			this._ignorePopStates--;
-			this._historyIndex = this.readHistoryIndex(event.state) ?? this._historyIndex;
-			return;
+		if (this._correctingTo !== null) {
+			const expected = this._correctingTo;
+			const arrived = this.readHistoryIndex(event.state) ?? expected;
+			this._correctingTo = null;
+
+			if (arrived === expected) {
+				this._historyIndex = expected;
+				return;
+			}
 		}
 
 		const targetPath = `${window.location.pathname}${window.location.search}`;
-		const previousPath = this._currentPath;
-		const previousIndex = this._historyIndex;
 		const targetIndex = this.readHistoryIndex(event.state);
 
-		this.rememberScrollPosition(previousIndex);
+		this.rememberScrollPosition();
 
 		// A hash-only change (same pathname and query) is not a route change:
 		// re-running guards and resolvers for it double-fetches and can even
 		// bounce the user out of the page they are reading.
-		if (targetPath === previousPath && this._committedRoute() !== null) {
-			this._historyIndex = targetIndex ?? this._historyIndex;
+		if (targetPath === this._currentPath && this._committedRoute() !== null && !this._commitFailed) {
+			if (this._uncommittedPopState) {
+				// Back on the rendered page before the previous back/forward was
+				// decided: drop it, or it would commit over this URL.
+				const { navId } = this.claimNavigation();
+				this.releaseNavigation(navId);
+				this._pendingTarget = null;
+			}
+
+			if (targetIndex !== null) {
+				this._historyIndex = targetIndex;
+			} else {
+				this.adoptNativeEntry();
+			}
+			this.settlePosition(false);
+
 			if (window.location.hash) {
 				this.scrollToHash(window.location.hash.slice(1));
 			} else {
@@ -850,7 +1051,9 @@ export class RouterService {
 			return;
 		}
 
-		const navId = ++this._navigationId;
+		const { navId, signal } = this.claimNavigation();
+		this._historyIndex = targetIndex ?? this._historyIndex;
+		this._uncommittedPopState = { targetIndex, state: event.state };
 		// window.location is already the target. Drop the pending target of any
 		// imperative navigation this one supersedes — its `finally` will not
 		// (it is no longer the latest), and leaving it would make guards,
@@ -858,18 +1061,15 @@ export class RouterService {
 		this._pendingTarget = null;
 		this.emit('start', navId, targetPath, 'popstate');
 
-		const revert = (): void => {
-			if (targetIndex !== null) {
-				// Step back to the entry we were on instead of overwriting the
-				// entry the browser already moved to ([A,B,C] → [A,C,C]).
-				this._ignorePopStates++;
-				history.go(previousIndex - targetIndex);
-			} else {
-				history.replaceState(event.state, '', previousPath);
-			}
-		};
+		try {
+			await this.runPopStateNavigation(event, navId, signal, targetPath);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
 
-		const deactivateResult = await this.runDeactivationGuards(targetPath);
+	private async runPopStateNavigation(event: PopStateEvent, navId: number, signal: AbortSignal, targetPath: string): Promise<void> {
+		const deactivateResult = await this.runDeactivationGuards(targetPath, signal);
 		if (this._navigationId !== navId) {
 			this.emit('superseded', navId, targetPath, 'popstate');
 			return;
@@ -878,18 +1078,13 @@ export class RouterService {
 		if (deactivateResult !== true) {
 			if (typeof deactivateResult === 'string') {
 				this.emit('redirect', navId, targetPath, 'popstate', { redirectTo: deactivateResult });
-				// The browser already moved to the target entry; the replace
-				// below must stamp THAT entry's index, not the one we left.
-				this._historyIndex = targetIndex ?? this._historyIndex;
 				await this.navigateInternal(deactivateResult, { replace: true }, { chain: [targetPath], skipDeactivation: true });
 			} else {
 				this.emit('blocked', navId, targetPath, 'popstate', { error: 'Navigation blocked by guard' });
-				revert();
+				this.restoreCommittedEntry();
 			}
 			return;
 		}
-
-		this._historyIndex = targetIndex ?? this._historyIndex;
 
 		const resolved = await this.resolveMatch(window.location.pathname, () => this._navigationId === navId);
 		if (resolved.superseded || this._navigationId !== navId) {
@@ -907,13 +1102,13 @@ export class RouterService {
 
 		if (resolved.error) {
 			this._currentPath = targetPath;
-			this.commit({ matches: [], params: {}, isExactMatch: false });
+			this.commit({ matches: [], params: {}, isExactMatch: false }, true);
 			this.emit('error', navId, targetPath, 'popstate', { error: resolved.error });
 			return;
 		}
 
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal);
 			if (this._navigationId !== navId) {
 				this.emit('superseded', navId, targetPath, 'popstate');
 				return;
@@ -924,20 +1119,19 @@ export class RouterService {
 					await this.navigateInternal(guardResult, { replace: true }, { chain: [targetPath], skipDeactivation: true });
 				} else {
 					this.emit('blocked', navId, targetPath, 'popstate', { error: 'Navigation blocked by guard' });
-					this._historyIndex = previousIndex;
-					revert();
+					this.restoreCommittedEntry();
 				}
 				return;
 			}
 
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal);
 			if (this._navigationId !== navId) {
 				this.emit('superseded', navId, targetPath, 'popstate');
 				return;
 			}
 			if (!resolverResult.success) {
 				this._currentPath = targetPath;
-				this.commit({ matches: [], params: {}, isExactMatch: false });
+				this.commit({ matches: [], params: {}, isExactMatch: false }, true);
 				this.emit('error', navId, targetPath, 'popstate', { error: resolverResult.error ?? 'Navigation blocked by resolver' });
 				return;
 			}
@@ -970,14 +1164,34 @@ export class RouterService {
 		} else {
 			history.pushState(state, '', fullPath);
 			// Forward entries are gone once a new one is pushed.
-			for (const key of [...this._scrollPositions.keys()]) {
-				if (key >= index) {
-					this._scrollPositions.delete(key);
-				}
-			}
+			this.forgetScrollPositionsFrom(index);
 		}
 
 		this._historyIndex = index;
+		this._currentHash = window.location.hash;
+	}
+
+	/**
+	 * Index the entry a native `<a href="#section">` just created. The browser
+	 * adds it with no state; left unstamped, every later index is off by one
+	 * and a blocked back/forward steps by the wrong delta. Clicking the hash
+	 * that is already showing replaces the current entry instead.
+	 */
+	private adoptNativeEntry(): void {
+		if (window.location.hash !== this._currentHash) {
+			this._historyIndex++;
+			this.forgetScrollPositionsFrom(this._historyIndex);
+		}
+
+		this.ensureHistoryStamp();
+	}
+
+	private forgetScrollPositionsFrom(index: number): void {
+		for (const key of [...this._scrollPositions.keys()]) {
+			if (key >= index) {
+				this._scrollPositions.delete(key);
+			}
+		}
 	}
 
 	/**
@@ -1109,14 +1323,15 @@ export class RouterService {
 		return result instanceof Promise ? await result : result;
 	}
 
-	private createResolverContext(match: IRouteMatch, matchResult: IRouteMatchResult): IResolverContext {
+	private createResolverContext(match: IRouteMatch, matchResult: IRouteMatchResult, signal?: AbortSignal): IResolverContext {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
 			params: matchResult.params,
 			// Reflect the navigation TARGET, not the current location.
 			queryParams: this.targetQueryParams(),
-			targetPath: this.targetPathname()
+			targetPath: this.targetPathname(),
+			signal
 		};
 	}
 }

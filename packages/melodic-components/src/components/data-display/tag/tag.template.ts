@@ -21,6 +21,7 @@ export function tagTemplate(c: TagComponent) {
 					})}
 					type="button"
 					role="checkbox"
+					aria-labelledby="content"
 					aria-checked=${c.checked ? 'true' : 'false'}
 					.disabled=${c.disabled}
 					@click=${c.handleCheck}
@@ -38,7 +39,7 @@ export function tagTemplate(c: TagComponent) {
 				'ml-tag__dot': true,
 				[`ml-tag__dot--${dotColor}`]: true
 			})}></span>` : ''}
-			<span class="ml-tag__content"><slot></slot></span>
+			<span class="ml-tag__content" id="content"><slot></slot></span>
 			${c.count ? html`<span class="ml-tag__count">${c.count}</span>` : ''}
 			${c.closable ? html`
 				<button

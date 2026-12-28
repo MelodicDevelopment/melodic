@@ -1,8 +1,9 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import { OverlayPositioner } from '../../../utils/overlay/index.js';
 import { isDeepFocusWithin } from '../../../utils/accessibility/focus-trap.js';
+import { getHostLabel } from '../host-label.js';
 import { datePickerTemplate } from './date-picker.template.js';
 import { datePickerStyles } from './date-picker.styles.js';
 
@@ -32,9 +33,12 @@ function formatDisplayDate(iso: string, locale?: string): string {
  * Short numeric date formatter for `locale` (the browser's when empty).
  * An unknown or malformed locale tag falls back to the browser's instead of
  * throwing out of the render.
+ *
+ * Always the Gregorian calendar: `value` is an ISO date, while th-TH or fa-IR
+ * default to another calendar whose years would be read back as ISO years.
  */
 function dateFormatter(locale?: string): Intl.DateTimeFormat {
-	const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
+	const options: Intl.DateTimeFormatOptions = { calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit' };
 	try {
 		return new Intl.DateTimeFormat(locale || undefined, options);
 	} catch {
@@ -152,9 +156,9 @@ function parseDateInput(text: string, locale?: string): string | null {
 	selector: 'ml-date-picker',
 	template: datePickerTemplate,
 	styles: datePickerStyles,
-	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min', 'max', 'min-year', 'max-year', 'locale']
+	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min', 'max', 'min-year', 'max-year', 'locale', 'week-starts-on', 'aria-label']
 })
-export class DatePickerComponent implements IElementRef, OnCreate, OnDestroy {
+export class DatePickerComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Selected date in ISO format (YYYY-MM-DD) */
@@ -183,9 +187,14 @@ export class DatePickerComponent implements IElementRef, OnCreate, OnDestroy {
 
 	/**
 	 * BCP 47 locale for the displayed and accepted date format. Defaults to
-	 * the browser's locale — the format used to be hardcoded MM/DD/YYYY.
+	 * the browser's locale — the format used to be hardcoded MM/DD/YYYY. When
+	 * set it also gives the calendar its month and weekday names, which are
+	 * English otherwise.
 	 */
 	public locale = '';
+
+	/** Day the calendar's weeks start on (0=Sunday, 1=Monday) */
+	public weekStartsOn = 0;
 
 	/** Minimum selectable date (YYYY-MM-DD) */
 	public min = '';
@@ -208,19 +217,27 @@ export class DatePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	}));
 	private _restoreFocusOnClose = false;
 
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
 	/** The formatted text shown in the input (MM/DD/YYYY) */
 	public get displayValue(): string {
 		return formatDisplayDate(this.value, this.locale);
 	}
 
-	public onCreate(): void {
+	public onConnect(): void {
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) {
 			popoverEl.addEventListener('toggle', this._handleToggle);
 		}
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
+		// Leaving the document hides the popover without a `toggle` event.
+		this.isOpen = false;
+		this._restoreFocusOnClose = false;
 		this._positioner.stop();
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) {

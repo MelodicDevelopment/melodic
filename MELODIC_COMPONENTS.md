@@ -907,11 +907,11 @@ const cleanup = autoUpdate(trigger, panel, () => {
 
 | Export | Signature | Description |
 |--------|-----------|-------------|
-| `createFocusTrap` | `(container: HTMLElement, options?: FocusTrapOptions) => FocusTrap` | Returns `{ activate(), deactivate(options?: { returnFocus?: boolean }), isActive() }`. Options: `initialFocus`, `returnFocus` (elements), `autoFocus`. The trap follows slots and descends into nested shadow roots, so controls inside nested components (`ml-input`, `ml-button`, …) are trapped too |
+| `createFocusTrap` | `(container: HTMLElement, options?: FocusTrapOptions) => FocusTrap` | Returns `{ activate(), deactivate(options?: { returnFocus?: boolean }), isActive() }`. Options: `initialFocus`, `returnFocus` (elements), `autoFocus`. The trap follows slots and descends into nested shadow roots, so controls inside nested components (`ml-input`, `ml-button`, …) are trapped too. Controls with a negative `tabindex` are left out |
 | `focusTrap` | `(container: HTMLElement, options?: FocusTrapOptions) => () => void` | Activates a trap immediately; returns a function that deactivates it |
 | `getDeepActiveElement` | `() => Element \| null` | The focused element, descending through nested shadow roots |
 | `isDeepFocusWithin` | `(container: Node) => boolean` | Whether focus is inside `container`, across shadow roots |
-| `getFocusableElements` | `(container: HTMLElement, options?: GetFocusableOptions) => HTMLElement[]` | Focusable descendants. `{ deep: true }` walks the composed tree — into the shadow roots of nested custom elements and through `<slot>`s — and returns elements in tab order; the default (`deep: false`) searches only the container's own tree |
+| `getFocusableElements` | `(container: HTMLElement, options?: GetFocusableOptions) => HTMLElement[]` | Focusable descendants. `{ deep: true }` walks the composed tree — into the shadow roots of nested custom elements and through `<slot>`s — and returns elements in tab order; the default (`deep: false`) searches only the container's own tree. `{ tabbable: true }` leaves out controls with a negative `tabindex` |
 | `getFirstFocusable` / `getLastFocusable` | `(container: HTMLElement) => HTMLElement \| null` | First / last focusable descendant |
 | `focusFirst` / `focusLast` | `(container: HTMLElement) => boolean` | Focus the first / last focusable descendant; returns whether one was found |
 | `isFocusVisible` | `() => boolean` | `true` when the last interaction was keyboard-based |
@@ -926,7 +926,7 @@ const cleanup = autoUpdate(trigger, panel, () => {
 | `supportsAriaElementReferences` | `() => boolean` | Whether the browser supports ARIA element reflection |
 | `canReferenceElement` | `(from: Element, to: Element) => boolean` | Whether an ARIA element reference from `from` to `to` will be honoured: `to` must be in `from`'s own tree or one of its shadow-including ancestor trees. A light-DOM element cannot reference into a shadow root |
 
-Types: `FocusTrap`, `FocusTrapOptions`, `FocusTrapDeactivateOptions`, `GetFocusableOptions` (`{ deep?: boolean }`).
+Types: `FocusTrap`, `FocusTrapOptions`, `FocusTrapDeactivateOptions`, `GetFocusableOptions` (`{ deep?: boolean; tabbable?: boolean }`).
 
 **Slot and click helpers**
 
@@ -1019,6 +1019,10 @@ Type: `TooltipDirectiveOptions` — `{ content: string; placement?: string }`.
 | Event | Detail | Description |
 |-------|--------|-------------|
 | `ml:click` | `{ originalEvent: MouseEvent }` | Click (not when disabled/loading) |
+
+Native `click` listeners on a disabled or loading `ml-button` do not run either.
+
+**Accessible name:** an `aria-label` on the element is forwarded to the inner button — set one on icon-only buttons. The other form components do the same when they have no `label`.
 
 #### Usage
 
@@ -1530,7 +1534,7 @@ In `multiple` mode the trigger shows the selected options as removable tags plus
 
 #### Keyboard
 
-Enter/Space (open/select), Escape (close — only handled while open), ArrowDown/Up (open/navigate), Home/End, Tab (close), printable characters (type-ahead to the matching option)
+Enter/Space (open/select), Escape (close — only handled while open), ArrowDown (open/navigate), ArrowUp (navigate while open), Home/End, Tab (close), printable characters (type-ahead to the matching option)
 
 #### Usage
 
@@ -1626,7 +1630,7 @@ The `value` / `values` / `multiple` rules are the same as for `ml-select` (share
 | `ml:open` | none |
 | `ml:close` | none |
 
-**Keyboard:** Enter (select focused option), Escape (close — only handled while open), ArrowDown/Up (open/navigate), Backspace (multiple: remove last tag when the search is empty), Tab (close)
+**Keyboard:** Enter (select focused option), Escape (close — only handled while open), ArrowDown (open/navigate), ArrowUp (navigate while open), Backspace (multiple: remove last tag when the search is empty), Tab (close)
 
 #### Usage
 
@@ -1697,11 +1701,11 @@ Same token names as `ml-select` with the `--ml-autocomplete-` prefix and the sam
 
 #### Props / Attributes
 
-`value` (ISO `YYYY-MM-DD`), `placeholder` (`'Select date'`), `label`, `hint`, `error`, `size` (`'sm'`|`'md'`|`'lg'`), `disabled`, `required`, `min`, `max`, `min-year`, `max-year`, `locale`
+`value` (ISO `YYYY-MM-DD`), `placeholder` (`'Select date'`), `label`, `hint`, `error`, `size` (`'sm'`|`'md'`|`'lg'`), `disabled`, `required`, `min`, `max`, `min-year`, `max-year`, `locale`, `week-starts-on` (`0` = Sunday (default), `1` = Monday, …)
 
 `value`, `min` and `max` are always ISO dates. The field is a plain text input: the user can type a date (ISO `YYYY-MM-DD`, or the locale's own short numeric date — whatever the field itself displays parses back, including separators such as `2001. 02. 03.`, trailing literals and non-ASCII digits) or pick from the calendar popover. Typed input that is invalid or outside `min` / `max` reverts to the last committed value; clearing the field commits `''`.
 
-`locale` is a BCP 47 tag for the displayed and accepted date format. It defaults to the browser's locale (not the document's `lang`); an unknown tag also falls back to the browser's.
+`locale` is a BCP 47 tag for the displayed and accepted date format. It defaults to the browser's locale (not the document's `lang`); an unknown tag also falls back to the browser's. When set, the calendar's month and weekday names use it too; they are English otherwise. Dates are always Gregorian, also in locales that default to another calendar (th-TH, fa-IR).
 
 The calendar header shows clickable month and year labels. Clicking the month swaps the day grid for a month picker; clicking the year swaps it for a year grid paged 12 years at a time. `min-year` / `max-year` bound how far the year picker can reach (defaults: current year − 120 to current year + 10) — handy for birthday inputs.
 
@@ -1754,7 +1758,7 @@ Standalone calendar grid — the same calendar `ml-date-picker` shows in its pop
 
 #### Props / Attributes
 
-`value` (ISO `YYYY-MM-DD`), `min`, `max`, `min-year`, `max-year` — same meaning as on `ml-date-picker`.
+`value` (ISO `YYYY-MM-DD`), `min`, `max`, `min-year`, `max-year`, `week-starts-on` — same meaning as on `ml-date-picker`. `locale` — BCP 47 tag for month, weekday and day names (English when empty or malformed).
 
 #### Events
 
@@ -1768,6 +1772,7 @@ Standalone calendar grid — the same calendar `ml-date-picker` shows in its pop
 
 ```html
 <ml-calendar value="2026-02-08" min="2026-01-01" max="2026-12-31"></ml-calendar>
+<ml-calendar locale="de-DE" week-starts-on="1"></ml-calendar>
 ```
 
 #### Key CSS Custom Properties
@@ -1807,7 +1812,7 @@ Standalone calendar grid — the same calendar `ml-date-picker` shows in its pop
 | `step` | `step` | `number` | `15` (set to `1` to show the seconds field and emit `HH:mm:ss`) |
 | `twelveHour` | `twelve-hour` | `boolean` | `true` (`twelve-hour="false"` for 24-hour display) |
 
-The popover has hour / minute (/ second) steppers, an AM/PM toggle in 12-hour mode, a Now button and a confirm button. The steppers and Now respect `min` / `max`.
+The popover has hour / minute (/ second) steppers, an AM/PM toggle in 12-hour mode, a Now button and a confirm button. The steppers and Now respect `min` / `max`. A time typed into the field outside them is not committed and reverts on blur; a `min` later than `max` describes a window over midnight.
 
 **Keyboard:** Space, F4 or Alt+ArrowDown opens the popover; Escape closes it.
 
@@ -1861,6 +1866,8 @@ Composes `ml-date-picker` + `ml-time-picker` side-by-side.
 | `maxTime` | `max-time` | `string` | `''` (`HH:mm`) |
 | `step` | `step` | `number` | `15` |
 | `twelveHour` | `twelve-hour` | `boolean` | `true` |
+| `locale` | `locale` | `string` | `''` (passed to the date picker) |
+| `weekStartsOn` | `week-starts-on` | `number` | `0` (Sunday; passed to the date picker) |
 | `timezone` | `timezone` | `string` | `''` (IANA name, e.g. `America/Detroit`) |
 | `timezoneLabel` | `timezone-label` | `'short'` \| `'long'` \| `'offset'` \| `'none'` | `'short'` (`EDT` / `Eastern Daylight Time` / `GMT-4` / no label) |
 | `viewerHint` | `viewer-hint` | `boolean` | `false` |
@@ -1926,7 +1933,8 @@ Wrapper that connects labels, hints, errors, and ARIA attributes to any slotted 
 
 - Sets an `id` on the slotted control when it has none
 - Describes the control with the hint and error text by copying it onto the control as `aria-description` (neither an `aria-describedby` IDREF nor an element reference from the light-DOM control can reach into the field's shadow root). For a slotted `ml-*` control, the description, `aria-invalid` and `aria-required` are also put on the focusable control inside it
-- Syncs `aria-invalid` (while `error` is set) and `aria-required` on every render, and mirrors `disabled` onto the control in both directions (`aria-disabled` when the control has no `disabled` property)
+- Syncs `aria-invalid` (while `error` is set) and `aria-required` on every render, and carries `disabled` onto the control (`aria-disabled` when it has no `disabled` property). Clearing it re-enables only a control the field itself disabled
+- Names the control after `label` by copying it as `aria-label`, unless the control already has a name (its own `label`, `aria-label`, `aria-labelledby` or `<label>`)
 - Clicking the label focuses the control
 - Styles native slotted inputs with proper token-based focus rings, error states, size variants
 
@@ -2063,7 +2071,7 @@ Auto-color mapping: `pdf/html/xml` → red, `doc/docx/css/ts/mp4/mov/avi/webm` �
 |----------|-----------|------|---------|--------|
 | `variant` | `variant` | `CardVariant` | `'default'` | `'default'`, `'outlined'`, `'elevated'`, `'filled'` |
 | `hoverable` | `hoverable` | `boolean` | `false` | |
-| `clickable` | `clickable` | `boolean` | `false` | |
+| `clickable` | `clickable` | `boolean` | `false` | Makes the card a button: in the tab order, activated by click, Enter or Space |
 
 #### Variants
 
@@ -2080,7 +2088,7 @@ Auto-color mapping: `pdf/html/xml` → red, `doc/docx/css/ts/mp4/mov/avi/webm` �
 
 | Event | Detail | Condition |
 |-------|--------|-----------|
-| `ml:click` | `{ originalEvent: MouseEvent }` | Only when `clickable` |
+| `ml:click` | `{ originalEvent: MouseEvent }` | Only when `clickable`; also fired by Enter / Space on the card |
 
 #### Key CSS Custom Properties
 
@@ -2573,6 +2581,11 @@ With `interactive`, the host gets `role="button"` and `tabindex="0"` (no tab sto
 | `manualSort` | `manual-sort` | `boolean` | `false` — skip client-side sorting; `rows` render in the order given while header clicks still update `sortKey` / `sortDirection` and fire `ml:sort` (server-side sorting) |
 | `clickableRows` | `clickable-rows` | `boolean` | `false` — pointer cursor + hover affordance for rows, and makes each row a tab stop that fires `ml:row-click` on Enter/Space; set it when listening for `ml:row-click` |
 | `rowKey` | `row-key` | `string \| ((row, index) => unknown) \| null` | `null` — row identity: a property name (`row-key="id"`) or, via the property, a function. When set, a rendered row's DOM follows its record across sorting instead of being reused by position |
+| `loading` | `loading` | `boolean` | `false` — marks it busy and shows / announces the loading text |
+| `loadingText` | `loading-text` | `string` | `'Loading…'` |
+| `emptyText` | `empty-text` | `string` | `''` — shown when there are no rows; nothing is shown while it is empty |
+| `selectedIndices` | (property) | `number[]` | `[]` — selected positions in the displayed order |
+| `selectedKeys` | (property) | `unknown[]` | `[]` — keys of the selected rows; used with `rowKey` |
 | `columns` | (property) | `TableColumn[]` | `[]` |
 | `rows` | (property) | `Record<string, unknown>[]` | `[]` |
 | `sortKey` | (property) | `string` | `''` — currently sorted column key |
@@ -2589,7 +2602,7 @@ interface TableColumn {
 }
 ```
 
-**Slots:** `footer`, `header-actions`
+**Slots:** `footer`, `header-actions`, `empty`, `loading`
 
 **CSS parts:** `header-cell`, `row`, `cell`
 
@@ -2598,14 +2611,18 @@ interface TableColumn {
 | Event | Detail |
 |-------|--------|
 | `ml:sort` | `{ key: string, direction: 'asc' \| 'desc' }` |
-| `ml:select` | `{ selectedRows: Record<string, unknown>[], selectedIndices: number[], allSelected: boolean }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting clears a non-empty selection; replacing `rows` clears the selection without an event |
+| `ml:select` | `{ selectedRows: Record<string, unknown>[], selectedIndices: number[], allSelected: boolean }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting clears a non-empty selection; replacing `rows`, or changing the sort in code, clears the selection without an event. With `row-key`, the detail also has `selectedKeys`, and the selection is kept |
 | `ml:row-click` | `{ row, index }` — `index` is the row's position in the rendered (sorted) order |
 
 **Keyboard:** sortable column headers are focusable; Enter/Space sorts. With `clickable-rows`, rows are focusable and Enter/Space fires `ml:row-click` (keys pressed inside a cell's own controls are left to them).
 
-**Sorting:** numbers sort numerically, `Date` values chronologically, everything else as text in natural order (`item 2` before `item 10`); `null` / `undefined` sort last in either direction.
+**Sorting:** numbers sort numerically, `Date` values chronologically, everything else as text in natural order (`item 2` before `item 10`); `null`, `undefined`, `NaN` and invalid dates sort last in either direction.
 
-**ARIA:** a native `<table>` with no `role` override; `aria-sort` is set on sortable headers only.
+**Selection by key:** selection is positional by default: sorting or replacing `rows` clears it, also when done in code. With `row-key` it follows the record instead and survives all of these. `selectedKeys` holds the keys and can be written. Select-all adds or removes only the rows on display.
+
+**Empty and loading states:** nothing is shown for an empty table unless you set `empty-text` or fill the `empty` slot. `loading` sets `aria-busy` and announces `loading-text` (or the `loading` slot): with no rows the text is visible, with rows on screen they stay, dimmed.
+
+**ARIA:** a native `<table>` with no `role` override; `aria-sort` is set on sortable headers only. With `virtual`, `aria-rowcount` and `aria-rowindex` report the full set.
 
 **Virtual scroll row heights:** sm=36px, md=44px. Parent must have defined height.
 
@@ -2630,6 +2647,9 @@ interface TableColumn {
 | `--ml-table-cell-color` | `var(--ml-color-text)` | Cell text color |
 | `--ml-table-cell-padding-y` / `-x` | `var(--ml-space-4)` / `var(--ml-space-6)` | Cell padding (`-y-sm` / `-x-sm` for `size="sm"`) |
 | `--ml-table-sort-active-color` | `var(--ml-color-primary)` | Active sort icon color |
+| `--ml-table-empty-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Empty state text |
+| `--ml-table-loading-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Loading state text |
+| `--ml-table-loading-opacity` | `0.5` | Opacity of the rows while `loading` |
 
 `--ml-table-border-width`, `--ml-table-border-color` and `--ml-table-radius` are deprecated aliases — prefer the `container-*` and `divider-*` tokens.
 
@@ -2650,15 +2670,19 @@ interface TableColumn {
 | `gridTitle` | `grid-title` | `string` | `''` |
 | `description` | `description` | `string` | `''` |
 | `serverSide` | `server-side` | `boolean` | `false` |
+| `totalRows` | `total-rows` | `number` | With `serverSide`: rows in the whole dataset, so the grid can page (reads as `rows.length` until set). Client-side it reads as the filtered count and writes have no effect |
 | `pageSize` | `page-size` | `number` | `50` |
 | `virtual` | `virtual` | `boolean` | `true` (`virtual="false"` renders every row of the page) |
 | `showFilterRow` | `show-filter-row` | `boolean` | `false` |
 | `clickableRows` | `clickable-rows` | `boolean` | `false` — makes each row a tab stop that fires `ml:row-click` on Enter/Space (a click always fires it); set it when listening for `ml:row-click` |
 | `rowKey` | `row-key` | `string \| ((row, index) => unknown) \| null` | `null` — row identity: a property name (`row-key="id"`) or, via the property, a function. When set, a rendered row's DOM follows its record across sorting, filtering and paging instead of being reused by position |
+| `loading` | `loading` | `boolean` | `false` — marks it busy and shows / announces the loading text |
+| `loadingText` | `loading-text` | `string` | `'Loading…'` |
+| `emptyText` | `empty-text` | `string` | `''` — shown when there are no rows; nothing is shown while it is empty |
 | `columns` | (property) | `DataGridColumn[]` | `[]` |
 | `rows` | (property) | `Record<string, unknown>[]` | `[]` |
 
-Public state properties: `sortKey` (`''`), `sortDirection` (`'asc'`), `filters` (`Record<string, string>`, `{}`), `currentPage` (`1`), `colWidths` (`Record<string, number>`), `colOrder` (`string[]`).
+Public state properties: `sortKey` (`''`), `sortDirection` (`'asc'`), `filters` (`Record<string, string>`, `{}`), `currentPage` (`1`), `colWidths` (`Record<string, number>`), `colOrder` (`string[]`), `selectedIndices` (`number[]`), `selectedKeys` (`unknown[]`, with `rowKey`). A new `columns` array keeps the user's order and widths unless it reorders the columns or changes a `width` itself; the filter of a removed column is dropped.
 
 **Methods:** `goToPage(page: number)`, `moveColumn(key: string, delta: number)`, `resizeColumnBy(key: string, delta: number)` (delta in px; respects `minWidth` and `resizable: false`; fires `ml:column-resize`) — function fields, callable on the element or on `el.component`
 
@@ -2678,7 +2702,7 @@ interface DataGridColumn {
 }
 ```
 
-**Slots:** `toolbar-actions`
+**Slots:** `toolbar-actions`, `empty`, `loading`
 
 #### Events
 
@@ -2686,7 +2710,7 @@ interface DataGridColumn {
 |-------|--------|
 | `ml:sort` | `{ key: string, direction: 'asc' \| 'desc' }` |
 | `ml:filter` | `{ filters: Record<string, string> }` |
-| `ml:select` | `{ selectedRows: Record<string, unknown>[], selectedIndices: number[], allSelected: boolean }` — row objects plus their indices in the original `rows` array. Also fired when sorting, filtering or paging clears a non-empty selection; replacing `rows` clears the selection without an event |
+| `ml:select` | `{ selectedRows: Record<string, unknown>[], selectedIndices: number[], allSelected: boolean }` — row objects plus their indices in the original `rows` array. Also fired when sorting, filtering or paging clears a non-empty selection; replacing `rows`, or changing the sort, filters or page in code, clears the selection without an event. With `row-key`, the detail also has `selectedKeys`, and the selection is kept |
 | `ml:row-click` | `{ row, index }` — `index` is the row's position on the current page |
 | `ml:column-resize` | `{ key: string, width: number }` |
 | `ml:column-reorder` | `{ order: string[] }` |
@@ -2694,9 +2718,13 @@ interface DataGridColumn {
 
 **Keyboard:** on a column header, Enter/Space sorts, Ctrl/Cmd+ArrowLeft/Right moves the column and Shift+ArrowLeft/Right resizes it in 16px steps. With `clickable-rows`, rows are focusable and Enter/Space fires `ml:row-click`.
 
-**Sorting** (client-side): numbers numerically, `Date` values chronologically, everything else as text in natural order; `null` / `undefined` last.
+**Sorting** (client-side): numbers numerically, `Date` values chronologically, everything else as text in natural order; `null`, `undefined`, `NaN` and invalid dates last.
 
-Features: column resizing (drag or keyboard), column reordering (drag-and-drop or keyboard), pinned columns, client-side filter→sort→paginate pipeline. With `server-side`, `rows` are rendered as given (no client-side filtering, sorting or paging) and the events tell the consumer what to fetch. Filters match case-insensitively on substring. Sorting and filtering return to page 1. The footer shows the row count (or the selected count) and, when there is more than one page, first/previous/next/last controls.
+**Selection by key:** selection is positional by default: sorting, filtering, paging or replacing `rows` clears it, also when done in code. With `row-key` it follows the record instead and survives all of these. `selectedKeys` holds the keys and can be written. Select-all adds or removes only the rows on display.
+
+**Empty and loading states:** nothing is shown for an empty table unless you set `empty-text` or fill the `empty` slot. `loading` sets `aria-busy` and announces `loading-text` (or the `loading` slot): with no rows the text is visible, with rows on screen they stay, dimmed.
+
+Features: column resizing (drag or keyboard), column reordering (drag-and-drop or keyboard), pinned columns, client-side filter→sort→paginate pipeline. With `server-side`, `rows` are rendered as given (no client-side filtering, sorting or paging) and the events tell the consumer what to fetch; set `total-rows` to get the pager. Filters match case-insensitively on substring. Sorting and filtering return to page 1. The footer shows the row count (or the selected count) and, when there is more than one page, first/previous/next/last controls.
 
 **Virtual scroll row heights:** sm=36px, md=44px. Parent must have defined height.
 
@@ -2716,6 +2744,9 @@ Features: column resizing (drag or keyboard), column reordering (drag-and-drop o
 | `--ml-data-grid-row-striped-bg` | `var(--ml-color-surface-sunken)` | Striped row background |
 | `--ml-data-grid-cell-color` | `var(--ml-color-text)` | Cell text color |
 | `--ml-data-grid-sort-active-color` | `var(--ml-color-primary)` | Active sort icon color |
+| `--ml-data-grid-empty-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Empty state text |
+| `--ml-data-grid-loading-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Loading state text |
+| `--ml-data-grid-loading-opacity` | `0.5` | Opacity of the rows while `loading` |
 | `--ml-data-grid-filter-bg` | `var(--ml-color-surface-sunken)` | Filter input background |
 | `--ml-data-grid-footer-bg` | `var(--ml-color-surface)` | Footer background |
 | `--ml-data-grid-footer-color` | `var(--ml-color-text-muted)` | Footer text color |
@@ -2744,7 +2775,7 @@ interface CalendarEvent {
   id: string;
   title: string;
   start: string;  // ISO datetime
-  end: string;
+  end: string;    // ISO datetime, or a date: the last day, inclusive
   color?: 'gray' | 'blue' | 'purple' | 'green' | 'pink' | 'orange' | 'yellow';
   allDay?: boolean;
   description?: string;
@@ -2763,7 +2794,9 @@ interface CalendarEvent {
 | `ml:date-click` | `{ date: string }` — a month-view day cell was clicked or activated |
 | `ml:add-event` | `{}` from the header add button, `{ date: string }` from a day cell's add button |
 
-**Keyboard (month view):** day cells are one tab stop; arrow keys move between days, Enter/Space fires `ml:date-click`. Event pills are focusable and activate on Enter/Space.
+**Keyboard (month view):** day cells are one tab stop; arrow keys move between days, Enter/Space fires `ml:date-click`. Events are focusable in every view and activate on Enter/Space.
+
+**Multi-day events** appear on each day they cover; one that ends exactly at midnight ends on the day before. `allDay` events are listed above the time grid in week view.
 
 #### Key CSS Custom Properties
 
@@ -2918,7 +2951,7 @@ A section is hidden while its slot is empty.
 |-------|--------|
 | `ml:change` | `{ value: string }` |
 
-**Keyboard:** ArrowLeft/Right/Up/Down (wrapping, skipping disabled tabs), Home, End
+**Keyboard:** ArrowLeft/Right/Up/Down (wrapping, skipping disabled tabs), Home, End. One tab is always in the tab order: the active one, or the first enabled one when none is active. Combinations with Alt, Ctrl, Cmd or Shift are left to the browser.
 
 A programmatic `value` write updates both the slotted tabs and the panels. Inactive panels are hidden with the `hidden` attribute.
 
@@ -3075,7 +3108,9 @@ interface SidebarNavItem {
 | `ml:change` | `{ value }` |
 | `ml:item-click` | `{ value, href? }` — fired right after `ml:change` |
 
-**Keyboard:** ArrowUp/ArrowDown (wrapping), Home, End move between items.
+**Keyboard:** ArrowUp/ArrowDown (wrapping), Home, End move between items. Keys pressed in slotted controls (a search input) are left to them.
+
+**ARIA:** the active item has `aria-current="page"`, items with sub-items `aria-expanded`, and collapsed items are named by `aria-label`. A `disabled` item with `href` renders without the `href` and does not navigate.
 
 **Slim variant:** 64px collapsed → 280px on hover with shadow.
 
@@ -3146,7 +3181,7 @@ An item with nested `ml-sidebar-item` children toggles `expanded` on click inste
 |-------|--------|
 | `ml:change` | `{ value }` |
 
-**Keyboard:** ArrowLeft/Right (horizontal) or ArrowUp/Down (vertical), wrapping and skipping disabled steps; Home, End. Steps activate on Enter/Space as well as click.
+**Keyboard:** ArrowLeft/Right (horizontal) or ArrowUp/Down (vertical), wrapping and skipping disabled steps; Home, End. Steps activate on Enter/Space as well as click. One step is always in the tab order: the active one, or the first enabled one when none is active.
 
 Steps before the active one are `completed`, the active one is `current`, the rest `upcoming`. Programmatic writes to `active`, `variant`, `color`, `connector`, `orientation` and `compact` are pushed to slotted steps on every render. Inactive panels are hidden with the `hidden` attribute.
 
@@ -3225,7 +3260,7 @@ Dispatched from the inner `<dialog>`; they bubble and are composed, so they can 
 | `ml:open` | none |
 | `ml:close` | `{ result }` — the value passed to `close(result)`, `undefined` for Escape / backdrop dismissal |
 
-Escape and a backdrop click close the dialog unless `disableClose` is set.
+Escape and a backdrop click (pressed and released on the backdrop) close the dialog unless `disableClose` is set. Removing or moving the element while it is open closes it.
 
 #### DialogService API
 
@@ -3333,7 +3368,7 @@ const drawer = this.elementRef.shadowRoot?.querySelector('#settings') as HTMLEle
 drawer.component.open();
 ```
 
-Escape and a backdrop click close the drawer.
+Escape and a backdrop click (pressed and released on the backdrop) close the drawer. Removing or moving the element while it is open closes it.
 
 #### Events
 
@@ -3484,7 +3519,7 @@ No props.
 
 **Slots:** (default) — trigger element
 
-Shows on hover + focus, hides on mouse leave / focus out, and Escape dismisses it while visible. The tooltip text is copied onto the slotted trigger as `aria-description` so assistive technology announces it (skipped when the trigger already has `aria-describedby`); the `:tooltip` directive does the same for its element. `max-width: 320px`, `z-index: 9999`.
+Shows on hover + focus, hides on mouse leave / focus out, and Escape dismisses it while visible. The tooltip text is copied as `aria-description` onto the element of the slotted trigger that takes focus (the inner `<button>` of an `ml-button`) so assistive technology announces it (skipped when that element already has a description); the `:tooltip` directive does the same for its element. `max-width: 320px`, `z-index: 9999`.
 
 **Methods:** `show()`, `hide()` — function fields, callable on the element or on `el.component`
 
@@ -3538,7 +3573,7 @@ State properties: `mobile` (viewport is below the breakpoint), `mobileOpen` (mob
 
 **Slots:** `sidebar`, `header`, (default)
 
-**Responsive:** < 768px: sidebar becomes off-screen drawer with hamburger menu. The menu button carries `aria-expanded` / `aria-controls`; opening moves focus into the drawer, and Escape or a backdrop click closes it and returns focus to the button.
+**Responsive:** below `--ml-app-shell-mobile-breakpoint` the sidebar becomes an off-screen drawer with hamburger menu, `inert` while closed. The menu button carries `aria-expanded` / `aria-controls`; opening moves focus into the drawer, and Escape or a backdrop click closes it and returns focus to the button.
 
 #### Key CSS Custom Properties
 
@@ -3551,7 +3586,7 @@ State properties: `mobile` (viewport is below the breakpoint), `mobileOpen` (mob
 | `--ml-app-shell-border-color` | `var(--ml-color-border)` | Sidebar / header border color |
 | `--ml-app-shell-backdrop-bg` | `rgba(0, 0, 0, 0.4)` | Mobile drawer backdrop |
 | `--ml-app-shell-menu-btn-color` | `var(--ml-color-text-secondary)` | Hamburger button color |
-| `--ml-app-shell-mobile-breakpoint` | `768px` | Viewport width below which the component's JavaScript switches to the mobile drawer. Declared on `:host`; set it with an element selector. The stylesheet's own media query is fixed at `max-width: 767px` |
+| `--ml-app-shell-mobile-breakpoint` | `768px` | Viewport width below which the sidebar becomes the mobile drawer, read when the element is attached. Declared on `:host`; set it with an element selector |
 
 ---
 

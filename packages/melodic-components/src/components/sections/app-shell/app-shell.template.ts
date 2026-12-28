@@ -15,6 +15,7 @@ export function appShellTemplate(c: AppShellComponent) {
 				'ml-app-shell--sidebar-right': sidebarRight,
 				'ml-app-shell--sidebar-collapsed': collapsed,
 				'ml-app-shell--header-fixed': headerFixed,
+				'ml-app-shell--mobile': isMobile,
 				'ml-app-shell--mobile-open': mobileOpen
 			})}
 			@keydown=${c.handleKeyDown}
@@ -36,6 +37,7 @@ export function appShellTemplate(c: AppShellComponent) {
 					'ml-app-shell__sidebar--mobile-open': mobileOpen
 				})}
 				aria-hidden=${isMobile && !mobileOpen ? 'true' : 'false'}
+				?inert=${isMobile && !mobileOpen}
 			>
 				<slot name="sidebar"></slot>
 			</aside>

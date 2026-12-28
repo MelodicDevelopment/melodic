@@ -32,6 +32,12 @@ export interface IRequestConfig {
 	abortController?: AbortController;
 	credentials?: RequestCredentials;
 	mode?: RequestMode;
+	/** Forwarded to `fetch`: how the request uses the browser's HTTP cache. */
+	cache?: RequestCache;
+	/** Forwarded to `fetch`: let the request outlive the page (analytics on unload). */
+	keepalive?: boolean;
+	/** Forwarded to `fetch`: `'follow'` (default), `'error'` or `'manual'`. */
+	redirect?: RequestRedirect;
 	cancel?: IRequestCancellation;
 	/** @internal Tracks retry attempts driven by response interceptor error handlers. */
 	_retryCount?: number;

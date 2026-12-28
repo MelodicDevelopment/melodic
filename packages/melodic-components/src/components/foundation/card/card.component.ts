@@ -58,6 +58,17 @@ export class CardComponent implements IElementRef, OnCreate {
 		});
 	}
 
+	/** Enter and Space activate a clickable card, as they do a button. */
+	public handleKeyDown = (event: KeyboardEvent): void => {
+		// Keys pressed in a control inside the card belong to that control.
+		if (!this.clickable || event.repeat || event.target !== event.currentTarget) return;
+
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			(event.currentTarget as HTMLElement).click();
+		}
+	};
+
 	public handleClick = (event: MouseEvent): void => {
 		if (this.clickable) {
 			this.elementRef.dispatchEvent(

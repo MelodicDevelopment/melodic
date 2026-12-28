@@ -35,8 +35,14 @@ export function registerListboxAdapter(tagName: string): void {
 		},
 		setValue: (el, value) => {
 			const e = el as unknown as { value: string; values?: string[]; multiple?: boolean };
-			if (Array.isArray(value)) e.values = value;
-			else e.value = value !== null && value !== undefined ? String(value) : '';
+			if (Array.isArray(value)) {
+				e.values = value;
+				return;
+			}
+			// Assigning `value` in multiple mode ADDS a selection, so an empty
+			// control value (a reset to null) has to clear the array itself.
+			if (e.multiple && (value === null || value === undefined || value === '')) e.values = [];
+			e.value = value !== null && value !== undefined ? String(value) : '';
 		},
 		setDisabled: (el, disabled) => {
 			(el as unknown as { disabled: boolean }).disabled = disabled;

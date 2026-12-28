@@ -7,6 +7,7 @@ export function buttonGroupItemTemplate(c: ButtonGroupItemComponent) {
 			type="button"
 			class="ml-button-group-item"
 			?disabled=${c.isDisabled}
+			aria-label=${c.hostLabel}
 			aria-pressed=${c.active ? 'true' : 'false'}
 			@click=${c.handleClick}
 		>

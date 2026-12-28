@@ -7,7 +7,6 @@ export class RouteMatcher {
 	private _reEscape: RegExp = /[-[\]{}()+?.,\\^$|#\s*]/g;
 	// Matches, in priority order: ** (catch-all), :name, *name (named splat), * (bare splat).
 	private _reToken: RegExp = /(\*\*)|:(\w+)|\*(\w+)|(\*)/g;
-	private _reParam: RegExp = /([:*])(\w+)/g;
 	private _names: string[] = [];
 	private _route: string;
 	private _routeRegex: RegExp;
@@ -40,7 +39,7 @@ export class RouteMatcher {
 		let match: RegExpExecArray | null;
 
 		while ((match = this._reToken.exec(route)) !== null) {
-			pattern += route.slice(lastIndex, match.index).replace(this._reEscape, '\\$&');
+			pattern += this.escapeLiteral(route.slice(lastIndex, match.index));
 
 			if (match[1] || match[4]) {
 				// ** or bare * — anonymous catch-all
@@ -60,8 +59,33 @@ export class RouteMatcher {
 			lastIndex = this._reToken.lastIndex;
 		}
 
-		pattern += route.slice(lastIndex).replace(this._reEscape, '\\$&');
+		pattern += this.escapeLiteral(route.slice(lastIndex));
 		return pattern;
+	}
+
+	private escapeLiteral(literal: string): string {
+		return this.canonicalize(literal).replace(this._reEscape, '\\$&');
+	}
+
+	/**
+	 * One spelling for a path, whether it was typed (`/café`) or read back from
+	 * `window.location` (`/caf%C3%A9`), so both match the same route.
+	 */
+	private canonicalize(path: string): string {
+		if (/^[\w\-.~/]*$/.test(path)) {
+			return path;
+		}
+
+		return path
+			.split('/')
+			.map((segment) => {
+				try {
+					return encodeURIComponent(decodeURIComponent(segment));
+				} catch {
+					return segment;
+				}
+			})
+			.join('/');
 	}
 
 	private decode(value: string): string {
@@ -77,7 +101,7 @@ export class RouteMatcher {
 		let param: Rule;
 		let value: string;
 		const params: RouteMatchParams = {};
-		const matches: RegExpMatchArray | null = url.match(this._routeRegex);
+		const matches: RegExpMatchArray | null = this.canonicalize(url).match(this._routeRegex);
 
 		if (!matches) {
 			return null;
@@ -106,7 +130,7 @@ export class RouteMatcher {
 			};
 		}
 
-		const matches = url.match(this._prefixRegex);
+		const matches = this.canonicalize(url).match(this._prefixRegex);
 		if (!matches) {
 			return null;
 		}
@@ -130,24 +154,19 @@ export class RouteMatcher {
 	}
 
 	public stringify(params: Record<string, string>): string {
-		let re: RegExp;
-		let result: string = this._route;
+		// One pass over the pattern, so a value containing `:x` or `*` is never
+		// mistaken for a token. Values are URL-encoded: per segment for splats
+		// (`*name`), whose slashes survive, fully for `:name`. Unfilled params
+		// and anonymous wildcards contribute nothing.
+		return this._route.replace(this._reToken, (_token, _catchAll, name: string | undefined, splat: string | undefined) => {
+			const key = name ?? splat;
+			if (key === undefined || !(key in params)) {
+				return '';
+			}
 
-		for (const param in params) {
-			re = new RegExp('[:*]' + param + '\\b');
-			// Replacer-function form: a plain string replacement would mangle
-			// `$`-sequences in the value (e.g. `$&`). URL-encode the value —
-			// per-segment for splats (`*name`) so their slashes survive, fully
-			// for `:name` single-segment params.
-			result = result.replace(re, (token) =>
-				token.charAt(0) === '*'
-					? params[param].split('/').map(encodeURIComponent).join('/')
-					: encodeURIComponent(params[param])
-			);
-		}
-
-		// Strip any unfilled :name/*name params and standalone */** wildcards.
-		return result.replace(this._reParam, '').replace(/\*+/g, '');
+			const value = String(params[key]);
+			return splat !== undefined ? value.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(value);
+		});
 	}
 
 	private calculateMatchedPath(url: string): string {

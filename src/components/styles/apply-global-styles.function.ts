@@ -3,11 +3,16 @@ import { devWarn } from '../../devtools/dev-mode';
 const globalStylesAttribute: string = 'melodic-styles';
 const globalStyleSelector: string = `style[${globalStylesAttribute}], link[rel="stylesheet"][${globalStylesAttribute}]`;
 
-const cachedCssSheets: CSSStyleSheet[] = [];
+let cachedCssSheets: CSSStyleSheet[] = [];
 // The CSS text behind each cached sheet, in the same order. A constructed
 // sheet cannot follow an element into another document, so a component adopted
 // elsewhere rebuilds its styles from the text (see ComponentBase.adoptedCallback).
-const cachedCssTexts: string[] = [];
+let cachedCssTexts: string[] = [];
+// Every global sheet this module ever built, so a refresh can tell the ones it
+// replaces from the component's own sheets.
+const globalSheets = new WeakSet<CSSStyleSheet>();
+// The most recent load started. An older one that finishes later is discarded.
+let loadGeneration = 0;
 let loadingPromise: Promise<void> | null = null;
 // True once the load started by `applyGlobalStyles` has settled.
 let loadSettled = false;
@@ -61,12 +66,14 @@ export const applyGlobalStyles = (root: ShadowRoot): void => {
 };
 
 /**
- * Re-read the `melodic-styles` elements and adopt anything new into every
- * shadow root created so far. Call after adding a global stylesheet at runtime.
+ * Re-read the `melodic-styles` elements and bring every shadow root created so
+ * far up to date: the previous global sheets are replaced, in place, by the
+ * current ones. Call after adding, changing or removing a global stylesheet at
+ * runtime.
  */
 export const refreshGlobalStyles = async (): Promise<void> => {
-	cachedCssSheets.length = 0;
-	cachedCssTexts.length = 0;
+	// The previous sheets stay cached until the new ones are ready, so a
+	// component created in the meantime is styled (and then updated below).
 	loadingPromise = null;
 	loadSettled = false;
 	await loadStyles().catch(() => undefined);
@@ -74,7 +81,11 @@ export const refreshGlobalStyles = async (): Promise<void> => {
 	for (const ref of [...adoptedRoots]) {
 		const root = ref.deref();
 		if (root) {
-			applyAdoptedSheets(root);
+			// A root that moved to another document cannot adopt this one's
+			// sheets; ComponentBase.adoptedCallback rebuilt them there.
+			if (root.ownerDocument === document) {
+				applyAdoptedSheets(root);
+			}
 		} else {
 			adoptedRoots.delete(ref);
 		}
@@ -120,15 +131,13 @@ export const globalStyleBookkeeping = (): { pendingRoots: number; rememberedRoot
 });
 
 const loadStyles = async (): Promise<void> => {
+	const generation = ++loadGeneration;
+	const texts: string[] = [];
 	const globalStyleElements = document.querySelectorAll(globalStyleSelector);
-
-	if (globalStyleElements.length === 0) {
-		return;
-	}
 
 	for (const element of globalStyleElements) {
 		if (element instanceof HTMLStyleElement) {
-			cacheCssSheet(element.textContent ?? '');
+			texts.push(element.textContent ?? '');
 			continue;
 		}
 
@@ -141,7 +150,7 @@ const loadStyles = async (): Promise<void> => {
 			}
 
 			try {
-				cacheCssSheet(
+				texts.push(
 					Array.from(element.sheet?.cssRules ?? [])
 						.map((rule) => rule.cssText)
 						.join('\n')
@@ -158,27 +167,47 @@ const loadStyles = async (): Promise<void> => {
 			}
 		}
 	}
+
+	if (generation === loadGeneration) {
+		cacheCssSheets(texts);
+	}
 };
 
 const applyAdoptedSheets = (root: ShadowRoot): void => {
 	rememberRoot(root);
 
 	const adopted = root.adoptedStyleSheets ?? [];
-	const newSheets = cachedCssSheets.filter((sheet) => !adopted.includes(sheet));
+	const firstGlobal = adopted.findIndex((sheet) => globalSheets.has(sheet));
 
-	if (newSheets.length > 0) {
-		root.adoptedStyleSheets = [...adopted, ...newSheets];
+	if (firstGlobal === -1) {
+		if (cachedCssSheets.length > 0) {
+			root.adoptedStyleSheets = [...adopted, ...cachedCssSheets];
+		}
+		return;
 	}
+
+	// Replace where the old ones sat: their position decides who wins the cascade.
+	const others = adopted.filter((sheet) => !globalSheets.has(sheet));
+	root.adoptedStyleSheets = [...others.slice(0, firstGlobal), ...cachedCssSheets, ...others.slice(firstGlobal)];
 };
 
-const cacheCssSheet = (text: string): void => {
-	const trimmedText = text.trim();
-	if (trimmedText.length > 0) {
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(trimmedText);
-		cachedCssSheets.push(sheet);
-		cachedCssTexts.push(trimmedText);
+const cacheCssSheets = (texts: readonly string[]): void => {
+	const sheets: CSSStyleSheet[] = [];
+	const cssTexts: string[] = [];
+
+	for (const text of texts) {
+		const trimmedText = text.trim();
+		if (trimmedText.length > 0) {
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(trimmedText);
+			globalSheets.add(sheet);
+			sheets.push(sheet);
+			cssTexts.push(trimmedText);
+		}
 	}
+
+	cachedCssSheets = sheets;
+	cachedCssTexts = cssTexts;
 };
 
 const hasCachedSheets = (): boolean => {

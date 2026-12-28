@@ -2,6 +2,7 @@ import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { toggleTemplate } from './toggle.template.js';
 import { toggleStyles } from './toggle.styles.js';
 
@@ -29,7 +30,7 @@ registerAdapter<boolean>((el) => el.tagName === 'ML-TOGGLE', {
 	selector: 'ml-toggle',
 	template: toggleTemplate,
 	styles: toggleStyles,
-	attributes: ['label', 'hint', 'error', 'size', 'checked', 'disabled']
+	attributes: ['label', 'hint', 'error', 'size', 'checked', 'disabled', 'aria-label']
 })
 export class ToggleComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -51,6 +52,11 @@ export class ToggleComponent implements IElementRef {
 
 	/** Disabled state */
 	public disabled = false;
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
 
 	public handleChange = (event: Event): void => {
 		if (this.disabled) {

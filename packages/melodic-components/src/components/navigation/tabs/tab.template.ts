@@ -13,7 +13,7 @@ export function tabTemplate(c: TabComponent) {
 			})}
 			aria-selected=${c.active}
 			aria-disabled=${c.disabled}
-			tabindex=${c.active ? '0' : '-1'}
+			tabindex=${c.tabStop || (c.active && !c.disabled) ? '0' : '-1'}
 			?disabled=${c.disabled}
 			@click=${c.handleClick}
 		>

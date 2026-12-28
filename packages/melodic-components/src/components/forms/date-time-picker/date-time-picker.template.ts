@@ -10,13 +10,19 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 			'ml-date-time-picker--disabled': c.disabled
 		})}>
 			${when(!!c.label, () => html`
-				<label class="ml-date-time-picker__label">
+				<label id="label" class="ml-date-time-picker__label">
 					${c.label}
 					${when(c.required, () => html`<span class="ml-date-time-picker__required">*</span>`)}
 				</label>
 			`)}
 
-			<div class="ml-date-time-picker__row">
+			<div
+				class="ml-date-time-picker__row"
+				role="group"
+				aria-labelledby=${c.label ? 'label' : undefined}
+				aria-label=${c.label ? undefined : c.hostLabel}
+				aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+			>
 				<ml-date-picker
 					.value=${c.dateValue}
 					size=${c.size}
@@ -24,6 +30,9 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 					?required=${c.required}
 					min=${c.minDate}
 					max=${c.maxDate}
+					locale=${c.locale}
+					week-starts-on=${c.weekStartsOn}
+					aria-label="Date"
 					placeholder="Select date"
 				></ml-date-picker>
 
@@ -36,6 +45,7 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 					min=${c.minTime}
 					max=${c.maxTime}
 					step=${c.step}
+					aria-label="Time"
 					.twelveHour=${c.use12Hour}
 					placeholder="Select time"
 				></ml-time-picker>
@@ -51,8 +61,8 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-date-time-picker__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-date-time-picker__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-date-time-picker__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

@@ -1,9 +1,9 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import { appShellTemplate } from './app-shell.template.js';
 import { appShellStyles } from './app-shell.styles.js';
 import { defineLegacyAliases } from '../../../functions/index.js';
-import { focusFirst } from '../../../utils/accessibility/focus-utils.js';
+import { getFocusableElements } from '../../../utils/accessibility/focus-utils.js';
 
 export type SidebarPosition = 'left' | 'right';
 
@@ -31,7 +31,7 @@ export type SidebarPosition = 'left' | 'right';
 	styles: appShellStyles,
 	attributes: ['sidebar-position', 'sidebar-collapsed', 'header-fixed']
 })
-export class AppShellComponent implements IElementRef, OnCreate, OnDestroy {
+export class AppShellComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Position of the sidebar: 'left' or 'right' (attribute: sidebar-position) */
@@ -64,7 +64,7 @@ export class AppShellComponent implements IElementRef, OnCreate, OnDestroy {
 		return value || '768px';
 	}
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// Read the breakpoint from the same custom property the stylesheet uses,
 		// so overriding one no longer desynchronises JS from CSS.
 		this._mediaQuery = window.matchMedia(`(min-width: ${this.mobileBreakpoint})`);
@@ -72,8 +72,9 @@ export class AppShellComponent implements IElementRef, OnCreate, OnDestroy {
 		this.mobile = !this._mediaQuery.matches;
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this._mediaQuery?.removeEventListener('change', this._handleMediaChange);
+		this._mediaQuery = null;
 	}
 
 	/** Toggle mobile sidebar drawer */
@@ -85,7 +86,10 @@ export class AppShellComponent implements IElementRef, OnCreate, OnDestroy {
 			// content is, and Escape has somewhere to close from.
 			queueMicrotask(() => {
 				const sidebar = this.elementRef.shadowRoot?.querySelector('.ml-app-shell__sidebar') as HTMLElement | null;
-				focusFirst(sidebar ?? this.elementRef);
+				if (!sidebar) return;
+				// Deep: the links are slotted, inside <ml-sidebar-item> shadow roots.
+				// preventScroll: the drawer is still off-screen, sliding in.
+				getFocusableElements(sidebar, { deep: true, tabbable: true })[0]?.focus({ preventScroll: true });
 			});
 		} else {
 			this.focusMenuButton();

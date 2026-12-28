@@ -16,6 +16,8 @@
  */
 
 import { emitDevtools } from '../../devtools/hook';
+import { getActiveComponent, setActiveComponent } from '../../components/functions/active-component.functions';
+import { getActiveEffect, setActiveEffect } from './active-effect.functions';
 
 interface Runnable {
 	runNow(): void;
@@ -95,11 +97,22 @@ function rethrow(errors: unknown[]): void {
  * failures are collected and rethrown once the queues are empty (a single
  * error as-is, several as an AggregateError), so one bad subscriber cannot
  * silently drop unrelated updates.
+ *
+ * The queued work belongs to whoever subscribed, not to whoever wrote the
+ * signal, so it runs outside the writer's tracking and ownership scope. It used
+ * to inherit both: a subscriber's reads became dependencies of the effect that
+ * did the write, and a computed it created was destroyed with the component
+ * that happened to be running a hook at the time.
  */
 function flushBatch(): void {
 	flushing = true;
 	emitDevtools('flush:start', () => ({ notifications: pendingNotifications.size, effects: pendingEffects.size }));
 	const errors: unknown[] = [];
+	let circular: Error | null = null;
+	const writerEffect = getActiveEffect();
+	const writerComponent = getActiveComponent();
+	setActiveEffect(null);
+	setActiveComponent(null);
 
 	try {
 		while (pendingNotifications.size > 0 || pendingEffects.size > 0) {
@@ -121,11 +134,13 @@ function flushBatch(): void {
 				for (const effect of effects) {
 					const runs = (flushRuns.get(effect) ?? 0) + 1;
 					if (runs > MAX_FLUSH_RUNS) {
-						// Abandon the flush: leaving the queues populated would
-						// re-trigger the loop on the next write.
-						pendingNotifications.clear();
-						pendingEffects.clear();
-						throw errors.length > 0 ? new AggregateError([circularError(), ...errors], 'Circular dependency detected in effect') : circularError();
+						// Drop this effect only. Abandoning the whole flush left
+						// unrelated queued effects un-run and, when they read a
+						// computed, deaf from then on: the computed stayed dirty
+						// and a dirty computed does not propagate again. The loop
+						// still ends, because every effect has the same limit.
+						circular ??= circularError();
+						continue;
 					}
 					flushRuns.set(effect, runs);
 
@@ -140,7 +155,13 @@ function flushBatch(): void {
 	} finally {
 		flushing = false;
 		flushRuns.clear();
+		setActiveEffect(writerEffect);
+		setActiveComponent(writerComponent);
 		emitDevtools('flush:end');
+	}
+
+	if (circular !== null) {
+		throw errors.length > 0 ? new AggregateError([circular, ...errors], 'Circular dependency detected in effect') : circular;
 	}
 
 	rethrow(errors);

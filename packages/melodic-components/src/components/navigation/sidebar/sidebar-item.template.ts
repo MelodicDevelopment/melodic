@@ -35,6 +35,9 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 		`)}
 	`;
 
+	// Collapsed links show only an icon, which has no text.
+	const collapsedLabel = isCollapsed && c.label ? c.label : undefined;
+
 	const linkClasses = classMap({
 		'ml-sidebar-item__link': true,
 		'ml-sidebar-item__link--active': c.active,
@@ -51,11 +54,14 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 				() => html`
 					<a
 						class=${linkClasses}
-						href=${c.href}
+						href=${c.disabled ? undefined : c.href}
+						aria-label=${collapsedLabel}
+						aria-current=${c.active ? 'page' : undefined}
+						aria-disabled=${c.disabled ? 'true' : undefined}
 						target=${c.external ? '_blank' : null}
 						rel=${c.external ? 'noopener noreferrer' : null}
 						@click=${(event: MouseEvent) => {
-							routeAnchorClick(event, c.href, { external: c.external });
+							if (!c.disabled) routeAnchorClick(event, c.href, { external: c.external });
 							c.handleClick(event);
 						}}
 					>
@@ -66,6 +72,9 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 					<button
 						type="button"
 						class=${linkClasses}
+						aria-label=${collapsedLabel}
+						aria-current=${c.active ? 'page' : undefined}
+						aria-expanded=${c.hasChildren ? String(c.expanded && !isCollapsed) : undefined}
 						?disabled=${c.disabled}
 						@click=${c.handleClick}
 					>

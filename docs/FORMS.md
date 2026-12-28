@@ -51,7 +51,7 @@ Each control has an optional `parent` reference. Adding a control to a group/arr
 
 - **Disabled controls are excluded from `value()` AND from validity.** A disabled control reports `invalid() === false` no matter what its errors say, and its parent group ignores it — a disabled `required` field cannot block submit on a field the user cannot reach. Use `getRawValue()` to get the full value including disabled controls.
 - **Disabled controls still accept programmatic writes.** `setValue` / `patchValue` on a disabled control, group or array update it (visible through `getRawValue()`); `disabled` keeps the user out of a field, not your code — so `form.patchValue(serverData)` fills read-only fields too.
-- **`setValue` is strict; `patchValue` is lenient.** On a `FormGroup`, `setValue` throws if the supplied object's keys don't exactly match the controls (use `patchValue` for partial updates). On a `FormArray`, `setValue` requires a matching length.
+- **`setValue` is strict; `patchValue` is lenient.** On a `FormGroup`, `setValue` throws if the supplied object's keys don't exactly match the controls (use `patchValue` for partial updates, at any depth). On a `FormArray`, `setValue` requires a matching length.
 - **Programmatic `setValue` does not mark the control dirty.** User input dirties via the `:formControl` directive; call `markAsDirty()` explicitly for programmatic dirtying. Pass `{ markAsPristine: true }` to keep it pristine when hydrating.
 - **`markAsTouched()` touches only that control; `markAllAsTouched()` cascades to children.** To show all errors on submit, call `form.markAllAsTouched()` (not `markAsTouched()`).
 
@@ -84,6 +84,18 @@ A **programmatic** `setValue` always validates, whatever `updateOn` says: applic
 that sets a value gets a validated control back. On a `FormGroup` or `FormArray`,
 `updateOn` governs when the group's own validators run in response to a child change.
 
+### Numeric values
+
+An input's value is a string, also for `type="number"`. Opt in to numbers per control:
+
+```typescript
+const age = createFormControl<number | null>(null, { valueAs: 'number' });
+// html`<ml-input type="number" label="Age" :formControl=${age}></ml-input>`
+```
+
+What the user types is written as a number, and as `null` when the field is empty or not a
+number. It works with a native `<input>` and with `ml-input`.
+
 ## FormGroup
 
 Form groups aggregate named controls.
@@ -92,6 +104,7 @@ Form groups aggregate named controls.
 interface SignupForm {
     name: string;
     email: string;
+    age?: number; // optional: added and removed below
 }
 
 const form = createFormGroup<SignupForm>({
@@ -133,7 +146,7 @@ const tags = createFormArray<string>([
 ]);
 
 tags.length;                   // 2
-tags.push(createFormControl<string>('!'));
+tags.push(createFormControl<string>('!')); // accepts several controls, as one update
 tags.at(0)?.setValue('hi');
 tags.removeAt(2);              // destroys the removed control
 tags.value();                  // ['hi', 'world']
@@ -143,7 +156,7 @@ tags.value();                  // ['hi', 'world']
 
 Validators are pure functions that return `{ code, params? } | null`. The display message is resolved separately, allowing override and i18n.
 
-Built-ins: `required`, `minLength(n)`, `maxLength(n)`, `pattern(regex)`, `email`, `min(n)`, `max(n)`, `range(min, max)`, `compose(...)`, `composeAsync(...)`.
+Built-ins: `required`, `requiredTrue` (for a checkbox that must be checked), `minLength(n)`, `maxLength(n)`, `pattern(regex)`, `email`, `min(n)`, `max(n)`, `range(min, max)`, `compose(...)`, `composeAsync(...)`.
 
 ```typescript
 import { Validators, createValidator, createAsyncValidator } from '@melodicdev/core/forms';
@@ -310,5 +323,6 @@ export class SearchComponent {
 ```
 
 It reads and writes through the same adapter registry `:formControl` uses, so it works with
-every `ml-*` control and with plain `input`/`select`/`textarea` — including checkboxes and
-multi-selects, whose value is not `element.value`.
+every `ml-*` control (including `multiple` ones) and with plain `input`/`select`/`textarea`,
+checkboxes included. The exception is a native `<select multiple>`: only its first selected
+value is read.

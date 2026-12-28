@@ -183,7 +183,7 @@ Notes:
 - A `<link>` tag can point at a file under `/src` (minified + cache-busted in Vite builds) or at a public asset like `/styles/global.css` (path is preserved).
 - `<link melodic-styles>` sheets are read through the CSSOM, so the file must be same-origin — a cross-origin stylesheet exposes no `cssRules` and contributes nothing.
 - The `melodic-styles` attribute name is fixed; it is not currently configurable at runtime.
-- Tags are collected the first time a component adopts them. Add your `melodic-styles` tags to the initial HTML rather than injecting them after the first component renders.
+- Tags are collected the first time a component adopts them. Add your `melodic-styles` tags to the initial HTML. If you add, change or remove one later, `await refreshGlobalStyles()` (from `@melodicdev/core/components`) replaces the global sheets in every component root created so far.
 
 #### Vite plugin (optional)
 
@@ -310,6 +310,8 @@ export class MyDialog {
     label?: string;          // declared string: label="false" stays the string "false"
 }
 ```
+
+An observed attribute whose property holds a signal is written **into** the signal, coerced by the signal's current value (or the declared type). A form control is left alone, with the `host-write-control` dev warning.
 
 The list form (`attributes: ['open', 'offset']`) still works and infers types from the
 initial values. `static propertyTypes` also still works and wins on conflict.
@@ -491,6 +493,40 @@ export class MyComponent {
 }
 ```
 
+### `onError()`
+
+```typescript
+onError?: (error: unknown, phase: ComponentErrorPhase) => unknown
+```
+
+Called when the component's template or one of its lifecycle hooks throws. `phase` is `'render'` for the template, otherwise the name of the hook (`'onInit'`, `'onCreate'`, `'onConnect'`, `'onRender'`, `'onDisconnect'`, `'onDestroy'`, `'onAttributeChange'`, `'onPropertyChange'`).
+
+- **Return `true`** and the error is handled: it goes no further, and the component carries on. After a failed render the DOM keeps what it had and `onRender` does not run for that pass; after a failed `onPropertyChange` the property is still written.
+- **Return anything else** (or nothing) and the error propagates exactly as it does without the hook, so a hook that only logs hides nothing. An error thrown by `onError` itself propagates instead of the original.
+
+```typescript
+@MelodicComponent({
+    selector: 'user-panel',
+    template: (self: UserPanel) => self.failure
+        ? html`<p role="alert">Something went wrong.</p>`
+        : html`<h2>${self.user.name}</h2>`
+})
+export class UserPanel {
+    user!: User;
+    failure: unknown = undefined;
+
+    onError(error: unknown, phase: ComponentErrorPhase) {
+        report(error, phase);
+        this.failure = error;   // re-renders with the fallback
+        return true;
+    }
+}
+```
+
+Only synchronous errors of the component itself reach the hook: not a rejected promise from an `async` hook, an event handler, an effect, `onRouteChange`, or a child component (which has its own `onError`). Without the hook, nothing changes.
+
+If the first render throws, `onCreate` and `onConnect` still run, so a component that loads its data in `onCreate` recovers when the data arrives.
+
 ## Property Reactivity
 
 Component properties are automatically made reactive. When a property value changes, the component re-renders.
@@ -526,13 +562,13 @@ export class MyComponent {
     };
 
     // NOT reactive - it's a signal (handled separately)
-    title = signal('Hello');
+    heading = signal('Hello');
 }
 ```
 
 ### Binding From a Parent
 
-Not being observed does not put a field out of a parent's reach. Function-valued fields (`formatter = (x) => x`), signal and form-control fields, and every observed-attribute property (even one with no initializer) are exposed on the host element as passthroughs, so a parent's `.prop=${value}` reaches them. Prototype methods stay off the host.
+Not being observed does not put a field out of a parent's reach. Function-valued fields (`formatter = (x) => x`), signal and form-control fields, and every observed-attribute property (even one with no initializer) are exposed on the host element as passthroughs, so a parent's `.prop=${value}` reaches them. Prototype methods stay off the host, and so does any field named after a native `HTMLElement` property such as `title` (see [Property naming](#property-naming)).
 
 A write to a passthrough is ignored when the value is unchanged (`Object.is`); otherwise:
 
@@ -564,6 +600,8 @@ export class MyComponent {
     }
 }
 ```
+
+A value a parent binds before the element is upgraded goes through the setter too, during construction. Changing the backing field yourself does not render (`_` fields are not reactive), but writing the property afterwards does, even with the value last written.
 
 ## Accessing the Host Element
 
@@ -701,12 +739,13 @@ export class TodoItem {
     // boundary and the consumer never sees it).
 
     // Lifecycle hooks
+    // Runs before attributes are applied: `todoId` still has its default here
     onInit() {
-        console.log('TodoItem initialized with ID:', this.todoId);
+        console.log('TodoItem initialized');
     }
 
     onCreate() {
-        console.log('TodoItem added to DOM');
+        console.log('TodoItem added to DOM with ID:', this.todoId);
     }
 
     onDestroy() {

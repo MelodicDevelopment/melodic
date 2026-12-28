@@ -132,6 +132,12 @@ export class SignalEffect implements IDependent {
 			} while (this._needsRerun && !this._destroyed);
 		} finally {
 			this._isRunning = false;
+
+			// Reads made after the effect destroyed itself mid-run registered it
+			// with their signals again, and nothing would ever detach it.
+			if (this._destroyed) {
+				this.clearDependencies();
+			}
 		}
 	}
 

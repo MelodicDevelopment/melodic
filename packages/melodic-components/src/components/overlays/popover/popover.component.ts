@@ -1,7 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import type { Placement } from '../../../types/index.js';
-import { OverlayPositioner, ToggleDismissGuard } from '../../../utils/overlay/index.js';
+import { OverlayPositioner, ToggleDismissGuard, isPopoverOpen } from '../../../utils/overlay/index.js';
 import { createFocusTrap, isDeepFocusWithin, type FocusTrap } from '../../../utils/accessibility/focus-trap.js';
 import { getFocusableControl } from '../../../utils/accessibility/cross-root-aria.js';
 import { popoverTemplate } from './popover.template.js';
@@ -37,7 +37,7 @@ import { popoverStyles } from './popover.styles.js';
 	styles: popoverStyles,
 	attributes: ['placement', 'offset', 'manual', 'arrow', 'label']
 })
-export class PopoverComponent implements IElementRef, OnCreate, OnDestroy {
+export class PopoverComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Popover placement relative to trigger */
@@ -72,12 +72,13 @@ export class PopoverComponent implements IElementRef, OnCreate, OnDestroy {
 	// it doesn't immediately reopen it.
 	private readonly _dismissGuard = new ToggleDismissGuard();
 
-	public onCreate(): void {
+	// Listeners follow every connect: the panel is rendered anew when the
+	// component is attached again after a teardown.
+	public onConnect(): void {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl) {
-			popoverEl.addEventListener('toggle', this.handleToggle);
-			popoverEl.addEventListener('keydown', this.handleKeyDown);
-		}
+		popoverEl?.addEventListener('toggle', this.handleToggle);
+		popoverEl?.addEventListener('keydown', this.handleKeyDown);
+		this.elementRef.addEventListener('keydown', this.handleKeyDown);
 		this.elementRef.shadowRoot?.addEventListener('slotchange', this.syncTriggerAria);
 		this.syncTriggerAria();
 	}
@@ -106,9 +107,12 @@ export class PopoverComponent implements IElementRef, OnCreate, OnDestroy {
 	 * focus, a keyboard user had no way out of it at all. Close on Escape
 	 * ourselves; a manual popover that must not be dismissible should not trap
 	 * focus in the first place.
+	 *
+	 * Heard on the host as well as the panel: with text-only content there is nothing
+	 * in the panel to focus, so focus is still on the trigger.
 	 */
 	private readonly handleKeyDown = (event: KeyboardEvent): void => {
-		if (event.key !== 'Escape' || !this.isOpen || !this.manual) {
+		if (event.key !== 'Escape' || event.defaultPrevented || !this.isOpen || !this.manual) {
 			return;
 		}
 
@@ -117,22 +121,28 @@ export class PopoverComponent implements IElementRef, OnCreate, OnDestroy {
 		this.close();
 	};
 
-	public onDestroy(): void {
-		this._positioner.stop();
-		this._focusTrap?.deactivate({ returnFocus: false });
-		this._focusTrap = null;
+	public onDisconnect(): void {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl) {
-			popoverEl.removeEventListener('toggle', this.handleToggle);
-			popoverEl.removeEventListener('keydown', this.handleKeyDown);
-		}
+		popoverEl?.removeEventListener('toggle', this.handleToggle);
+		popoverEl?.removeEventListener('keydown', this.handleKeyDown);
+		this.elementRef.removeEventListener('keydown', this.handleKeyDown);
 		this.elementRef.shadowRoot?.removeEventListener('slotchange', this.syncTriggerAria);
+
+		// Leaving the DOM hides an open popover without a `toggle` event.
+		if (this.isOpen) {
+			this.markClosed(false);
+		}
+		this._positioner.stop();
+	}
+
+	private isPanelOpen(popoverEl: HTMLElement): boolean {
+		return isPopoverOpen(popoverEl, this.isOpen);
 	}
 
 	/** Open the popover */
 	public open(): void {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl && !this.isOpen) {
+		if (popoverEl && !this.isPanelOpen(popoverEl)) {
 			popoverEl.showPopover();
 		}
 	}
@@ -140,48 +150,67 @@ export class PopoverComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Close the popover */
 	public close(): void {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl && this.isOpen) {
+		if (popoverEl && this.isPanelOpen(popoverEl)) {
 			popoverEl.hidePopover();
 		}
 	}
 
 	/** Toggle the popover */
 	public toggle = (): void => {
-		// Swallow the click that just light-dismissed the open popover, so the
-		// trigger doesn't immediately reopen it.
-		if (this._dismissGuard.shouldSkipToggle()) {
-			return;
-		}
+		this.getPopoverEl()?.togglePopover();
+	};
+
+	public handleTriggerPress = (): void => {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl) {
-			popoverEl.togglePopover();
+		this._dismissGuard.pressed(popoverEl !== null && this.isPanelOpen(popoverEl));
+	};
+
+	public handleTriggerClick = (event: MouseEvent): void => {
+		const popoverEl = this.getPopoverEl();
+		// The click that just light-dismissed the open popover must not reopen it.
+		if (popoverEl && !this._dismissGuard.shouldSkipClick(event, this.isPanelOpen(popoverEl))) {
+			this.toggle();
 		}
 	};
 
 	private readonly handleToggle = (event: Event): void => {
 		const toggleEvent = event as ToggleEvent;
 		if (toggleEvent.newState === 'open') {
+			const popoverEl = this.getPopoverEl();
+			// The event is queued: the panel may have left the DOM since.
+			if (!popoverEl || !isPopoverOpen(popoverEl, true)) return;
+
+			// close() then open() in one task arrives as a single "open" event:
+			// restore position and focus, but nothing was closed to report.
+			const wasOpen = this.isOpen;
 			this.isOpen = true;
 			this.startPositioning();
 			this.activateFocusTrap();
-			this.elementRef.dispatchEvent(
-				new CustomEvent('ml:open', { bubbles: true, composed: true })
-			);
-		} else {
-			this.isOpen = false;
-			this._dismissGuard.dismissed();
-			this._positioner.stop();
+			if (!wasOpen) {
+				this.elementRef.dispatchEvent(
+					new CustomEvent('ml:open', { bubbles: true, composed: true })
+				);
+			}
+		} else if (this.isOpen) {
 			// Restore focus only when it is still inside the popover (keyboard
 			// dismiss / focus parked in the content); a pointer light-dismiss
 			// that moved focus elsewhere must not have it yanked back.
-			this._focusTrap?.deactivate({ returnFocus: isDeepFocusWithin(this.elementRef) });
-			this._focusTrap = null;
-			this.elementRef.dispatchEvent(
-				new CustomEvent('ml:close', { bubbles: true, composed: true })
-			);
+			this.markClosed(isDeepFocusWithin(this.elementRef));
 		}
 		this.syncTriggerAria();
 	};
+
+	/** Reset the open state and report the close. */
+	private markClosed(returnFocus: boolean): void {
+		this.isOpen = false;
+		this._positioner.stop();
+		this._focusTrap?.deactivate({ returnFocus });
+		this._focusTrap = null;
+		this.syncTriggerAria();
+		this.elementRef.dispatchEvent(
+			new CustomEvent('ml:close', { bubbles: true, composed: true })
+		);
+	}
 
 	private activateFocusTrap(): void {
 		const popoverEl = this.getPopoverEl();

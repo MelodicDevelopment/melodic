@@ -1,5 +1,5 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDestroy, OnDisconnect } from '@melodicdev/core';
 import type { Size } from '../../../types/index.js';
 import type { AutocompleteOption, AutocompleteSearchFn } from './autocomplete.types.js';
 import { OverlayPositioner } from '../../../utils/overlay/index.js';
@@ -12,6 +12,7 @@ import {
 	findFirstEnabledIndex as firstEnabledIndex,
 	scrollOptionIntoView
 } from '../listbox-core/index.js';
+import { getHostLabel } from '../host-label.js';
 import { autocompleteTemplate } from './autocomplete.template.js';
 import { autocompleteStyles } from './autocomplete.styles.js';
 
@@ -47,9 +48,9 @@ registerListboxAdapter('ML-AUTOCOMPLETE');
 	selector: 'ml-autocomplete',
 	template: autocompleteTemplate,
 	styles: autocompleteStyles,
-	attributes: ['label', 'placeholder', 'hint', 'error', 'size', 'disabled', 'required', 'value', 'multiple', 'open-on-focus']
+	attributes: ['label', 'placeholder', 'hint', 'error', 'size', 'disabled', 'required', 'value', 'multiple', 'open-on-focus', 'aria-label']
 })
-export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
+export class AutocompleteComponent implements IElementRef, OnConnect, OnDisconnect, OnDestroy {
 	public elementRef!: HTMLElement;
 
 	/** Label text */
@@ -109,6 +110,9 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Currently focused option index */
 	public focusedIndex = -1;
 
+	/** Whether the option list has been rendered (built the first time the dropdown opens) */
+	public optionsRendered = false;
+
 	/** Loading state for async search */
 	public loading = false;
 
@@ -131,32 +135,57 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 	}));
 	private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	private _searchGeneration = 0;
+	/** True while typing clears `value`, so that does not clear the typed text. */
+	private _typing = false;
+	/**
+	 * Options seen while selected, by value. Async results are replaced on every
+	 * search, and a selected option missing from the new ones would lose its
+	 * label, tag and entry in `detail.options`.
+	 */
+	private readonly _selectedCache = new Map<string, AutocompleteOption>();
 	/** Keeps value / values / multiple consistent (shared with ml-select). */
 	private readonly _valueSync = new ListboxValueSync(this);
 
-	public onCreate(): void {
+	public onConnect(): void {
 		this.elementRef.addEventListener('keydown', this._handleKeyDown);
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('keydown', this._handleKeyDown);
 		this.getDropdownEl()?.removeEventListener('toggle', this.handlePopoverToggle);
-		this.stopPositioning();
-		this.removeDocumentClickListener();
+		// Leaving the document hides the popover without a `toggle` event.
+		this.resetOpenState();
+	}
+
+	public onDestroy(): void {
 		if (this._debounceTimer) {
 			clearTimeout(this._debounceTimer);
 		}
 	}
 
 	public onPropertyChange(name: string, _: unknown, newValue: unknown): void {
+		if (name === 'disabled' && newValue && this.isOpen) {
+			this.close();
+		}
+		// Unfinished search text belongs to the previous state: a value set from
+		// code must be what the field shows.
+		if (name === 'value' && !this.multiple && !this._typing) {
+			this.search = '';
+		}
 		this._valueSync.handlePropertyChange(name, newValue);
+	}
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
 	}
 
 	/** Get the selected option (single mode) */
 	public get selectedOption(): AutocompleteOption | undefined {
 		return this.allOptions.find((opt) => opt.value === this.value)
 			?? this.options.find((opt) => opt.value === this.value)
-			?? (this.initialOption?.value === this.value ? this.initialOption : undefined);
+			?? (this.initialOption?.value === this.value ? this.initialOption : undefined)
+			?? this._selectedCache.get(this.value);
 	}
 
 	/** Get selected options (multi mode) */
@@ -169,7 +198,16 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 		const staticFallback = this.options.filter((opt) => this.values.includes(opt.value) && !foundValues.has(opt.value));
 		staticFallback.forEach((opt) => foundValues.add(opt.value));
 		const initialFallback = this.initialOptions.filter((opt) => this.values.includes(opt.value) && !foundValues.has(opt.value));
-		return [...found, ...staticFallback, ...initialFallback];
+		initialFallback.forEach((opt) => foundValues.add(opt.value));
+		const cached = this.values
+			.filter((value) => !foundValues.has(value))
+			.map((value) => this._selectedCache.get(value))
+			.filter((opt): opt is AutocompleteOption => opt !== undefined);
+		const selected = [...found, ...staticFallback, ...initialFallback, ...cached];
+
+		// Async results change with every search; ordering by selection keeps the
+		// tags from moving around while the user types.
+		return this.searchFn ? selected.sort((a, b) => this.values.indexOf(a.value) - this.values.indexOf(b.value)) : selected;
 	}
 
 	/** All available options (static or async) */
@@ -246,10 +284,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 		const state = (event as ToggleEvent).newState;
 
 		if (state === 'closed' && this.isOpen) {
-			this.isOpen = false;
-			this.focusedIndex = -1;
-			this.stopPositioning();
-			this.removeDocumentClickListener();
+			this.resetOpenState();
 		}
 	};
 
@@ -261,6 +296,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 		const dropdownEl = this.getDropdownEl();
 		if (!dropdownEl) return;
 
+		this.optionsRendered = true;
 		dropdownEl.addEventListener('toggle', this.handlePopoverToggle);
 		dropdownEl.showPopover();
 		this.isOpen = true;
@@ -278,10 +314,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 		if (!this.isOpen) return;
 
 		this.getDropdownEl()?.hidePopover();
-		this.isOpen = false;
-		this.focusedIndex = -1;
-		this.stopPositioning();
-		this.removeDocumentClickListener();
+		this.resetOpenState();
 
 		this.elementRef.dispatchEvent(
 			new CustomEvent('ml:close', { bubbles: true, composed: true })
@@ -297,6 +330,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 			return;
 		}
 
+		this._selectedCache.set(option.value, option);
 		this.value = option.value;
 		this.search = '';
 		this.close();
@@ -313,6 +347,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Handle click on option */
 	public handleOptionClick = (event: Event, option: AutocompleteOption): void => {
 		event.stopPropagation();
+		if (this.disabled) return;
 		this.selectOption(option);
 	};
 
@@ -324,7 +359,9 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 
 		// In single mode, clear the current value when the user types
 		if (!this.multiple && this.value) {
+			this._typing = true;
 			this.value = '';
+			this._typing = false;
 			this.elementRef.dispatchEvent(
 				new CustomEvent('ml:change', {
 					bubbles: true,
@@ -376,6 +413,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Handle input click */
 	public handleInputClick = (event: Event): void => {
 		event.stopPropagation();
+		if (this.disabled) return;
 		if (!this.isOpen && this.minChars === 0) {
 			if (this.searchFn && this.asyncOptions.length === 0) {
 				this.debouncedSearch('');
@@ -421,6 +459,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 
 	private toggleOption(option: AutocompleteOption): void {
 		const exists = this.values.includes(option.value);
+		this._selectedCache.set(option.value, option);
 		this.values = exists ? this.values.filter((v) => v !== option.value) : [...this.values, option.value];
 
 		this.elementRef.dispatchEvent(
@@ -457,6 +496,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 		try {
 			const results = await this.searchFn(query);
 			if (generation !== this._searchGeneration) return;
+			this.rememberSelectedOptions();
 			this.asyncOptions = results;
 			this.focusedIndex = this.findFirstEnabledIndex();
 		} catch (error) {
@@ -464,6 +504,7 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 			// leave the spinner running forever. Report it as an event the app
 			// can surface, show no results, and clear loading in `finally`.
 			if (generation === this._searchGeneration) {
+				this.rememberSelectedOptions();
 				this.asyncOptions = [];
 				this.focusedIndex = -1;
 				this.elementRef.dispatchEvent(
@@ -480,6 +521,21 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 				this.loading = false;
 			}
 		}
+	}
+
+	/** Keep the selected options before the results they came from are replaced. */
+	private rememberSelectedOptions(): void {
+		for (const option of this.selectedOptions) {
+			this._selectedCache.set(option.value, option);
+		}
+	}
+
+	/** Put every piece of open-dropdown state back to closed. */
+	private resetOpenState(): void {
+		this.isOpen = false;
+		this.focusedIndex = -1;
+		this.stopPositioning();
+		this.removeDocumentClickListener();
 	}
 
 	/** Close dropdown on clicks outside the component */
@@ -559,8 +615,10 @@ export class AutocompleteComponent implements IElementRef, OnCreate, OnDestroy {
 
 			case 'Backspace':
 				if (this.multiple && this.search === '' && this.values.length > 0) {
-					const lastValue = this.values[this.values.length - 1];
-					this.values = this.values.slice(0, -1);
+					// The last tag on screen, which is not always the last of `values`:
+					// tags follow the order of the options.
+					const lastValue = this.selectedOptions.at(-1)?.value ?? this.values[this.values.length - 1];
+					this.values = this.values.filter((value) => value !== lastValue);
 					this.elementRef.dispatchEvent(
 						new CustomEvent('ml:change', {
 							bubbles: true,

@@ -114,15 +114,63 @@ export const initMonorepo = async (targetPath: string, appNameRaw: string): Prom
 	await wireSharedConfig(appPath, appName, `@${repoName}/config`);
 };
 
-/** Adds root package.json convenience scripts for an additional app. */
-const addAppScripts = async (rootPath: string, pkg: PackageJson, appName: string, dirName: string): Promise<void> => {
+/**
+ * Adds root package.json convenience scripts for an additional app. Returns the
+ * name they were added under: the app's own, or one that includes its directory
+ * ("packages-apps-admin") when `dev:admin` already runs an app elsewhere.
+ */
+const addAppScripts = async (rootPath: string, pkg: PackageJson, appName: string, dirName: string): Promise<string> => {
 	const scripts = pkg.scripts ?? {};
 	const appDir = `${dirName}/${appName}`;
-	scripts[`dev:${appName}`] = scripts[`dev:${appName}`] ?? `vite ${appDir}`;
-	scripts[`build:${appName}`] = scripts[`build:${appName}`] ?? `tsc --noEmit && vite build ${appDir}`;
-	scripts[`preview:${appName}`] = scripts[`preview:${appName}`] ?? `vite preview ${appDir}`;
+	const taken = ['dev', 'build', 'preview'].some((task) => {
+		const script = scripts[`${task}:${appName}`];
+		return script !== undefined && !script.split(/\s+/).includes(appDir);
+	});
+	const scriptName = taken ? toKebabCase(appDir.replaceAll('/', '-')) : appName;
+	scripts[`dev:${scriptName}`] = scripts[`dev:${scriptName}`] ?? `vite ${appDir}`;
+	scripts[`build:${scriptName}`] = scripts[`build:${scriptName}`] ?? `tsc --noEmit && vite build ${appDir}`;
+	scripts[`preview:${scriptName}`] = scripts[`preview:${scriptName}`] ?? `vite preview ${appDir}`;
 	pkg.scripts = scripts;
 	await writeJson(path.join(rootPath, 'package.json'), pkg);
+	return scriptName;
+};
+
+/**
+ * Parses the root tsconfig.json, if there is one, so that a malformed file stops
+ * a command before it has written anything instead of half way through.
+ */
+const assertTsconfigReadable = async (rootPath: string): Promise<void> => {
+	const tsconfigPath = path.join(rootPath, 'tsconfig.json');
+	if (await pathExists(tsconfigPath)) {
+		await readJsonc(tsconfigPath);
+	}
+};
+
+/** Location of the workspace package called `packageName`, if there is one. */
+const findWorkspacePackage = async (rootPath: string, pkg: PackageJson, packageName: string): Promise<string | undefined> => {
+	for (const pattern of pkg.workspaces ?? []) {
+		const isGlob = pattern.endsWith('/*');
+		const base = isGlob ? pattern.slice(0, -2) : pattern;
+		let locations = [base];
+		if (isGlob) {
+			const entries = await fs.readdir(path.join(rootPath, base)).catch(() => [] as string[]);
+			locations = entries.map((entry) => `${base}/${entry}`);
+		}
+		for (const location of locations) {
+			const packageJsonPath = path.join(rootPath, location, 'package.json');
+			if (!(await pathExists(packageJsonPath))) {
+				continue;
+			}
+			try {
+				if ((await readJson<PackageJson>(packageJsonPath)).name === packageName) {
+					return location;
+				}
+			} catch {
+				// Another package's unreadable package.json is not this command's problem.
+			}
+		}
+	}
+	return undefined;
 };
 
 /**
@@ -155,27 +203,29 @@ const ensureWorkspaceGlob = async (rootPath: string, pkg: PackageJson, dirName: 
 	await writeJson(path.join(rootPath, 'package.json'), pkg);
 };
 
-export const addApp = async (rootPath: string, rawName: string, rawDirName: string): Promise<string> => {
+export const addApp = async (rootPath: string, rawName: string, rawDirName: string): Promise<{ location: string; scriptName: string }> => {
 	const pkg = await requireWorkspaceRoot(rootPath, 'melodic add app');
 	const name = validateName(rawName, 'App name');
 	const dirName = validateRelativePath(rawDirName, '--dir');
 	await assertInsideRoot(rootPath, path.join(rootPath, dirName), '--dir');
 
+	// Read every project file first: a malformed one must not leave a
+	// half-added app behind.
+	await assertTsconfigReadable(rootPath);
+	const configLibPackagePath = path.join(rootPath, 'libs/config/package.json');
+	const configPkg = (await pathExists(configLibPackagePath)) ? await readJson<PackageJson>(configLibPackagePath) : undefined;
+
 	const appPath = await seedMonorepoApp(rootPath, name, dirName);
 
 	// If the monorepo has a shared config library, extend it (matches the app
 	// seeded by `melodic init --monorepo`).
-	const configLibPackagePath = path.join(rootPath, 'libs/config/package.json');
-	if (await pathExists(configLibPackagePath)) {
-		const configPkg = await readJson<PackageJson>(configLibPackagePath);
-		if (configPkg.name) {
-			await wireSharedConfig(appPath, name, configPkg.name);
-		}
+	if (configPkg?.name) {
+		await wireSharedConfig(appPath, name, configPkg.name);
 	}
 
-	await addAppScripts(rootPath, pkg, name, dirName);
+	const scriptName = await addAppScripts(rootPath, pkg, name, dirName);
 	await ensureTsconfigIncludes(rootPath, dirName);
-	return `${dirName}/${name}`;
+	return { location: `${dirName}/${name}`, scriptName };
 };
 
 export const addLib = async (rootPath: string, rawName: string, rawDirName: string): Promise<{ location: string; packageName: string }> => {
@@ -185,6 +235,12 @@ export const addLib = async (rootPath: string, rawName: string, rawDirName: stri
 	await assertInsideRoot(rootPath, path.join(rootPath, dirName), '--dir');
 	const scope = resolveWorkspaceScope(pkg, rootPath);
 	const packageName = `@${scope}/${name}`;
+
+	await assertTsconfigReadable(rootPath);
+	const existing = await findWorkspacePackage(rootPath, pkg, packageName);
+	if (existing !== undefined) {
+		throw new Error(`A workspace package named "${packageName}" already exists at ${existing}. npm cannot install two workspaces with the same name — choose another library name.`);
+	}
 
 	const libPath = path.join(rootPath, dirName, name);
 	await ensureEmptyDir(libPath, name);
@@ -354,6 +410,7 @@ export const addConfig = async (rootPath: string): Promise<void> => {
 		if (await pathExists(configLibPath)) {
 			throw new Error('libs/config already exists.');
 		}
+		await assertTsconfigReadable(rootPath);
 		await copyTemplate(path.join(templatesRoot, 'monorepo-basic/libs/config'), configLibPath, {
 			'__REPO_NAME__': scope
 		});

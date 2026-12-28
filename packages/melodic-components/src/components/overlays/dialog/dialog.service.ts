@@ -24,26 +24,29 @@ export class DialogService {
 	public addDialog(dialogID: UniqueID, dialogEl: HTMLDialogElement): DialogRef {
 		// An inline <ml-dialog> re-render can re-register under the same id with
 		// a new element; drop the previous registration's close listener so
-		// discarded elements don't accumulate listeners.
+		// discarded elements don't accumulate listeners. A dialog this service
+		// mounted keeps its listener, which is what unmounts it when it closes.
 		const previous = this._dialogs.get(dialogID);
-		if (previous) {
+		if (previous && !previous.dialogComponent) {
 			previous.dialogEl.removeEventListener('close', previous.closeListener);
 		}
 
 		const dialogRef = new DialogRef(dialogID, dialogEl);
-		const closeListener = (): void => {
-			const elements = this._dialogs.get(dialogID);
-			this.cleanUpDialog(dialogID, elements?.dialogComponent);
-		};
-
-		this._dialogs.set(dialogID, {
+		const elements: IDialogElements = {
 			dialogRef,
 			dialogEl,
 			dialogComponent: undefined,
-			closeListener
-		});
+			closeListener: () => {
+				// The native event is queued: the dialog may be open again.
+				if (!dialogEl.open) {
+					this.cleanUpDialog(dialogID, elements);
+				}
+			}
+		};
 
-		dialogEl.addEventListener('close', closeListener);
+		this._dialogs.set(dialogID, elements);
+
+		dialogEl.addEventListener('close', elements.closeListener);
 
 		return dialogRef;
 	}
@@ -131,10 +134,10 @@ export class DialogService {
 		dialogElements.dialogRef.close(result);
 	}
 
-	private cleanUpDialog(dialogID: UniqueID, dialogComponent?: IDialogComponentElement<unknown>): void {
-		if (dialogComponent) {
-			this.unmountDialog(dialogComponent);
-			this.removeDialog(dialogID);
+	private cleanUpDialog(dialogID: UniqueID, elements: IDialogElements): void {
+		if (elements.dialogComponent) {
+			this.unmountDialog(elements.dialogComponent);
+			this.removeDialog(dialogID, elements.dialogEl);
 		}
 	}
 

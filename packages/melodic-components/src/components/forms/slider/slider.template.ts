@@ -1,10 +1,11 @@
-import { html, classMap, styleMap, when } from '@melodicdev/core';
+import { html, classMap, live, styleMap, when } from '@melodicdev/core';
 import type { SliderComponent } from './slider.component.js';
 
 // Binding order matters: `min` / `max` / `step` come BEFORE `.value`. A range
 // input clamps a value to the range in force when it is assigned, so writing
 // the value first clamped it to the default 0–100 and `max="1000" value="500"`
-// rendered its thumb at 100.
+// rendered its thumb at 100. `live()` writes it again when the range changes
+// later: the browser's clamped value stays behind otherwise.
 export function sliderTemplate(c: SliderComponent) {
 	return html`
 		<div
@@ -35,9 +36,11 @@ export function sliderTemplate(c: SliderComponent) {
 					min=${c.min}
 					max=${c.max}
 					step=${c.step}
-					.value=${String(c.value)}
+					.value=${live(String(c.value))}
 					disabled=${c.disabled}
-					aria-label=${c.label || 'Slider'}
+					aria-label=${c.label || c.hostLabel || 'Slider'}
+					aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+					aria-invalid=${c.error ? 'true' : undefined}
 					@input=${c.handleInput}
 					@change=${c.handleChange}
 				/>
@@ -45,8 +48,8 @@ export function sliderTemplate(c: SliderComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-slider__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-slider__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-slider__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-slider__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

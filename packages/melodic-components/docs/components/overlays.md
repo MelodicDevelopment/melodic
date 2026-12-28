@@ -121,7 +121,7 @@ export class ConfirmationDialog implements IDialogRef {
 ```ts
 interface IDialogConfig<T = unknown> {
   data?: T;                // passed to the dynamic component
-  disableClose?: boolean;  // prevent Escape and backdrop-click close
+  disableClose?: boolean;  // prevent Escape (however often it is pressed) and backdrop-click close
   panelClass?: string | string[];
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full' | 'auto' | 'custom';
   width?: string;          // sets max-width on the dialog, whatever the size
@@ -149,7 +149,11 @@ A `DialogRef` also exposes the read-only properties `dialogID`, `data` (the conf
 cycle. A dialog opened through `DialogService` gets a fresh `DialogRef` each time, so there
 is nothing to clean up.
 
-An inline `<ml-dialog>` is different — it keeps **one** `DialogRef` for its lifetime. If you
+A dialog that is removed from or moved in the DOM while open is closed first, so `afterClosed`
+runs with `undefined`.
+
+An inline `<ml-dialog>` is different — it keeps **one** `DialogRef` for as long as it stays
+attached (a move keeps it; detaching it and attaching it again later creates a new one). If you
 register a callback each time you open it, every previous registration is still attached and
 they all run:
 
@@ -230,7 +234,7 @@ openDrawer(): void {
 
 **Methods:** `open()` — reachable only through the component instance (`drawerEl.component.open()`); `close()` — works through `.component` and on the element itself (`drawerEl.close()`)
 
-Closes on backdrop click and on Escape. Calling `open()` while the drawer is still sliding closed reopens it. The slide is skipped when the user has asked for reduced motion.
+Closes on backdrop click (pressed and released on the backdrop) and on Escape, and when the element is removed from or moved in the DOM while open. Calling `open()` while the drawer is still sliding closed reopens it. The slide is skipped when the user has asked for reduced motion.
 
 ---
 
@@ -403,6 +407,8 @@ import '@melodicdev/components/tooltip';
 **Methods:** `show()` (shows after `delay`), `hide()` — callable on the element or through `.component`
 
 Pressing Escape dismisses the tooltip while it is visible.
+
+The text is announced as the description of the element that takes focus: for an `<ml-button>` trigger, its inner button. A trigger that already has a description keeps its own.
 
 Uses `computePosition` with `flip`, `shift`, and `offset` middleware to stay in view.
 

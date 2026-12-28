@@ -1,10 +1,23 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender, OnPropertyChange } from '@melodicdev/core';
+import type { IElementRef, OnAttributeChange, OnConnect, OnCreate, OnDisconnect, OnRender, OnPropertyChange } from '@melodicdev/core';
 import type { DataGridColumn, SortDirection } from './data-grid.types.js';
 import { dataGridTemplate } from './data-grid.template.js';
 import { dataGridStyles } from './data-grid.styles.js';
 import { TableCore, memoOn, resolveRowKey } from '../table-core/index.js';
 import type { TableRowKey } from '../table-core/index.js';
+import { watchSlots } from '../functions/watch-slots.function.js';
+
+/** Column facts the template needs for every cell, resolved once per render. */
+export interface DataGridColumnLayout {
+	columns: DataGridColumn[];
+	widths: Record<string, number>;
+	gridTemplateColumns: string;
+	totalWidth: number;
+	/** Inline `left` / `right` offset per pinned column key */
+	pinStyles: Map<string, string>;
+	lastLeftPinnedKey: string | null;
+	firstRightPinnedKey: string | null;
+}
 
 /** Step, in px, for keyboard column resizing (Shift + Arrow). */
 const KEYBOARD_RESIZE_STEP = 16;
@@ -45,12 +58,16 @@ export function columnWidthVar(key: string): string {
  *   contains the selected row OBJECTS and `selectedIndices` their indices in the original
  *   `rows` array (consumer order). Also emitted when sorting/filtering/paging clears a
  *   non-empty selection. BREAKING (2.x): `selectedRows` previously contained page-relative indices.
+ *   With `row-key` set, the detail also has `selectedKeys`, and the selection survives sorting,
+ *   filtering, paging and `rows` replacement.
  * @fires ml:row-click      - { row, index }
  * @fires ml:column-resize  - { key, width }
  * @fires ml:column-reorder - { order: string[] }
  * @fires ml:page-change    - { page, pageSize }
  *
  * @slot toolbar-actions — Actions placed in the toolbar next to title/description
+ * @slot empty — Shown when there are no rows to display (or set `empty-text`)
+ * @slot loading — Shown while `loading` is set and there are no rows (or set `loading-text`)
  */
 @MelodicComponent({
 	selector: 'ml-data-grid',
@@ -64,14 +81,18 @@ export function columnWidthVar(key: string): string {
 		'grid-title',
 		'description',
 		'server-side',
+		'total-rows',
 		'page-size',
 		'virtual',
 		'show-filter-row',
 		'clickable-rows',
-		'row-key'
+		'row-key',
+		'loading',
+		'loading-text',
+		'empty-text'
 	]
 })
-export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRender, OnPropertyChange {
+export class DataGridComponent implements IElementRef, OnAttributeChange, OnCreate, OnConnect, OnDisconnect, OnRender, OnPropertyChange {
 	public elementRef!: HTMLElement;
 
 	// ── Attributes ───────────────────────────────────────────────────────────────
@@ -96,6 +117,18 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 
 	/** When true, the grid renders rows as-is without sorting/filtering/pagination */
 	public serverSide = false;
+
+	/** Data is being loaded: marks the grid busy and announces `loadingText` */
+	public loading = false;
+
+	/** Text for the loading state (the `loading` slot replaces it) */
+	public loadingText = 'Loading…';
+
+	/** Text shown when no rows match; nothing is shown while empty (the `empty` slot replaces it) */
+	public emptyText = '';
+
+	/** Whether the empty slot has content */
+	public hasEmptySlot = false;
 
 	/** Number of rows per page */
 	public pageSize = 50;
@@ -126,7 +159,7 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 	 * `(row, index) => key`. Optional. When set, each rendered row's DOM
 	 * follows its record across sorting, filtering and paging instead of being
 	 * reused by position, so state held inside custom cells stays with the
-	 * right row.
+	 * right row, and selection follows the record (see `selectedKeys`).
 	 */
 	public rowKey: TableRowKey | null = null;
 
@@ -142,6 +175,13 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 	// ── Selection state ──────────────────────────────────────────────────────────
 
 	public selectedIndices: number[] = [];
+
+	/**
+	 * Keys of the selected rows. Used only with a `rowKey`: selection then
+	 * survives sorting, filtering, paging and `rows` replacement. Write it to
+	 * set or clear the selection.
+	 */
+	public selectedKeys: unknown[] = [];
 
 	// ── Pagination state ─────────────────────────────────────────────────────────
 
@@ -172,8 +212,19 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 	/** Shared table pipeline: sorting, selection, ml:* events, virtual window. */
 	private _core = new TableCore(this, {
 		viewportSelector: '.ml-data-grid__viewport',
-		displayRows: () => this.processedRows
+		displayRows: () => this.processedRows,
+		hasAllRows: () => !this.serverSide
 	});
+
+	/** Columns the column state was last synced from. */
+	private _syncedColumns: DataGridColumn[] = [];
+
+	/** Total supplied through `totalRows`; null while the consumer has not set one. */
+	private _suppliedTotal: number | null = null;
+
+	/** Header to focus again after the next render (a keyboard move takes it out of the DOM). */
+	private _refocusHeaderKey: string | null = null;
+
 	private _resizeStartX = 0;
 	private _resizeStartWidth = 0;
 
@@ -198,21 +249,63 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 			// reset it; an external rows replacement must not leave e.g.
 			// "Page 5 of 2" and a blank grid).
 			this._core.handleRowsChange(() => {
-				if (this.currentPage > this.totalPages) {
-					this.currentPage = this.totalPages;
-				}
+				// Server-side, `rows` is one page and says nothing about how many there are.
+				if (!this.serverSide) this._clampPage();
 			});
 		}
+
+		if (name === 'serverSide') {
+			this._core.handleDisplayChange();
+		}
+
+		// Server-side none of these change the rows on display; the consumer
+		// replaces `rows`, which is handled above.
+		if (!this.serverSide) {
+			if (name === 'sortKey' || name === 'sortDirection' || name === 'currentPage') {
+				this._core.handleDisplayChange();
+			} else if (name === 'filters' || name === 'pageSize') {
+				this._core.handleDisplayChange(() => {
+					// Not before data arrives: a page restored up front has to survive.
+					if (this.rows.length > 0) this._clampPage();
+				});
+			}
+		}
+
+		if (name === 'virtual' || name === 'size') {
+			this._core.recomputeAfterCommit();
+		}
+
+		if (name === 'selectedIndices') {
+			this._core.handleIndicesWrite(newVal);
+		}
+
+		if (name === 'rowKey') {
+			this._core.handleRowKeyChange(newVal);
+		}
+	}
+
+	public onAttributeChange(name: string, _oldVal: unknown, newVal: unknown): void {
+		// The framework skips a write equal to the current value, and `totalRows`
+		// reads as the row count until it is supplied: `total-rows="50"` with 50
+		// rows would otherwise never register.
+		if (name === 'total-rows') this._supplyTotal(newVal);
 	}
 
 	public onCreate(): void {
 		this._syncColumnState(this.columns);
+	}
+
+	public onConnect(): void {
+		watchSlots(this.elementRef.shadowRoot, (name, hasContent) => {
+			if (name === 'empty') this.hasEmptySlot = hasContent;
+		});
 		this._core.attachScroller();
 	}
 
 	public onRender(): void {
 		this.syncHeaderHeight();
 		this._core.syncRenderWindow();
+		this._restoreHeaderFocus();
 	}
 
 	/**
@@ -242,19 +335,82 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 		}
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this._core.detach();
 	}
 
 	// ── Private helpers ───────────────────────────────────────────────────────────
 
+	private _clampPage(): void {
+		if (this.currentPage > this.totalPages) {
+			this.currentPage = this.totalPages;
+		}
+	}
+
+	private _supplyTotal(value: unknown): void {
+		const total = value === null || value === undefined || value === '' ? NaN : Number(value);
+		const supplied = Number.isFinite(total) && total >= 0 ? Math.floor(total) : null;
+		if (supplied === this._suppliedTotal) return;
+		this._suppliedTotal = supplied;
+		(this.elementRef as HTMLElement & { requestRender?: () => void }).requestRender?.();
+	}
+
+	/**
+	 * Carry order, widths and filters over to a new `columns` array. Parents
+	 * commonly pass a new array holding the same columns on every render, which
+	 * must not undo what the user did; a real change by the consumer wins.
+	 */
 	private _syncColumnState(cols: DataGridColumn[]): void {
-		this.colOrder = cols.map(c => c.key);
+		const previous = this._syncedColumns;
+		this._syncedColumns = cols;
+		const previousByKey = new Map(previous.map((col) => [col.key, col]));
+
+		const order = this._mergeColumnOrder(previous.map((col) => col.key), cols.map((col) => col.key));
+		if (order.length !== this.colOrder.length || order.some((key, i) => key !== this.colOrder[i])) {
+			this.colOrder = order;
+		}
+
 		const newWidths: Record<string, number> = {};
 		for (const col of cols) {
-			newWidths[col.key] = this.colWidths[col.key] ?? col.width ?? 150;
+			const before = previousByKey.get(col.key);
+			const widthChanged = before !== undefined && before.width !== col.width;
+			newWidths[col.key] = (widthChanged ? undefined : this.colWidths[col.key]) ?? col.width ?? 150;
 		}
 		this.colWidths = newWidths;
+
+		// A filter whose column (and input) is gone kept hiding rows with no way to clear it.
+		const keys = new Set(cols.map((col) => col.key));
+		const orphaned = Object.keys(this.filters).filter((key) => previousByKey.has(key) && !keys.has(key));
+		if (orphaned.length > 0) {
+			this.filters = Object.fromEntries(Object.entries(this.filters).filter(([key]) => !orphaned.includes(key)));
+		}
+	}
+
+	/** Order for the new column keys, keeping a user's reordering where it still applies. */
+	private _mergeColumnOrder(previous: string[], next: string[]): string[] {
+		const nextKeys = new Set(next);
+		const previousKeys = new Set(previous);
+		const kept = this.colOrder.filter((key) => nextKeys.has(key));
+		const shared = next.filter((key) => previousKeys.has(key));
+		const reorderedByConsumer = previous.filter((key) => nextKeys.has(key)).some((key, i) => key !== shared[i]);
+		if (reorderedByConsumer) return next;
+
+		// Put each added column after the one it follows in `next`.
+		const order = [...kept];
+		next.forEach((key, i) => {
+			if (order.includes(key)) return;
+			order.splice(i === 0 ? 0 : order.indexOf(next[i - 1]) + 1, 0, key);
+		});
+		return order;
+	}
+
+	private _restoreHeaderFocus(): void {
+		const key = this._refocusHeaderKey;
+		if (key === null) return;
+		this._refocusHeaderKey = null;
+		const shadow = this.elementRef.shadowRoot;
+		const header = Array.from(shadow?.querySelectorAll<HTMLElement>('.ml-data-grid__th[data-column-key]') ?? []).find((el) => el.dataset.columnKey === key);
+		if (header && shadow?.activeElement !== header) header.focus();
 	}
 
 	// ── Data pipeline ─────────────────────────────────────────────────────────────
@@ -303,8 +459,26 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 		return this._core.visibleRows;
 	}
 
+	/**
+	 * Rows in the whole (filtered) dataset. Client-side this is computed.
+	 * Server-side, set it to the server's count (attribute `total-rows`) so the
+	 * grid can page; until then it reads as `rows.length`.
+	 */
 	public get totalRows(): number {
-		return this.serverSide ? this.rows.length : this.filteredRows.length;
+		// The @MelodicComponent dev check reads observed names off the prototype,
+		// where no field exists yet.
+		if (this._core === undefined) return 0;
+		if (!this.serverSide) return this.filteredRows.length;
+		return this._suppliedTotal ?? this.rows.length;
+	}
+
+	public set totalRows(value: number | null | undefined) {
+		this._supplyTotal(value);
+	}
+
+	/** Whether the empty state is shown (opt-in: needs `emptyText` or the slot) */
+	public get showEmpty(): boolean {
+		return !this.loading && this.processedRows.length === 0 && (!!this.emptyText || this.hasEmptySlot);
 	}
 
 	public get totalPages(): number {
@@ -329,19 +503,53 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 		return result;
 	}
 
+	/**
+	 * Everything the template needs to know about the columns, computed in one
+	 * pass. Each getter below rebuilds the ordered column list, and the
+	 * template used to read several of them for every cell.
+	 */
+	public getColumnLayout(): DataGridColumnLayout {
+		const columns = this.orderedColumns;
+		const widths = this.columnWidths;
+		const pinStyles = new Map<string, string>();
+		const tracks: string[] = this.selectable ? ['44px'] : [];
+		let totalWidth = this.selectable ? 44 : 0;
+		let left = totalWidth;
+		let lastLeftPinnedKey: string | null = null;
+		let firstRightPinnedKey: string | null = null;
+
+		for (const col of columns) {
+			const width = widths[col.key] ?? 150;
+			// `var(--ml-grid-col-<key>, <committed>px)` lets a live column drag
+			// update the layout by writing one custom property, without a render.
+			tracks.push(`var(${columnWidthVar(col.key)}, ${width}px)`);
+			totalWidth += width;
+			if (col.pinned === 'left') {
+				pinStyles.set(col.key, `left: ${left}px`);
+				left += width;
+				lastLeftPinnedKey = col.key;
+			} else if (col.pinned === 'right') {
+				firstRightPinnedKey ??= col.key;
+			}
+		}
+
+		let right = 0;
+		for (let i = columns.length - 1; i >= 0; i--) {
+			const col = columns[i];
+			if (col.pinned !== 'right') continue;
+			pinStyles.set(col.key, `right: ${right}px`);
+			right += widths[col.key] ?? 150;
+		}
+
+		return { columns, widths, gridTemplateColumns: tracks.join(' '), totalWidth, pinStyles, lastLeftPinnedKey, firstRightPinnedKey };
+	}
+
 	public get totalGridWidth(): number {
-		const colTotal = this.orderedColumns.reduce(
-			(sum, col) => sum + (this.columnWidths[col.key] ?? 150),
-			0
-		);
-		return colTotal + (this.selectable ? 44 : 0);
+		return this.getColumnLayout().totalWidth;
 	}
 
 	public get gridTemplateColumns(): string {
-		// `var(--ml-grid-col-<key>, <committed>px)` lets a live column drag
-		// update the layout by writing one custom property, without a render.
-		const cols = this.orderedColumns.map((col) => `var(${columnWidthVar(col.key)}, ${this.columnWidths[col.key] ?? 150}px)`).join(' ');
-		return this.selectable ? `44px ${cols}` : cols;
+		return this.getColumnLayout().gridTemplateColumns;
 	}
 
 	public getPinnedLeftOffset(key: string): number {
@@ -396,6 +604,11 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 		return this._core.allSelected;
 	}
 
+	/** Number of selected rows (with a `rowKey`, on every page) */
+	public get selectedCount(): number {
+		return this._core.selectedCount;
+	}
+
 	public get someSelected(): boolean {
 		return this._core.someSelected;
 	}
@@ -404,7 +617,7 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 
 	/** 1-based position of a page row within the whole (filtered) dataset; the header is row 1. */
 	public rowAriaIndex = (pageIndex: number): number => {
-		const pageOffset = this.serverSide ? 0 : (this.currentPage - 1) * this.pageSize;
+		const pageOffset = this.serverSide && this._suppliedTotal === null ? 0 : (this.currentPage - 1) * this.pageSize;
 		return pageOffset + pageIndex + 2;
 	};
 
@@ -422,10 +635,12 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 
 	public handleFilterInput = (key: string, e: Event): void => {
 		const val = (e.target as HTMLInputElement).value;
-		this.filters = { ...this.filters, [key]: val };
-		this.currentPage = 1;
 		// Filtering changes which rows are present; positional selection no longer applies.
-		const hadSelection = this._core.clearSelection();
+		const hadSelection = this._core.changeDisplay(() => {
+			this.filters = { ...this.filters, [key]: val };
+			this.currentPage = 1;
+		});
+		this._core.scrollViewportToTop();
 		this._core.invalidateScroller();
 		this.elementRef.dispatchEvent(
 			new CustomEvent('ml:filter', {
@@ -562,6 +777,8 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 				return;
 			}
 			event.preventDefault();
+			// Moving the focused header in the DOM blurs it.
+			this._refocusHeaderKey = col.key;
 			this.moveColumn(col.key, event.key === 'ArrowLeft' ? -1 : 1);
 			return;
 		}
@@ -639,10 +856,11 @@ export class DataGridComponent implements IElementRef, OnCreate, OnDestroy, OnRe
 
 	public goToPage = (page: number): void => {
 		if (page < 1 || page > this.totalPages) return;
-		this.currentPage = page;
 		// Selection indices are page-relative; clear on page change so the header
 		// checkbox and ml:select don't report rows from the previous page.
-		const hadSelection = this._core.clearSelection();
+		const hadSelection = this._core.changeDisplay(() => {
+			this.currentPage = page;
+		});
 		this._core.scrollViewportToTop();
 		this._core.invalidateScroller();
 		this.elementRef.dispatchEvent(

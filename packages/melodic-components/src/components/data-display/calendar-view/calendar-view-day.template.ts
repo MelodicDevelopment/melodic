@@ -12,7 +12,10 @@ function renderTimeEvent(c: CalendarViewComponent, pe: PositionedEvent) {
 				[`ml-cv__time-event--${color}`]: true
 			})}
 			style="grid-row: ${pe.gridRowStart} / ${pe.gridRowEnd}; grid-column: 2; margin-left: ${pe.left * 100}%; width: ${pe.width * 100}%;"
+			role="button"
+			tabindex="0"
 			@click=${(e: Event) => { e.stopPropagation(); c.handleEventClick(pe.event); }}
+			@keydown=${(e: KeyboardEvent) => c.handleEventKeyDown(pe.event, e)}
 		>
 			<div class="ml-cv__time-event-title">${pe.event.title}</div>
 			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
@@ -41,7 +44,7 @@ function renderMiniCalendar(c: CalendarViewComponent) {
 			</div>
 
 			<div class="ml-cv__mini-cal-weekdays">
-				${repeat(miniHeaders, (h: string) => h, (h: string) => html`
+				${repeat(miniHeaders, (_h: string, i: number) => i, (h: string) => html`
 					<div class="ml-cv__mini-cal-weekday">${h}</div>
 				`)}
 			</div>
@@ -80,7 +83,13 @@ function renderSidebarEvents(c: CalendarViewComponent) {
 				${repeat(events, (e: CalendarEvent) => e.id, (e: CalendarEvent) => {
 					const color = e.color || 'blue';
 					return html`
-						<div class="ml-cv__sidebar-event" @click=${() => c.handleEventClick(e)}>
+						<div
+							class="ml-cv__sidebar-event"
+							role="button"
+							tabindex="0"
+							@click=${() => c.handleEventClick(e)}
+							@keydown=${(event: KeyboardEvent) => c.handleEventKeyDown(e, event)}
+						>
 							<div class=${`ml-cv__sidebar-event-bar ml-cv__sidebar-event-bar--${color}`}></div>
 							<div class="ml-cv__sidebar-event-content">
 								<div class="ml-cv__sidebar-event-title">${e.title}</div>

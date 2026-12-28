@@ -10,7 +10,11 @@ export function radioCardGroupTemplate(c: RadioCardGroupComponent) {
 				'ml-radio-card-group--error': !!c.error
 			})}
 			role="radiogroup"
-			aria-labelledby=${c.label ? 'legend' : ''}
+			aria-labelledby=${c.label ? 'legend' : undefined}
+			aria-label=${c.label ? undefined : c.hostLabel}
+			aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+			aria-invalid=${c.error ? 'true' : undefined}
+			aria-required=${c.required ? 'true' : undefined}
 		>
 			${when(
 				!!c.label,
@@ -31,8 +35,8 @@ export function radioCardGroupTemplate(c: RadioCardGroupComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-radio-card-group__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-radio-card-group__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-radio-card-group__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-card-group__hint">${c.hint}</span>`)}`
 			)}
 		</fieldset>
 	`;

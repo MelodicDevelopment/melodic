@@ -43,7 +43,9 @@ export function autocompleteTemplate(c: AutocompleteComponent) {
 					role="listbox"
 					popover="manual"
 				>
-					${c.filteredOptions.length
+					${!c.isOpen && !c.optionsRendered
+						? ''
+						: c.filteredOptions.length
 						? repeat(
 								c.filteredOptions,
 								// Key by identity only. Embedding the selection state in the
@@ -88,7 +90,7 @@ function renderSingleValue(c: AutocompleteComponent) {
 			aria-invalid=${c.error ? 'true' : undefined}
 			aria-required=${c.required ? 'true' : undefined}
 			placeholder=${c.hasValue ? c.displayText : c.placeholder}
-			aria-label=${c.label || c.placeholder || 'Search'}
+			aria-label=${c.label || c.hostLabel || c.placeholder || 'Search'}
 			.value=${c.hasValue && !c.search ? c.displayText : c.search}
 			@input=${c.handleInput}
 			@focus=${c.handleFocus}
@@ -140,7 +142,7 @@ function renderMultiValue(c: AutocompleteComponent) {
 			aria-invalid=${c.error ? 'true' : undefined}
 			aria-required=${c.required ? 'true' : undefined}
 			placeholder=${c.values.length ? '' : c.placeholder}
-			aria-label=${c.label || c.placeholder || 'Search'}
+			aria-label=${c.label || c.hostLabel || c.placeholder || 'Search'}
 			.value=${c.search}
 			@input=${c.handleInput}
 			@focus=${c.handleFocus}

@@ -1,5 +1,5 @@
 import { MelodicComponent, html } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import type { ToastVariant } from './toast-config.interface.js';
 import { toastTemplate } from './toast.template.js';
 import { toastStyles } from './toast.styles.js';
@@ -21,7 +21,7 @@ import { warnDeprecatedTitleOnce } from '../../../functions/index.js';
 	styles: toastStyles,
 	attributes: ['variant', 'toast-title', 'title', 'message', 'duration', 'dismissible']
 })
-export class ToastComponent implements IElementRef, OnCreate, OnDestroy {
+export class ToastComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Toast variant */
@@ -54,7 +54,7 @@ export class ToastComponent implements IElementRef, OnCreate, OnDestroy {
 	private _remaining = 0;
 	private _startedAt = 0;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// WCAG 2.2.1: a message that disappears on a timer must be pausable.
 		// Hovering or focusing the toast holds it open; leaving resumes the
 		// countdown with whatever time was left.
@@ -64,17 +64,19 @@ export class ToastComponent implements IElementRef, OnCreate, OnDestroy {
 		this.elementRef.addEventListener('focusout', this.handleHoldEnd);
 
 		if (this.duration > 0) {
-			this.startTimer(this.duration);
+			// Moved while counting down: carry on with the time that was left.
+			this.startTimer(this._remaining > 0 ? this._remaining : this.duration);
 		}
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		// A toast removed before its timer fires (dismissAll, a route change,
 		// the container being torn down) left the timer armed; it then ran
 		// dismiss() on a detached element and kept the component alive until
 		// it fired.
-		this.clearTimer();
-		this._remaining = 0;
+		this.pauseTimer();
+		this._hovered = false;
+		this._focused = false;
 		this.elementRef.removeEventListener('mouseenter', this.handleHoldStart);
 		this.elementRef.removeEventListener('mouseleave', this.handleHoldEnd);
 		this.elementRef.removeEventListener('focusin', this.handleHoldStart);
@@ -108,6 +110,15 @@ export class ToastComponent implements IElementRef, OnCreate, OnDestroy {
 		}
 	}
 
+	/** Stop the countdown, keeping the time that is left. */
+	private pauseTimer(): void {
+		if (!this._timer) {
+			return;
+		}
+		this.clearTimer();
+		this._remaining = Math.max(0, this._remaining - (Date.now() - this._startedAt));
+	}
+
 	private _hovered = false;
 	private _focused = false;
 
@@ -115,11 +126,7 @@ export class ToastComponent implements IElementRef, OnCreate, OnDestroy {
 		if (event.type === 'mouseenter') this._hovered = true;
 		else this._focused = true;
 
-		if (!this._timer) {
-			return;
-		}
-		this.clearTimer();
-		this._remaining = Math.max(0, this._remaining - (Date.now() - this._startedAt));
+		this.pauseTimer();
 	};
 
 	private readonly handleHoldEnd = (event: Event): void => {

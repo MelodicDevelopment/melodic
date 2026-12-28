@@ -38,7 +38,7 @@ import '@melodicdev/components/tabs';
 |----------|------|---------|-------------|
 | `value` | `string` | `''` | Active tab value |
 | `variant` | `'line'` \| `'enclosed'` \| `'pills'` | `'line'` | Visual style |
-| `size` | `Size` | `'md'` | Size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Size |
 | `orientation` | `'horizontal'` \| `'vertical'` | `'horizontal'` | Tab header layout |
 | `routed` | `boolean` | `false` | Sync active tab with URL pathname |
 | `tabs` | `TabConfig[]` | `[]` | Config array (alternative to slotted ml-tab elements) |
@@ -61,7 +61,7 @@ import '@melodicdev/components/tabs';
 |----------|------|---------|-------------|
 | `value` | `string` | `''` | Panel identifier — must match a tab's `value` |
 
-**Keyboard navigation:** Arrow keys, Home, End.
+**Keyboard navigation:** Arrow keys, Home, End. One tab is always in the tab order: the active one, or the first enabled one when none is active.
 
 ---
 
@@ -215,7 +215,7 @@ const navGroups: SidebarNavGroup[] = [
 **Slots:** `header`, `search`, `default` (nav groups/items), `footer-nav`, `feature`, `user`
 
 **Events:**
-- `ml:change` `{ value }` — emitted when active item changes
+- `ml:change` `{ value }` — emitted each time an item is activated, including the one already active
 - `ml:item-click` `{ value, href? }` — emitted on every click
 
 **ml-sidebar-group:**
@@ -244,6 +244,8 @@ const navGroups: SidebarNavGroup[] = [
 **Slots:** `leading` (icon override), `trailing` (custom right content), `default` (sub-items for expandable menus)
 
 Items with slotted `ml-sidebar-item` children become expandable submenus automatically.
+
+**Accessibility:** the active item has `aria-current="page"`, expandable items have `aria-expanded`, and items in a collapsed slim sidebar are named by `aria-label`. A `disabled` item with `href` does not navigate. Arrow keys, Home and End move between items; keys pressed in slotted controls (a search input) are left to them.
 
 **Key CSS Custom Properties (sidebar, sidebar-item & sidebar-group):**
 
@@ -343,7 +345,7 @@ const stepConfigs: StepConfig[] = [
 
 **Events:** `ml:change` `{ value: string }`
 
-**Keyboard navigation:** Arrow keys (direction-aware), Home, End.
+**Keyboard navigation:** Arrow keys (direction-aware), Home, End. One step is always in the tab order: the active one, or the first enabled one when none is active.
 
 **StepConfig interface:**
 
@@ -365,7 +367,7 @@ interface StepConfig {
 | `value` | `string` | Step identifier |
 | `label` | `string` | Step label |
 | `description` | `string` | Optional subtitle |
-| `icon` | `string` | Optional Phosphor icon (overrides number/bullet) |
+| `icon` | `string` | Phosphor icon, used only with `variant="icons"` |
 | `disabled` | `boolean` | Disable this step |
 | `href` | `string` | URL for routed mode |
 

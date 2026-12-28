@@ -1,8 +1,9 @@
 import type { ActionPayload, TypedAction, ActionEffect, ReducerConfig, Action, ActionIdentifier } from '../types';
 import { EffectsBase } from './effects.base.class';
-import { type ReadonlySignal, type Signal, signal, computed } from '../../signals';
+import { type ReadonlySignal, type Signal, signal, computed, untracked } from '../../signals';
 import { getActiveComponent } from '../../components/functions/active-component.functions';
 import { getSelectorCacheKey } from '../functions/selector-cache-key.function';
+import { runEffect } from '../functions/run-effect.function';
 import { getComponentCachedSelect } from '../functions/component-select-cache.function';
 
 let nextInstanceId = 0;
@@ -65,6 +66,11 @@ export abstract class ComponentStateBaseService<S extends object> extends Effect
 	}
 
 	public dispatch<T extends ActionIdentifier, P extends ActionPayload>(action: TypedAction<T, P>): void {
+		// Never subscribe a surrounding `effect()` or render to this state.
+		untracked(() => this.runDispatch(action));
+	}
+
+	private runDispatch<T extends ActionIdentifier, P extends ActionPayload>(action: TypedAction<T, P>): void {
 		if (this._debug) {
 			console.log(`[ComponentState] Action: ${action.type}`);
 			console.log(`[ComponentState] Payload:`, action.payload);
@@ -95,8 +101,7 @@ export abstract class ComponentStateBaseService<S extends object> extends Effect
 		const actionEffects: ActionEffect[] = this.getEffects().filter((effect) => effect.actions.some((a) => a().type === action.type));
 
 		actionEffects.forEach((effect) => {
-			effect
-				.effect(action)
+			runEffect(effect, action)
 				.then((newAction) => {
 					if (newAction === undefined) {
 						return;

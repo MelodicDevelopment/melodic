@@ -1,7 +1,8 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate } from '@melodicdev/core';
+import type { IElementRef, OnConnect } from '@melodicdev/core';
 import type { Size } from '../../../types/index.js';
-import { watchSlotPresence, defineLegacyAliases } from '../../../functions/index.js';
+import { defineLegacyAliases } from '../../../functions/index.js';
+import { watchSlots } from '../functions/watch-slots.function.js';
 import { activityFeedItemTemplate } from './activity-feed-item.template.js';
 import { activityFeedItemStyles } from './activity-feed-item.styles.js';
 
@@ -28,7 +29,7 @@ const INDICATOR_PRESETS = new Set<string>(['success', 'warning', 'error', 'prima
 	styles: activityFeedItemStyles,
 	attributes: ['name', 'timestamp', 'avatar-src', 'avatar-initials', 'avatar-size', 'subtitle', 'indicator', 'indicator-color']
 })
-export class ActivityFeedItemComponent implements IElementRef, OnCreate {
+export class ActivityFeedItemComponent implements IElementRef, OnConnect {
 	public elementRef!: HTMLElement;
 
 	/** User display name */
@@ -66,14 +67,14 @@ export class ActivityFeedItemComponent implements IElementRef, OnCreate {
 	/** Whether the content slot has content (kept in sync via slotchange) */
 	public hasContentSlot = false;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// Slot presence is reactive (profile-card pattern): content added or
 		// removed after mount projects correctly instead of being frozen at the
 		// value a render-time querySelector saw. (The avatar slot additionally
 		// uses native slot fallback for the default ml-avatar.)
 		const shadow = this.elementRef.shadowRoot;
 		if (!shadow) return;
-		watchSlotPresence(shadow, (name, hasContent) => {
+		watchSlots(shadow, (name, hasContent) => {
 			if (name === 'avatar') this.hasAvatarSlot = hasContent;
 			else if (name === 'content') this.hasContentSlot = hasContent;
 		});

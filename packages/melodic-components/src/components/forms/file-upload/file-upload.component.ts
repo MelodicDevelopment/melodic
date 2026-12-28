@@ -112,6 +112,8 @@ export class FileUploadComponent implements IElementRef {
 	public handleDragLeave = (event: DragEvent): void => {
 		event.preventDefault();
 		event.stopPropagation();
+		// A drag that entered while disabled was never counted.
+		if (this._dragCounter === 0) return;
 		this._dragCounter--;
 		if (this._dragCounter === 0) {
 			this.dragOver = false;
@@ -134,12 +136,12 @@ export class FileUploadComponent implements IElementRef {
 		let validFiles = files;
 
 		if (this.accept) {
-			const acceptedTypes = this.accept.split(',').map(t => t.trim().toLowerCase());
+			const acceptedTypes = this.accept.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
 			validFiles = validFiles.filter(file => {
-				const ext = '.' + file.name.split('.').pop()?.toLowerCase();
+				const name = file.name.toLowerCase();
 				const mime = file.type.toLowerCase();
-				const matches = acceptedTypes.some(type => {
-					if (type.startsWith('.')) return ext === type;
+				const matches = acceptedTypes.length === 0 || acceptedTypes.some(type => {
+					if (type.startsWith('.')) return name.endsWith(type);
 					if (type.endsWith('/*')) return mime.startsWith(type.replace('/*', '/'));
 					return mime === type;
 				});
@@ -186,7 +188,8 @@ export class FileUploadComponent implements IElementRef {
 		if (validFiles.length > 0) {
 			// Track selection state (backs the forms adapter): accumulate in
 			// multiple mode, replace in single mode.
-			this.files = this.multiple ? [...this.files, ...validFiles] : validFiles.slice(0, 1);
+			const added = this.multiple ? validFiles : validFiles.slice(0, 1);
+			this.files = this.multiple ? [...this.files, ...added] : added;
 
 			// Report the full selection, as removeFile does. The two paths used
 			// to disagree — one sent the newly added files, the other the whole
@@ -195,7 +198,7 @@ export class FileUploadComponent implements IElementRef {
 				new CustomEvent('ml:change', {
 					bubbles: true,
 					composed: true,
-					detail: { files: this.files, added: validFiles }
+					detail: { files: this.files, added }
 				})
 			);
 		}

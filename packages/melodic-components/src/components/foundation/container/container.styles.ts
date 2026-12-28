@@ -17,6 +17,7 @@ export const containerStyles = () => css`
 	}
 
 	.ml-container {
+		box-sizing: border-box;
 		width: 100%;
 		max-width: var(--ml-container-max-width, 1024px);
 		padding-inline-start: var(--ml-container-padding-x, var(--ml-space-4));

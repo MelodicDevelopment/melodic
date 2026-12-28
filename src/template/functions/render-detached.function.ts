@@ -21,7 +21,9 @@ import { clearBetween } from './marker-range.functions';
  */
 export function renderDetachedItem(template: TemplateResult, container: DocumentFragment, start: Node, end: Node): boolean {
 	const target = container as RenderedContainer<DocumentFragment>;
-	const structureChanged = target.__parts !== undefined && target.__templateKey !== template.templateKey;
+	// No part tree means an earlier switch disposed the old one and then threw:
+	// renderInto() builds from scratch, so the live nodes are replaced as well.
+	const structureChanged = target.__parts === undefined || target.__templateKey !== template.templateKey;
 
 	template.renderInto(container);
 

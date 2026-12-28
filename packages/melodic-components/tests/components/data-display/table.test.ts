@@ -5,7 +5,6 @@ import {
 	flush,
 	createComponent,
 	removeComponent,
-	shadowQuery,
 	captureEvent
 } from '../../helpers/component-test-utils';
 

@@ -2,6 +2,7 @@ import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { sliderTemplate } from './slider.template.js';
 import { sliderStyles } from './slider.styles.js';
 
@@ -29,7 +30,7 @@ registerAdapter<number>((el) => el.tagName === 'ML-SLIDER', {
 	selector: 'ml-slider',
 	template: sliderTemplate,
 	styles: sliderStyles,
-	attributes: ['label', 'value', 'min', 'max', 'step', 'size', 'disabled', 'show-value', 'hint', 'error']
+	attributes: ['label', 'value', 'min', 'max', 'step', 'size', 'disabled', 'show-value', 'hint', 'error', 'aria-label']
 })
 export class SliderComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -64,11 +65,16 @@ export class SliderComponent implements IElementRef {
 	/** Error message */
 	public error = '';
 
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
 	/** Ratio 0–1 for fill track */
 	public get ratio(): number {
 		const range = this.max - this.min;
 		if (range <= 0) return 0;
-		return (this.value - this.min) / range;
+		return Math.min(Math.max((this.value - this.min) / range, 0), 1);
 	}
 
 	/** CSS width for fill that matches native thumb position */

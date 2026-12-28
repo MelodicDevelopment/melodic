@@ -8,7 +8,7 @@ import {
 	Validators,
 	createAsyncValidator,
 	createValidator,
-	FormGroup
+	type FormGroup
 } from '../../../../src/forms';
 
 const mustBeTrue = createValidator<boolean>(

@@ -1,7 +1,8 @@
-import { html, repeat, classMap } from '@melodicdev/core';
+import { html, repeat, when, classMap } from '@melodicdev/core';
 import type { CalendarViewComponent } from './calendar-view.component.js';
-import type { CalendarTimeColumn, PositionedEvent } from './calendar-view.types.js';
+import type { CalendarEvent, CalendarTimeColumn, PositionedEvent } from './calendar-view.types.js';
 import { formatTime, TOTAL_ROWS } from './calendar-view.utils.js';
+import { renderEventPill } from './calendar-view-month.template.js';
 
 function renderTimeEvent(c: CalendarViewComponent, pe: PositionedEvent, colIndex: number) {
 	const color = pe.event.color || 'blue';
@@ -12,7 +13,10 @@ function renderTimeEvent(c: CalendarViewComponent, pe: PositionedEvent, colIndex
 				[`ml-cv__time-event--${color}`]: true
 			})}
 			style="grid-row: ${pe.gridRowStart} / ${pe.gridRowEnd}; grid-column: ${colIndex + 2}; margin-left: ${pe.left * 100}%; width: ${pe.width * 100}%;"
+			role="button"
+			tabindex="0"
 			@click=${(e: Event) => { e.stopPropagation(); c.handleEventClick(pe.event); }}
+			@keydown=${(e: KeyboardEvent) => c.handleEventKeyDown(pe.event, e)}
 		>
 			<div class="ml-cv__time-event-title">${pe.event.title}</div>
 			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
@@ -38,6 +42,17 @@ export function renderWeekView(c: CalendarViewComponent) {
 					</div>
 				`)}
 			</div>
+
+			${when(columns.some((col: CalendarTimeColumn) => (col.allDayEvents ?? []).length > 0), () => html`
+				<div class="ml-cv__all-day">
+					<div class="ml-cv__all-day-label">All day</div>
+					${repeat(columns, (col: CalendarTimeColumn) => col.date, (col: CalendarTimeColumn) => html`
+						<div class="ml-cv__all-day-cell">
+							${repeat(col.allDayEvents ?? [], (event: CalendarEvent) => event.id, (event: CalendarEvent) => renderEventPill(c, event, col.date))}
+						</div>
+					`)}
+				</div>
+			`)}
 
 			<div class="ml-cv__time-scroll">
 				<div class="ml-cv__time-body ml-cv__time-body--week" style="--cv-rows: ${TOTAL_ROWS};">
@@ -65,10 +80,11 @@ export function renderWeekView(c: CalendarViewComponent) {
 					<!-- Events placed on the grid -->
 					${repeat(
 						columns.flatMap((col: CalendarTimeColumn, colIdx: number) =>
-							col.events.map((pe: PositionedEvent) => ({ pe, colIdx }))
+							col.events.map((pe: PositionedEvent) => ({ pe, colIdx, date: col.date }))
 						),
-						(entry: { pe: PositionedEvent; colIdx: number }) => entry.pe.event.id,
-						(entry: { pe: PositionedEvent; colIdx: number }) => renderTimeEvent(c, entry.pe, entry.colIdx)
+						// An event that crosses midnight is in two columns.
+						(entry: { pe: PositionedEvent; colIdx: number; date: string }) => `${entry.date}:${entry.pe.event.id}`,
+						(entry: { pe: PositionedEvent; colIdx: number; date: string }) => renderTimeEvent(c, entry.pe, entry.colIdx)
 					)}
 				</div>
 			</div>

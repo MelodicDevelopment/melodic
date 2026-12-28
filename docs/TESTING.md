@@ -65,7 +65,8 @@ module — a much better failure than a silently inert `HTMLUnknownElement`.
 
 ## `flush()`
 
-Lets pending renders and deferred teardown run.
+Lets pending renders and deferred teardown run. It waits on `setTimeout`, so under fake
+timers it does not resolve until you advance them.
 
 ```typescript
 query<HTMLButtonElement>(el, 'button')!.click();

@@ -63,6 +63,13 @@ export const tableStyles = () => css`
 	 *
 	 * Table: checkbox
 	 * --ml-table-checkbox-accent: var(--ml-color-primary)
+	 *
+	 * Table: loading / empty state
+	 * --ml-table-empty-color: var(--ml-color-text-muted)
+	 * --ml-table-empty-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-table-loading-color: var(--ml-color-text-muted)
+	 * --ml-table-loading-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-table-loading-opacity: 0.5
 	 */
 
 	:host {
@@ -301,6 +308,49 @@ export const tableStyles = () => css`
 	.ml-table__spacer td {
 		padding: 0;
 		border: none;
+	}
+
+	/* ── Loading / empty state ── */
+	/* Always rendered, and empty until used: a live region has to exist before
+	   its content changes for the change to be announced. */
+	.ml-table__state {
+		position: sticky;
+		left: 0;
+	}
+
+	.ml-table__empty,
+	.ml-table__loading {
+		font-size: var(--ml-text-sm);
+		text-align: center;
+	}
+
+	.ml-table__empty {
+		padding: var(--ml-table-empty-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-table-empty-color, var(--ml-color-text-muted));
+	}
+
+	.ml-table__loading {
+		padding: var(--ml-table-loading-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-table-loading-color, var(--ml-color-text-muted));
+	}
+
+	.ml-table__state--hidden {
+		display: none;
+	}
+
+	/* Rows already on screen stay, dimmed; the text is for screen readers. */
+	.ml-table__state--sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.ml-table--loading .ml-table__row {
+		opacity: var(--ml-table-loading-opacity, 0.5);
 	}
 
 	/* ── Footer ── */

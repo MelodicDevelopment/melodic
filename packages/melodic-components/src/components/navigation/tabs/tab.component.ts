@@ -19,7 +19,7 @@ import { tabStyles } from './tab.styles.js';
 	selector: 'ml-tab',
 	template: tabTemplate,
 	styles: tabStyles,
-	attributes: ['value', 'label', 'icon', 'disabled', 'active', 'href']
+	attributes: ['value', 'label', 'icon', 'disabled', 'active', 'href', 'tab-stop']
 })
 export class TabComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -38,6 +38,9 @@ export class TabComponent implements IElementRef {
 
 	/** Active state (managed by parent ml-tabs) */
 	public active = false;
+
+	/** In the tab order (managed by parent ml-tabs) */
+	public tabStop = false;
 
 	/** URL for routed tabs */
 	public href = '';

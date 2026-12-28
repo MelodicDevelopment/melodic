@@ -59,13 +59,29 @@ export function getBasePlacement(reference: DOMRect, floating: DOMRect, placemen
 }
 
 /**
+ * The floating element's box at its layout size. `getBoundingClientRect()`
+ * includes transforms, so an overlay measured during its scale-in animation
+ * came out smaller than it ends up and was placed off-centre.
+ */
+function getFloatingRect(floating: HTMLElement): DOMRect {
+	const rect = floating.getBoundingClientRect();
+	const { offsetWidth, offsetHeight } = floating;
+
+	// offsetWidth/Height are rounded: keep the exact values when they agree.
+	const width = offsetWidth > 0 && Math.abs(offsetWidth - rect.width) >= 1 ? offsetWidth : rect.width;
+	const height = offsetHeight > 0 && Math.abs(offsetHeight - rect.height) >= 1 ? offsetHeight : rect.height;
+
+	return width === rect.width && height === rect.height ? rect : new DOMRect(rect.x, rect.y, width, height);
+}
+
+/**
  * Compute the position of a floating element relative to a reference element
  */
 export function computePosition(reference: Element, floating: HTMLElement, config: ComputePositionConfig = {}): ComputePositionReturn {
 	const { placement = 'bottom', middleware = [] } = config;
 
 	const referenceRect = reference.getBoundingClientRect();
-	const floatingRect = floating.getBoundingClientRect();
+	const floatingRect = getFloatingRect(floating);
 
 	// Calculate base position from placement
 	const { x, y } = getBasePlacement(referenceRect, floatingRect, placement);

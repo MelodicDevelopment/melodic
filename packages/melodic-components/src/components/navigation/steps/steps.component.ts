@@ -1,9 +1,10 @@
 import { Injector, MelodicComponent, RouterService } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import type { StepsVariant, StepsOrientation, StepsConnector, StepsColor, StepConfig, StepStatus } from './steps.types.js';
 import { stepsTemplate } from './steps.template.js';
 import { stepsStyles } from './steps.styles.js';
 import { matchTabByRoute } from '../functions/match-by-route.function.js';
+import { focusedEntryValue, hasModifier, isDisabledElement, resolveTabStop } from '../functions/tablist.function.js';
 
 /**
  * ml-steps - Multi-step progress/wizard component
@@ -37,7 +38,7 @@ import { matchTabByRoute } from '../functions/match-by-route.function.js';
 	styles: stepsStyles,
 	attributes: ['active', 'variant', 'orientation', 'connector', 'color', 'compact', 'routed']
 })
-export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class StepsComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Currently active step value */
@@ -79,6 +80,9 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 	 */
 	private _routedListenerAttached = false;
 
+	/** Path and entries the active step was last matched against. */
+	private _routeKey: string | null = null;
+
 	/** Attach or detach the routed-mode listener to match `routed`. */
 	private syncRoutedListener(): void {
 		if (this.routed === this._routedListenerAttached) {
@@ -88,22 +92,24 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		if (this.routed) {
 			window.addEventListener('NavigationEvent', this._handleNavigation);
 			this._routedListenerAttached = true;
-			this.syncWithRoute();
 		} else {
 			window.removeEventListener('NavigationEvent', this._handleNavigation);
 			this._routedListenerAttached = false;
+			this._routeKey = null;
 		}
 	}
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// Listen for step click events from slotted ml-step elements
 		this.elementRef.addEventListener('ml:step-click', this.handleSlottedStepClick as EventListener);
 
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 	}
 
 	public onRender(): void {
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 		// Slotted <ml-step> elements are in the LIGHT dom, so this component's
 		// own re-render never touches them. Without this, a programmatic
 		// `active` / `variant` / `color` / `connector` / `orientation` /
@@ -112,7 +118,7 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		this.updatePanelVisibility();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('ml:step-click', this.handleSlottedStepClick as EventListener);
 
 		if (this._routedListenerAttached) {
@@ -126,9 +132,13 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		const slot = event.target as HTMLSlotElement;
 		this._slottedSteps = slot.assignedElements({ flatten: true }) as HTMLElement[];
 
+		// The route decides first: steps slotted after the listener was attached
+		// used to fall through to the first-step default below.
+		this.syncRouteIfChanged();
+
 		// Set initial value if not set
 		if (!this.active && this._slottedSteps.length > 0) {
-			const firstStep = this._slottedSteps.find((step) => !step.hasAttribute('disabled'));
+			const firstStep = this._slottedSteps.find((step) => !isDisabledElement(step));
 			if (firstStep) {
 				this.active = firstStep.getAttribute('value') || '';
 			}
@@ -185,11 +195,21 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		this.handleStepClick(value, href);
 	};
 
+	/** Value of the step in the tab order (see resolveTabStop) */
+	public get tabStop(): string | null {
+		return resolveTabStop(this.getAllSteps(), this.active);
+	}
+
 	/** Handle keyboard navigation */
 	public handleKeyDown = (event: KeyboardEvent): void => {
+		if (hasModifier(event)) return;
+
 		const allSteps = this.getAllSteps();
 		const enabledSteps = allSteps.filter((s) => !s.disabled);
-		const currentIndex = enabledSteps.findIndex((s) => s.value === this.active);
+		// Move from the focused step: it is not the active one when nothing is
+		// active yet, or when a guard refused the last navigation.
+		const from = focusedEntryValue(event) ?? this.active;
+		const currentIndex = enabledSteps.findIndex((s) => s.value === from);
 
 		let newIndex = currentIndex;
 		const isVertical = this.orientation === 'vertical';
@@ -268,7 +288,7 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 			label: el.getAttribute('label') || el.textContent || '',
 			description: el.getAttribute('description') || undefined,
 			icon: el.getAttribute('icon') || undefined,
-			disabled: el.hasAttribute('disabled'),
+			disabled: isDisabledElement(el),
 			href: el.getAttribute('href') || undefined
 		}));
 	}
@@ -286,6 +306,8 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		// step (which made the sync O(n²)).
 		const activeIndex = allSteps.findIndex((step) => step.value === this.active);
 
+		const tabStop = resolveTabStop(allSteps, this.active);
+
 		this._slottedSteps.forEach((step, index) => {
 			const status: StepStatus = index < activeIndex ? 'completed' : index === activeIndex ? 'current' : 'upcoming';
 			step.setAttribute('status', status);
@@ -297,6 +319,7 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 			step.toggleAttribute('first', index === 0);
 			step.toggleAttribute('last', index === allSteps.length - 1);
 			step.toggleAttribute('compact', this.compact);
+			step.toggleAttribute('tab-stop', (step.getAttribute('value') || '') === tabStop);
 		});
 	}
 
@@ -305,7 +328,8 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		if (this.routed) return;
 
 		const steps = this.getAllSteps();
-		const panels = this.elementRef.querySelectorAll('ml-step-panel');
+		// Only this set's own panels, not those of a nested <ml-steps> (see tabs.component).
+		const panels = Array.from(this.elementRef.querySelectorAll('ml-step-panel')).filter((panel) => panel.closest('ml-steps') === this.elementRef);
 		panels.forEach((panel) => {
 			const value = panel.getAttribute('value');
 			const isActive = value === this.active;
@@ -339,8 +363,24 @@ export class StepsComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 		slottedStep?.focus();
 	}
 
+	/**
+	 * Match the route again when the path or the steps changed: steps assigned
+	 * or slotted after connect were never matched. Compared by content, so a
+	 * parent passing an equal array on each render does not undo a selection.
+	 */
+	private syncRouteIfChanged(): void {
+		if (this.routed && this.routeKey() !== this._routeKey) {
+			this.syncWithRoute();
+		}
+	}
+
+	private routeKey(): string {
+		return JSON.stringify([window.location.pathname, ...this.getAllSteps().map((step) => [step.value, step.href])]);
+	}
+
 	/** Sync active step with current route */
 	private syncWithRoute(): void {
+		this._routeKey = this.routeKey();
 		const matchingStep = matchTabByRoute(this.getAllSteps(), window.location.pathname);
 		if (matchingStep) {
 			this.active = matchingStep.value;

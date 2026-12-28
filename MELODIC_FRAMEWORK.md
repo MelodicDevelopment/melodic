@@ -227,7 +227,7 @@ An observed attribute is written to the camelCase property of the same name (`my
 | `string` (declared) | Never coerced |
 | unknown (property is `undefined`/`null`) | `"true"` / `"false"` → boolean; anything else passes through as the raw string |
 
-The map form is the only way to type a property with no initializer (`open?: boolean`). An attribute write that coerces to the value the property already holds (`Object.is`) does not re-render.
+The map form is the only way to type a property with no initializer (`open?: boolean`). An attribute write that coerces to the value the property already holds (`Object.is`) does not re-render. When the property holds a signal, the coerced value is written into the signal.
 
 ---
 
@@ -245,6 +245,7 @@ interface ILifeCycleHooks {
   onDestroy?(): void;
   onAttributeChange?(attribute: string, oldVal: unknown, newVal: unknown): void;
   onPropertyChange?(property: string, oldVal: unknown, newVal: unknown): void;
+  onError?(error: unknown, phase: ComponentErrorPhase): unknown;
 }
 
 // Routed components may additionally implement (from '@melodicdev/core/routing'):
@@ -263,6 +264,7 @@ interface IRouteChangeAware {
 | `onDestroy()` | Permanent removal only — teardown is deferred one microtask after disconnect and cancelled by a reconnect |
 | `onAttributeChange(attribute, oldVal, newVal)` | An observed attribute changed (raw attribute values) |
 | `onPropertyChange(property, oldVal, newVal)` | A reactive property is about to change |
+| `onError(error, phase)` | The template (`phase` `'render'`) or a lifecycle hook (`phase` is its name) threw synchronously. Return `true` to handle the error; anything else lets it propagate as if the hook were absent |
 | `onRouteChange(change)` | A routed component stayed mounted while its route params, the query string or its resolved data changed (`/users/1 → /users/2`, `?q=a → ?q=b`) — see [Router Components](#router-components) |
 
 #### Complete Execution Order
@@ -317,6 +319,8 @@ teardown (permanent removal):
 - **Hooks are not signal-tracked.** Every lifecycle hook runs untracked — including `onPropertyChange`, which fires synchronously inside the property write. Signal reads inside a hook belong to your code, not to the render, and never subscribe the component (or a parent) to that signal
 - **Resource ownership:** `computed()`, `effect()`, form controls and `store.select()` results created in a field initializer, `onInit`, `onCreate` or `onConnect` are destroyed automatically with the component. Clean up anything else (manual `subscribe()` calls, DOM listeners, timers) in `onDestroy()` — or `onDisconnect()` when it was set up in `onConnect()`
 - A throwing `onDestroy`/`onDisconnect` does not prevent framework cleanup
+- A first render that throws does not skip `onCreate`/`onConnect`; the render error is reported after they have run
+- `onError` does not see rejected promises, event handlers, effects, `onRouteChange` or errors in child components. With a handled render error the DOM keeps its previous content; set a field in `onError` to render a fallback
 - **Re-attaching after teardown revives the element.** An element attached again after its teardown ran gets its template, handlers and field subscriptions back, and `onConnect` fires; `onCreate` does not run again and `onDestroy` still fires only once per component. The computeds, effects, form controls and store selections it owned were destroyed and are not recreated — reading one throws — so dev mode warns (`reconnect-after-destroy`). Prefer creating a new element
 - **Moving to another document keeps styles.** `adoptedCallback` rebuilds the component and global stylesheets for the new document (an iframe, a new window), falling back to a `<style>` element where that document cannot construct sheets
 - **Render loops are stopped.** A component that renders 25 times within one macrotask (typically a property or signal written from `onRender` or from the template itself) is halted and reported with `console.error`. Because a burst of legitimate updates looks the same, one catch-up render is granted after the task ends; a real loop trips the guard again during it and stays stopped
@@ -350,6 +354,8 @@ const myStyles = () => css`
   .greeting { color: var(--ml-color-text); }
 `;
 ```
+
+`` svg`…` `` is `html` for a fragment inside an `<svg>` element (``html`<svg>${svg`<circle r="2" />`}</svg>` ``): it creates real SVG elements, where `html` would create unknown HTML ones. Bindings and directives work the same.
 
 `html` and `css` are separate tags; both return a `TemplateResult` (`css` returns an internal subclass). The text of a `css` template is used verbatim as the stylesheet — it is not parsed as HTML, so entities are not decoded and nothing that looks like a tag is stripped (`content: "<b>"` stays as written). Interpolated values are inserted as text, and one `css` result can be nested in another.
 
@@ -730,7 +736,7 @@ fx.destroy();  // Unsubscribes from all dependencies, cancels any queued run
 - `run()` — the **first** run always executes synchronously, even inside a batch; later calls made during a batch are coalesced into one run. `run` is a stable bound function reference
 - `runNow()` executes immediately, bypassing batch coalescing; `clearDependencies()` detaches from every source without destroying; `hasRun` / `destroyed` getters
 - **Dependencies fully re-tracked on every execution** — conditional reads auto-unsubscribe
-- **Re-entrancy protection** — an effect that writes a signal it reads re-runs; more than 100 synchronous re-runs throws a "Circular dependency detected" error
+- **Re-entrancy protection** — an effect that writes a signal it reads re-runs; more than 100 synchronous re-runs throws a "Circular dependency detected" error; other queued effects still run
 - **Nested effects supported** — previous active effect saved/restored (stack behavior)
 
 ### Untracked Reads & Batching
@@ -1017,7 +1023,7 @@ class UserEffects extends EffectsBase {
 }
 ```
 
-Effects are `async` and resolve to `Action | Action[] | void`. Returned actions are auto-dispatched. The store resolves each effects class through the `Injector`, so it must be bound — `@Injectable()` does that. A rejected effect is logged with the triggering action and does not stop sibling effects.
+Effects are `async` and resolve to `Action | Action[] | void`. Returned actions are auto-dispatched. The store resolves each effects class through the `Injector`, so it must be bound — `@Injectable()` does that. An effect that rejects or throws is logged with the triggering action and does not stop sibling effects.
 
 ### Global Store (SignalStoreService)
 
@@ -1152,7 +1158,7 @@ const dashboardConfig = defineConfig({
 });
 ```
 
-`defineConfig` resolves immediately and returns the plain merged object (`TBase & T`). The current environment's block (`dev` / `qa` / `prod`) **deep-merges** onto `base`, and the result deep-merges onto `extends`. Nested plain objects merge per key; arrays and primitives replace.
+`defineConfig` resolves immediately and returns the plain merged object (`TBase & T`). The current environment's block (`dev` / `qa` / `prod`) **deep-merges** onto `base`, and the result deep-merges onto `extends`. Nested plain objects merge per key; arrays, primitives and class instances (`Date`, `Map`, `URL`, …) replace. Environment blocks are typed as deep-partial and may override inherited keys that the child's `base` does not declare.
 
 ### Registration & Access
 
@@ -1439,6 +1445,8 @@ interface INavigationResult {
 }
 ```
 
+A path is root-relative, except that a bare `?query` or `#hash` applies to the current page.
+
 `navigate()` resolves (it does not reject) when a navigation is blocked, fails or is superseded — check `success`. When a navigation redirects, the returned result is that of the redirect target.
 
 #### Navigation Flow
@@ -1509,10 +1517,11 @@ interface IGuardContext {
   targetPath: string;             // activation: the target pathname; deactivation: the full target path
   currentPath: string;
   data?: Record<string, unknown>; // the route's static data
+  signal?: AbortSignal;           // aborts when a newer navigation supersedes this one
 }
 ```
 
-**Resolver context** (`IResolverContext`): `route`, `matchedRoutes`, `params`, `queryParams`, `targetPath`.
+**Resolver context** (`IResolverContext`): `route`, `matchedRoutes`, `params`, `queryParams`, `targetPath`, `signal`. The router always sets `signal`; pass it to `http.get(url, { signal })` to cancel the request of an abandoned navigation.
 
 Guards run sequentially root→leaf. First block/redirect stops execution. Resolvers run depth by depth (so a child's resolvers start after its parent's finished); the resolvers of one route run in parallel (`Promise.all`). Resolver output is committed atomically, only if the navigation is still current.
 
@@ -1616,7 +1625,7 @@ A relative `url` is joined to `baseURL` with exactly one slash; an absolute URL 
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `headers` | `Record<string, string>` | Per-request headers (merged over `defaultHeaders`) |
+| `headers` | `Record<string, string>` | Per-request headers (merged over `defaultHeaders`, names case-insensitive) |
 | `params` | `Record<string, string \| number \| boolean \| null \| undefined \| Array<string \| number \| boolean>>` | URL query params. `null`/`undefined` are skipped; arrays expand to repeated keys |
 | `timeout` | `number` | Abort the request after this many milliseconds (rejects with `AbortError`) |
 | `signal` | `AbortSignal` | Caller-supplied abort signal; combined with `timeout` |
@@ -1626,6 +1635,9 @@ A relative `url` is joined to `baseURL` with exactly one slash; an absolute URL 
 | `abortController` | `AbortController` | **Deprecated** — pass `signal` (`controller.signal`) instead. Still honored |
 | `credentials` | `RequestCredentials` | Credential mode (e.g., `'include'`, `'same-origin'`) |
 | `mode` | `RequestMode` | Request mode (e.g., `'cors'`, `'no-cors'`) |
+| `cache` | `RequestCache` | HTTP cache mode (e.g., `'no-store'`) |
+| `redirect` | `RequestRedirect` | Redirect handling (`'follow'`, `'error'`, `'manual'`) |
+| `keepalive` | `boolean` | Let the request outlive the page (e.g., analytics sent on unload) |
 | `cancel` | `IRequestCancellation` | Pre-flight cancellation (set by interceptors) |
 
 `url`, `method` and `body` are also part of `IRequestConfig`; the request methods fill them in, and interceptors can read them.
@@ -1648,7 +1660,7 @@ Request bodies are processed based on type:
 - `FormData`, `Blob`, `ArrayBuffer`, `URLSearchParams`, `ReadableStream`, `string` → passed through as `BodyInit`
 - Typed arrays and `DataView` (any `ArrayBuffer` view) → sent as binary, like `ArrayBuffer`
 - Plain objects and arrays → `JSON.stringify()`, and `Content-Type: application/json` is added unless a `Content-Type` header is already set
-- **FormData special case:** `Content-Type` header is explicitly deleted (both casing variants) to let the browser set the correct multipart boundary
+- **FormData special case:** `Content-Type` header is explicitly deleted (whatever its casing) to let the browser set the correct multipart boundary
 
 #### Response Parsing
 
@@ -1740,7 +1752,7 @@ const authRetry: IHttpResponseInterceptor = {
 
 GET requests default to `deduplicate: true`; other methods opt in with `deduplicate: true`. Identical in-flight requests share one fetch and one response.
 
-- "Identical" means the same method, URL, query params, headers (case-insensitive names, order-independent), `credentials`, `mode`, `responseType` and serialized body. Two `GET /me` calls with different `Authorization` headers never share a response
+- "Identical" means the same method, URL, query params, headers (case-insensitive names, order-independent), `credentials`, `mode`, `cache`, `redirect`, `responseType` and serialized body. Two `GET /me` calls with different `Authorization` headers never share a response
 - `FormData`, `Blob`, `ArrayBuffer`, typed-array and stream bodies are never deduplicated
 - Cancellation is per caller: aborting one caller's `signal` rejects that caller with `AbortError` while the shared request keeps running for the others; the underlying fetch is aborted only when every participant has aborted
 
@@ -1839,6 +1851,7 @@ type ControlOptions<T> = {
   disabled?: boolean;
   updateOn?: 'change' | 'blur' | 'submit';  // default: 'change'
   messages?: Record<string, string | ((params) => string)>;  // per-control message overrides
+  valueAs?: 'number';  // the view writes numbers (null when empty) instead of strings
 };
 ```
 
@@ -1892,7 +1905,7 @@ FormGroup uses the same `ControlOptions<T>` as FormControl, where `T` is the agg
 | `removeControl(name)` | Remove **and destroy** the control |
 | `contains(name)` | Check existence |
 | `setValue(value, options?)` | Set all children. **Strict**: throws when `value` has an unknown key or is missing a control's key — use `patchValue` for partial updates. `{ markAsPristine: true }` keeps the form pristine after hydration |
-| `patchValue(partial, options?)` | Set only provided children (`undefined` entries are skipped). Same `options` as `setValue` |
+| `patchValue(partial, options?)` | Set only provided children (`undefined` entries are skipped), at any depth. Same `options` as `setValue` |
 | `getRawValue()` | Value including disabled children (which `value()` omits) |
 | `reset(value?)` | Reset all children (to the provided per-key values, else their initial values) |
 | `markAllAsTouched()` / `markAllAsUntouched()` | Touch all (cascades into nested groups/arrays) |
@@ -1923,7 +1936,7 @@ tags.removeAt(1);   // removes and destroys the control
 |--------|-------------|
 | `length` | Number of controls (getter) |
 | `at(index)` | Control at `index`, or `undefined` |
-| `push(control)` / `insert(index, control)` | Add a control |
+| `push(...controls)` / `insert(index, ...controls)` | Add one or more controls, as one update |
 | `removeAt(index)` / `clear()` | Remove and destroy one / all controls |
 | `setValue(values, options?)` | Set every child. **Strict**: throws on a length mismatch |
 | `patchValue(values, options?)` | Set children by index; `undefined` entries and extra indices are skipped |
@@ -1937,6 +1950,7 @@ All return `ValidationErrors | null`. `null` = valid. Errors are keyed by code a
 | Validator | Signature | Error Code |
 |-----------|-----------|------------|
 | `Validators.required` | `(value) → errors` | `required` |
+| `Validators.requiredTrue` | `(value) → errors` unless `true` | `required` |
 | `Validators.minLength(min)` | `(min) → ValidatorFn<string \| null \| undefined>` | `minLength` |
 | `Validators.maxLength(max)` | `(max) → ValidatorFn<string \| null \| undefined>` | `maxLength` |
 | `Validators.pattern(regex)` | `(regex) → ValidatorFn<string \| null \| undefined>` | `pattern` |
@@ -2215,7 +2229,7 @@ Request interceptors can modify config or cancel requests. Response interceptors
 The `applyGlobalStyles` function looks for `<style melodic-styles>` and `<link rel="stylesheet" melodic-styles>` elements in the document. It reads their CSS text, creates `CSSStyleSheet` objects, and applies them via `adoptedStyleSheets` on each component's shadow root. Stylesheets are cached at the module level — subsequent components reuse cached sheets instantly.
 
 - A **cross-origin** `<link>` cannot be read (`cssRules` throws), so it is skipped with a dev-mode warning and the remaining sheets still load — serve global stylesheets same-origin or inline them
-- `await refreshGlobalStyles()` re-reads the `melodic-styles` elements and adopts anything new into every shadow root created so far. Call it after adding a global stylesheet at runtime
+- `await refreshGlobalStyles()` re-reads the `melodic-styles` elements and replaces the global sheets, in place, in every shadow root created so far. Call it after adding, changing or removing a global stylesheet at runtime
 
 ### Registering Components
 
@@ -2287,14 +2301,14 @@ Source: `docs/CODING_PRACTICES.md`
 |------|----------|
 | `@melodicdev/core` | Re-exports every sub-module below except `testing`, plus `isDevMode`, `setDevMode`, `devWarn`, `resetDevWarnings` and `installConsoleApi` from `devtools` |
 | `@melodicdev/core/bootstrap` | `bootstrap`, `IAppConfig`, `IMelodicApp`, `Provider` |
-| `@melodicdev/core/components` | `MelodicComponent`, `ComponentBase`, `emit`, `applyGlobalStyles`, `refreshGlobalStyles`, `getComponentDefinitions`, `getComponentDefinition`, `attributeNames`, `attributeTypes`, `getActiveComponent`, `setActiveComponent`; types `ComponentMeta`, `TypedComponentMeta`, `ComponentAttributes`, `AttributeType`, `IEmitOptions`, `IElementRef`, lifecycle interfaces (`ILifeCycleHooks`, `OnInit`, `OnCreate`, `OnConnect`, `OnDisconnect`, `OnRender`, `OnDestroy`, `OnAttributeChange`, `OnPropertyChange`) |
-| `@melodicdev/core/config` | `defineConfig`, `provideConfig`, `APP_CONFIG`, `environment`, `getEnvironment`, `resolveEnvironment`; types `Environment`, `ConfigDefinition` |
+| `@melodicdev/core/components` | `MelodicComponent`, `ComponentBase`, `emit`, `applyGlobalStyles`, `refreshGlobalStyles`, `getComponentDefinitions`, `getComponentDefinition`, `attributeNames`, `attributeTypes`, `getActiveComponent`, `setActiveComponent`; types `ComponentMeta`, `TypedComponentMeta`, `ComponentAttributes`, `AttributeType`, `IEmitOptions`, `IElementRef`, lifecycle interfaces (`ILifeCycleHooks`, `OnInit`, `OnCreate`, `OnConnect`, `OnDisconnect`, `OnRender`, `OnDestroy`, `OnAttributeChange`, `OnPropertyChange`, `OnError`), `ComponentErrorPhase` |
+| `@melodicdev/core/config` | `defineConfig`, `provideConfig`, `APP_CONFIG`, `environment`, `getEnvironment`, `resolveEnvironment`; types `Environment`, `ConfigDefinition`, `ConfigOverride` |
 | `@melodicdev/core/signals` | `signal`, `computed`, `effect`, `untracked`, `batch`, `isSignal`, `SignalEffect`, `getActiveEffect`, `setActiveEffect`, `SIGNAL_MARKER`; types `Signal`, `ReadonlySignal`, `IEffectRef`, `IEffectOptions`, `EffectCleanup`, `ISignalOptions`, `IComputedOptions`, `Subscriber`, `Unsubscriber` |
 | `@melodicdev/core/injection` | `Injectable`, `Inject`, `Service`, `inject`, `injectOptional`, `createToken`, `Injector`, `InjectionEngine`, `Binding`, `getTokenKey`, `describeToken`; types `Token`, `IInjectionToken`, `IInjectableMeta`, `IClassBindingOptions`, `IFactoryBindingOptions` |
-| `@melodicdev/core/template` | `html`, `css`, `render`, `repeat`, `repeatRaw` (deprecated), `when`, `classMap`, `styleMap`, `unsafeHTML`, `live`, `portalDirective`, `directive`, `Directive`, `isDirective`, `registerAttributeDirective`, `getAttributeDirective`, `hasAttributeDirective`, `unregisterAttributeDirective`, `getRegisteredDirectives`, `TemplateResult`, `disposePart`, `disposeParts`, `disposeContainerParts`, `disposeDirectiveState` |
+| `@melodicdev/core/template` | `html`, `css`, `svg`, `render`, `repeat`, `repeatRaw` (deprecated), `when`, `classMap`, `styleMap`, `unsafeHTML`, `live`, `portalDirective`, `directive`, `Directive`, `isDirective`, `registerAttributeDirective`, `getAttributeDirective`, `hasAttributeDirective`, `unregisterAttributeDirective`, `getRegisteredDirectives`, `TemplateResult`, `disposePart`, `disposeParts`, `disposeContainerParts`, `disposeDirectiveState` |
 | `@melodicdev/core/routing` | `provideRouter`, `RouterService`, `RouterOutletComponent`, `RouterLinkComponent`, `routerLinkDirective`, `createGuard`, `createDeactivateGuard`, `createResolver`, `findRouteByName`, `buildPathFromRoute`, `matchRouteTree`, `RouteMatcher`, `RouterLinkCore`, `installHistoryEvents`, `parseUrlParts`, `appendQueryParams`, `isSafeUrl`, `RouteContextService`; types `IRoute`, `RouteParams`, `INavigationOptions`, `INavigationResult`, `INavigationEvent`, `IGuardContext`, `IResolverContext`, `IRouteGuard`, `IRouteResolver`, `IRouteMatch`, `IRouteMatchResult`, `IRouteChange`, `IRouteChangeAware`, `IRouterOptions`, `IRouterLinkOptions` |
 | `@melodicdev/core/http` | `HttpClient`, `provideHttp`, `HttpError`, `NetworkError`, `AbortError`, `HttpBaseError`; types `IHttpClientConfig`, `IRequestConfig`, `IHttpResponse`, `IHttpRequestInterceptor`, `IHttpResponseInterceptor`, `IHttpResponseErrorContext`, `IRequestCancellation`, `IProgressEvent`, `HttpMethod`, `HttpRequestBody`, `HttpResponseType` |
-| `@melodicdev/core/forms` | `AbstractControl`, `FormControl`, `FormGroup`, `FormArray`, `createFormControl`, `createFormGroup`, `createFormArray`, `Validators`, `createValidator`, `createAsyncValidator`, `registerAdapter`, `getAdapter`, `textAdapter`, `checkboxAdapter`, `radioAdapter`, `registerDefaultMessages`, `setDefaultMessage`, `getGlobalMessage`, `resolveMessage`, `formControlDirective`, `modelDirective`; types `ControlOptions`, `ControlState`, `SetValueOptions`, `UpdateOn`, `ValidatorFn`, `AsyncValidatorFn`, `ValidationErrors`, `ValidationError`, `MessageMap`, `FormControlAdapter`, `ICreateValidatorOptions` |
+| `@melodicdev/core/forms` | `AbstractControl`, `FormControl`, `FormGroup`, `FormArray`, `createFormControl`, `createFormGroup`, `createFormArray`, `Validators`, `createValidator`, `createAsyncValidator`, `registerAdapter`, `getAdapter`, `textAdapter`, `checkboxAdapter`, `radioAdapter`, `registerDefaultMessages`, `setDefaultMessage`, `getGlobalMessage`, `resolveMessage`, `formControlDirective`, `modelDirective`; types `ControlOptions`, `ControlState`, `SetValueOptions`, `UpdateOn`, `ValueAs`, `ValidatorFn`, `AsyncValidatorFn`, `ValidationErrors`, `ValidationError`, `MessageMap`, `FormControlAdapter`, `ICreateValidatorOptions` |
 | `@melodicdev/core/state` | `createState`, `createAction`, `props`, `createReducer`, `onAction`, `provideRX`, `SignalStoreService`, `ComponentStateBaseService`, `EffectsBase`; types `State`, `Action`, `TypedAction`, `ActionReducerMap`, `ActionEffectsMap` |
 | `@melodicdev/core/testing` | `mount`, `flush`, `unmountAll`, `query`, `queryAll`, `text`, `captureEvents`, `base`; types `IMountedComponent`, `IMountOptions` |
 | `@melodicdev/core/devtools` | `isDevMode`, `setDevMode`, `devWarn`, `resetDevWarnings`, `getHook`, `emitDevtools`, `devtoolsListening`, `resetHook`, `installConsoleApi`, `createConsoleApi`; types `IMelodicDevtoolsHook`, `IHookEvent`, `HookEventType`, `IMelodicConsoleApi`, `IComponentInspection` |

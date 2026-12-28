@@ -307,8 +307,9 @@ function saveNoticeTemplate(component: SaveNoticeComponent) {
 
 | Scenario | Behavior |
 |----------|----------|
-| Value is empty (`undefined`, `null`, `''`) | Console warning, element stays in place |
-| Target not found | Console warning, element stays in place |
+| Value is empty (`undefined`, `null`, `''`) on first render | Console warning, element stays in place |
+| Target not found on first render | Console warning, element stays in place |
+| Value changes from a valid target to an empty or missing one | Console warning, and the element is removed from the DOM (it is not put back) |
 | Target selector invalid | `document.querySelector` throws a `SyntaxError`; the directive does not catch it |
 | Target is inside a shadow root | A selector does not find it (see [Portal Value Types](#portal-value-types)); pass the element |
 | Element already in target | No-op, returns without moving |

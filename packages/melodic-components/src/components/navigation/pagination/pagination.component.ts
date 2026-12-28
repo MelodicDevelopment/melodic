@@ -119,11 +119,12 @@ export class PaginationComponent implements IElementRef {
 		);
 	};
 
+	// Step from the page on display, not from an out-of-range `page`.
 	public previous = (): void => {
-		this.goToPage(this.page - 1);
+		this.goToPage(this.currentPage - 1);
 	};
 
 	public next = (): void => {
-		this.goToPage(this.page + 1);
+		this.goToPage(this.currentPage + 1);
 	};
 }

@@ -2,6 +2,7 @@ import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef, OnInit, OnRender } from '@melodicdev/core';
 import { calendarTemplate } from './calendar.template.js';
 import { calendarStyles } from './calendar.styles.js';
+import { getCalendarNames } from './calendar-locale.js';
 
 export interface CalendarDay {
 	date: number;
@@ -31,12 +32,6 @@ export interface CalendarYear {
 }
 
 export type CalendarView = 'day' | 'month' | 'year';
-
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 const YEARS_PER_PAGE = 12;
 const DEFAULT_MIN_YEAR_OFFSET = 120;
@@ -76,7 +71,7 @@ function parseYear(val: string | number): number | null {
 	selector: 'ml-calendar',
 	template: calendarTemplate,
 	styles: calendarStyles,
-	attributes: ['value', 'min', 'max', 'min-year', 'max-year']
+	attributes: ['value', 'min', 'max', 'min-year', 'max-year', 'locale', 'week-starts-on']
 })
 export class CalendarComponent implements IElementRef, OnInit, OnRender {
 	public elementRef!: HTMLElement;
@@ -95,6 +90,15 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 
 	/** Latest year reachable in the year picker (defaults to currentYear + 10) */
 	public maxYear: number | string = '';
+
+	/**
+	 * BCP 47 locale for month, weekday and day names. Empty (the default) keeps
+	 * the English names.
+	 */
+	public locale = '';
+
+	/** Day the week starts on (0=Sunday, 1=Monday) */
+	public weekStartsOn = 0;
 
 	/** Currently viewed month (0-11) */
 	public viewMonth = new Date().getMonth();
@@ -144,7 +148,7 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 	}
 
 	public get monthLabel(): string {
-		return MONTH_NAMES[this.viewMonth];
+		return getCalendarNames(this.locale).months[this.viewMonth];
 	}
 
 	public get yearLabel(): string {
@@ -162,7 +166,24 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 	}
 
 	public get weekdays(): string[] {
-		return WEEKDAYS;
+		const names = getCalendarNames(this.locale).weekdays;
+		return names.map((_, index) => names[(index + this.firstWeekday) % 7]);
+	}
+
+	/** `weekStartsOn` as a valid Date#getDay() index. */
+	private get firstWeekday(): number {
+		const day = Math.trunc(Number(this.weekStartsOn));
+		return Number.isFinite(day) ? ((day % 7) + 7) % 7 : 0;
+	}
+
+	/** Days between the start of the week and `date`. */
+	private weekOffset(date: Date): number {
+		return (date.getDay() - this.firstWeekday + 7) % 7;
+	}
+
+	/** Accessible name of a day cell. */
+	public dayLabel(day: CalendarDay): string {
+		return getCalendarNames(this.locale).dayLabel(day.iso);
 	}
 
 	public get resolvedMinYear(): number {
@@ -178,7 +199,7 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 	public get days(): CalendarDay[] {
 		const year = this.viewYear;
 		const month = this.viewMonth;
-		const firstDayOfWeek = new Date(year, month, 1).getDay();
+		const leadingDays = this.weekOffset(new Date(year, month, 1));
 		const daysInMonth = new Date(year, month + 1, 0).getDate();
 		const daysInPrevMonth = new Date(year, month, 0).getDate();
 		const today = todayIso();
@@ -188,7 +209,7 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 		// Leading days from previous month
 		const prevMonth = month === 0 ? 11 : month - 1;
 		const prevYear = month === 0 ? year - 1 : year;
-		for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+		for (let i = leadingDays - 1; i >= 0; i--) {
 			const d = daysInPrevMonth - i;
 			const iso = toIso(prevYear, prevMonth, d);
 			result.push({
@@ -245,7 +266,7 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 	public get months(): CalendarMonth[] {
 		const selectedMonth = this.selectedMonthForYear(this.viewYear);
 		const now = new Date();
-		return MONTH_NAMES_SHORT.map((label, index) => ({
+		return getCalendarNames(this.locale).monthsShort.map((label, index) => ({
 			index,
 			label,
 			isSelected: selectedMonth === index,
@@ -501,8 +522,8 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 			case 'ArrowRight': target = new Date(year, month - 1, day + 1); break;
 			case 'ArrowUp': target = new Date(year, month - 1, day - 7); break;
 			case 'ArrowDown': target = new Date(year, month - 1, day + 7); break;
-			case 'Home': target = new Date(year, month - 1, day - from.getDay()); break;
-			case 'End': target = new Date(year, month - 1, day + (6 - from.getDay())); break;
+			case 'Home': target = new Date(year, month - 1, day - this.weekOffset(from)); break;
+			case 'End': target = new Date(year, month - 1, day + (6 - this.weekOffset(from))); break;
 			case 'PageUp':
 			case 'PageDown': {
 				const step = (event.key === 'PageUp' ? -1 : 1) * (event.shiftKey ? 12 : 1);
@@ -567,6 +588,7 @@ export class CalendarComponent implements IElementRef, OnInit, OnRender {
 			case 'ArrowDown': nextIdx = idx + cols; break;
 			case 'Home': nextIdx = 0; break;
 			case 'End': nextIdx = cells.length - 1; break;
+			default: break;
 		}
 		if (nextIdx < 0 || nextIdx >= cells.length) {
 			event.preventDefault();

@@ -20,11 +20,32 @@ export interface GetFocusableOptions {
 	 * tree is searched, as before.
 	 */
 	deep?: boolean;
+	/**
+	 * Return only elements Tab can reach: leaves out controls that are
+	 * focusable by script but carry a negative `tabindex` (the inactive tabs of
+	 * a roving tabindex). Default false.
+	 */
+	tabbable?: boolean;
+}
+
+/** True when the element is rendered (it or an ancestor is not `display: none`). */
+function isRendered(element: HTMLElement): boolean {
+	if (element.offsetParent !== null || element.style.position === 'fixed') {
+		return true;
+	}
+
+	// `offsetParent` is also null for rendered elements: anything whose nearest
+	// positioned ancestor is out of its scope, which is all content slotted into
+	// a popover or other fixed panel in a shadow root.
+	return element.getClientRects().length > 0;
+}
+
+function isTabbable(element: HTMLElement): boolean {
+	return !(Number.parseInt(element.getAttribute('tabindex') ?? '', 10) < 0);
 }
 
 function isVisiblyFocusable(element: HTMLElement): boolean {
-	// Filter out elements that are hidden or have display: none
-	if (element.offsetParent === null && element.style.position !== 'fixed') {
+	if (!isRendered(element)) {
 		return false;
 	}
 
@@ -72,13 +93,15 @@ function visitDeep(element: Element, out: HTMLElement[]): void {
  * Get all focusable elements within a container
  */
 export function getFocusableElements(container: HTMLElement, options: GetFocusableOptions = {}): HTMLElement[] {
+	let focusables: HTMLElement[] = [];
+
 	if (options.deep) {
-		const focusables: HTMLElement[] = [];
 		collectDeep(container.shadowRoot ?? container, focusables);
-		return focusables;
+	} else {
+		focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisiblyFocusable);
 	}
 
-	return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisiblyFocusable);
+	return options.tabbable ? focusables.filter(isTabbable) : focusables;
 }
 
 /**
@@ -125,5 +148,5 @@ export function focusLast(container: HTMLElement): boolean {
  * Check if an element is focusable
  */
 export function isFocusable(element: HTMLElement): boolean {
-	return element.matches(FOCUSABLE_SELECTOR) && element.offsetParent !== null;
+	return element.matches(FOCUSABLE_SELECTOR) && isRendered(element);
 }

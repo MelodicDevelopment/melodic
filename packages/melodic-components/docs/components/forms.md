@@ -27,6 +27,8 @@ html`<ml-input label="Email" :formControl=${form.get('email')}></ml-input>`;
 
 When the bound control is touched and invalid, the resolved validator message is written to the host's `error` attribute automatically — no per-field `error=${...}` binding required. Setting `error` manually still works for non-FormControl usage.
 
+**Accessible names:** every form component is named by its `label`. Without one, an `aria-label` on the element is forwarded to the control inside it — use it for icon-only buttons and unlabelled fields: `<ml-button aria-label="Close"><ml-icon icon="x"></ml-icon></ml-button>`.
+
 See `docs/FORMS.md` in the core for the full forms guide (validators, message overrides, FormGroup/FormArray, custom adapters).
 
 ---
@@ -93,7 +95,7 @@ import '@melodicdev/components/button-group';
 | `value` | `string` | `''` | Active value (single mode) |
 | `values` | `string[]` | `[]` | Active values (multiple mode) |
 | `variant` | `'outline'` \| `'solid'` | `'outline'` | Active item style — `outline` uses gray, `solid` uses primary color |
-| `size` | `Size` | `'md'` | Group size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Group size |
 | `disabled` | `boolean` | `false` | Disable entire group |
 | `multiple` | `boolean` | `false` | Allow multiple selections |
 
@@ -127,13 +129,13 @@ import '@melodicdev/components/input';
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `type` | `'text'` \| `'email'` \| `'password'` \| `'number'` \| `'tel'` \| `'url'` \| `'search'` \| `'date'` \| `'time'` \| `'datetime-local'` | `'text'` | Input type |
+| `type` | `'text'` \| `'email'` \| `'password'` \| `'number'` \| `'tel'` \| `'url'` \| `'search'` | `'text'` | Input type |
 | `value` | `string` | `''` | Current value |
 | `placeholder` | `string` | `''` | Placeholder text |
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text below input |
 | `error` | `string` | `''` | Error message (shows error state) |
-| `size` | `Size` | `'md'` | Input size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Input size |
 | `disabled` | `boolean` | `false` | Disable the input |
 | `readonly` | `boolean` | `false` | Read-only |
 | `required` | `boolean` | `false` | Required indicator |
@@ -179,7 +181,7 @@ import '@melodicdev/components/textarea';
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text |
 | `error` | `string` | `''` | Error message |
-| `size` | `Size` | `'md'` | Size variant |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Size variant |
 | `rows` | `number` | `3` | Visible text lines |
 | `maxLength` | `number` | `0` | Character limit (attribute: `max-length`; 0 = unlimited) |
 | `disabled` | `boolean` | `false` | Disable textarea |
@@ -217,7 +219,7 @@ import '@melodicdev/components/checkbox';
 |----------|------|---------|-------------|
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text |
-| `size` | `Size` | `'md'` | Checkbox size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Checkbox size |
 | `checked` | `boolean` | `false` | Checked state |
 | `indeterminate` | `boolean` | `false` | Indeterminate state |
 | `disabled` | `boolean` | `false` | Disabled state |
@@ -267,7 +269,7 @@ import '@melodicdev/components/radio';
 | `value` | `string` | `''` | Radio value |
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text |
-| `size` | `Size` | `'md'` | Size variant |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Size variant |
 | `checked` | `boolean` | `false` | Checked state |
 | `disabled` | `boolean` | `false` | Disabled state |
 
@@ -353,7 +355,7 @@ import '@melodicdev/components/toggle';
 |----------|------|---------|-------------|
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text |
-| `size` | `Size` | `'md'` | Toggle size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Toggle size |
 | `checked` | `boolean` | `false` | On/off state |
 | `disabled` | `boolean` | `false` | Disabled state |
 
@@ -425,7 +427,8 @@ interface SelectOption {
 | Key | Behavior |
 |-----|----------|
 | `Enter` / `Space` | Open the dropdown; while open, select the focused option |
-| `ArrowDown` / `ArrowUp` | Open the dropdown / move focus through enabled options |
+| `ArrowDown` | Open the dropdown, or move focus to the next enabled option |
+| `ArrowUp` | Move focus to the previous enabled option (does not open the dropdown) |
 | `Home` / `End` | Focus the first / last enabled option |
 | `Escape` | Close the dropdown |
 | `Tab` | Close the dropdown and move focus on |
@@ -570,7 +573,7 @@ import '@melodicdev/components/slider';
 | `min` | `number` | `0` | Minimum value |
 | `max` | `number` | `100` | Maximum value |
 | `step` | `number` | `1` | Step increment |
-| `size` | `Size` | `'md'` | Slider size |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Slider size |
 | `disabled` | `boolean` | `false` | Disable slider |
 | `showValue` | `boolean` | `false` | Show current value label (attribute: `show-value`) |
 | `hint` | `string` | `''` | Hint text |
@@ -618,7 +621,8 @@ import '@melodicdev/components/date-picker';
 | `max` | `string` | `''` | Latest selectable date (`YYYY-MM-DD`) |
 | `minYear` | `number` | current year − 120 | Earliest year the calendar's year picker can reach (attribute: `min-year`) |
 | `maxYear` | `number` | current year + 10 | Latest year the calendar's year picker can reach (attribute: `max-year`) |
-| `locale` | `string` | `''` | BCP 47 locale for the displayed and typed date format. Defaults to the browser's locale; an invalid tag falls back to it |
+| `locale` | `string` | `''` | BCP 47 locale for the displayed and typed date format. Defaults to the browser's locale; an invalid tag falls back to it. When set, the calendar's month and weekday names use it too (English otherwise) |
+| `weekStartsOn` | `number` | `0` | Day the calendar's weeks start on: `0` = Sunday, `1` = Monday, … (attribute: `week-starts-on`) |
 
 **Events:** `ml:change` `{ value: string }` — emitted with the ISO date string when a date is selected
 
@@ -626,7 +630,7 @@ Keyboard support: `F4` or `Alt` + `ArrowDown` opens the calendar (as does clicki
 
 Inside the calendar's day grid: arrow keys move by a day / a week and carry on into the previous or next month, `PageUp` / `PageDown` move by a month (`Shift` + `PageUp` / `PageDown` by a year), `Home` / `End` go to the start / end of the focused week. A move that would land on a date outside `min` / `max` is refused — focus stays where it is rather than skipping over the disabled dates.
 
-Typed dates are accepted as `YYYY-MM-DD` or in the locale's own short format — whatever the field displays can be typed back, including formats such as `2001. 02. 03.` (ko-KR, hu-HU) and non-Latin digits.
+Typed dates are accepted as `YYYY-MM-DD` or in the locale's own short format — whatever the field displays can be typed back, including formats such as `2001. 02. 03.` (ko-KR, hu-HU) and non-Latin digits. Dates are always Gregorian, also in locales that default to another calendar (th-TH, fa-IR).
 
 ---
 
@@ -688,6 +692,8 @@ picker.addEventListener('ml:change', (e) => {
 | `min-time` / `max-time` | `string` | `''` | Earliest / latest selectable time (`HH:mm`) |
 | `step` | `number` | `15` | Passed to the inner time picker: `1` shows a seconds stepper and the time part becomes `HH:mm:ss`; any other value has no visible effect |
 | `twelve-hour` | `boolean` | `true` | Use 12-hour time format |
+| `locale` | `string` | `''` | Passed to the date picker: date format, month and weekday names |
+| `week-starts-on` | `number` | `0` | Day the calendar's weeks start on: `0` = Sunday, `1` = Monday, … |
 
 **Events:** `ml:change` — `{ value, date, time, valueUtc?, timezone? }`. `valueUtc` and `timezone` are present only when the `timezone` attribute is set.
 
@@ -733,7 +739,9 @@ import '@melodicdev/components/time-picker';
 
 **Events:** `ml:change` `{ value: string }` — emitted when the time changes
 
-Keyboard support: `Space`, `F4` or `Alt` + `ArrowDown` opens the popover (as does clicking the field), `Escape` closes it. Inside the popover, `ArrowUp` / `ArrowDown` in the hour, minute or second field step it by one and `Enter` confirms.
+Keyboard support: `Space`, `F4` or `Alt` + `ArrowDown` opens the popover (as does clicking the field), `Escape` closes it. A typed time outside `min` / `max` is not committed and reverts when the field loses focus; a `min` later than `max` describes a window over midnight.
+
+Inside the popover, `ArrowUp` / `ArrowDown` in the hour, minute or second field step it by one and `Enter` confirms.
 
 Registers a `:formControl` adapter at import time, so it participates in the reactive forms system like the other inputs.
 
@@ -741,7 +749,7 @@ Registers a `:formControl` adapter at import time, so it participates in the rea
 
 ## ml-form-field
 
-Wrapper that adds a label, hint, error, and required indicator to any form control. Clicking the label focuses the control, the hint and error text are exposed as the control's `aria-description`, and `aria-invalid` / `aria-required` are kept in sync with `error` / `required`.
+Wrapper that adds a label, hint, error, and required indicator to any form control. The label names the control (unless the control already has a name of its own) and clicking it focuses the control, the hint and error text are exposed as the control's `aria-description`, and `aria-invalid` / `aria-required` are kept in sync with `error` / `required`.
 
 ```ts
 import '@melodicdev/components/form-field';
@@ -763,10 +771,10 @@ import '@melodicdev/components/form-field';
 |----------|------|---------|-------------|
 | `label` | `string` | `''` | Label text |
 | `hint` | `string` | `''` | Hint text below the control |
-| `error` | `string` | `''` | Error message (replaces hint) |
-| `size` | `Size` | `'md'` | Field size |
+| `error` | `string` | `''` | Error message (shown together with `hint` when both are set) |
+| `size` | `ControlSize` (`sm`, `md`, `lg`) | `'md'` | Field size |
 | `orientation` | `'vertical'` \| `'horizontal'` | `'vertical'` | Layout direction |
-| `disabled` | `boolean` | `false` | Disabled appearance |
+| `disabled` | `boolean` | `false` | Disables the field and the slotted control. Clearing it re-enables only a control the field itself disabled |
 | `required` | `boolean` | `false` | Required asterisk |
 
 **Slots:** `default` (the wrapped form control)

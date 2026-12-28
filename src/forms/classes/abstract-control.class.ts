@@ -1,4 +1,4 @@
-import { signal, computed } from '../../signals';
+import { signal, computed, untracked } from '../../signals';
 import type { Signal } from '../../signals';
 import type { ValidatorFn, AsyncValidatorFn, ValidationErrors, ValidationError, MessageMap, MessageValue } from '../types/validation.types';
 import type { ControlState, ControlOptions, SetValueOptions, UpdateOn } from '../types/control.types';
@@ -87,6 +87,12 @@ export abstract class AbstractControl<T = unknown> {
 	public abstract setValue(value: T, options?: SetValueOptions): void;
 	public abstract patchValue(value: unknown, options?: SetValueOptions): void;
 	public abstract reset(value?: T): void;
+
+	/** @internal How a parent's `patchValue` reaches this control: aggregates patch, plain controls are set. */
+	public applyPatch(value: unknown, options?: SetValueOptions): void {
+		this.setValue(value as T, options);
+	}
+
 	public abstract destroy(): void;
 
 	/** True once destroy() has run. Guards consumers against reading dead signals. */
@@ -261,7 +267,10 @@ export abstract class AbstractControl<T = unknown> {
 			// The sync validators passed for THIS value: drop whatever the
 			// previous run left behind, or a stale `required` stays on screen
 			// (and keeps the control invalid) until the async pass resolves.
-			if (this.errors() !== null) {
+			// Untracked: an aggregate validates inside its child-value effect,
+			// and subscribing that effect to `errors` made every error the
+			// async validators report start the next run.
+			if (untracked(() => this.errors()) !== null) {
 				this.errors.set(null);
 			}
 			this._pending.set(true);

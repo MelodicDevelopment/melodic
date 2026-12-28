@@ -1,5 +1,5 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import { dashboardPageTemplate } from './dashboard-page.template.js';
 import { dashboardPageStyles } from './dashboard-page.styles.js';
 import { warnDeprecatedTitleOnce } from '../../../functions/index.js';
@@ -36,7 +36,7 @@ export type DashboardLayout = 'default' | 'wide' | 'full';
 	styles: dashboardPageStyles,
 	attributes: ['page-title', 'title', 'description', 'layout']
 })
-export class DashboardPageComponent implements IElementRef, OnCreate, OnDestroy {
+export class DashboardPageComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Page title (attribute: page-title) */
@@ -68,7 +68,7 @@ export class DashboardPageComponent implements IElementRef, OnCreate, OnDestroy 
 
 	private _slotObserver: MutationObserver | null = null;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		// Slot presence must be reactive so content added or removed after mount
 		// projects correctly (same bug class fixed with slotchange in
 		// profile-card/page-header). The slotchange pattern cannot be used here:
@@ -100,7 +100,7 @@ export class DashboardPageComponent implements IElementRef, OnCreate, OnDestroy 
 		this.syncSlotFlags();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this._slotObserver?.disconnect();
 		this._slotObserver = null;
 	}

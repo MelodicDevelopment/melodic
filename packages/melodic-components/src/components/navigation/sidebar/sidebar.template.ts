@@ -97,6 +97,9 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 	const isExpanded = c.expandedItems.has(item.value);
 	const isCollapsed = c.collapsed;
 
+	// Collapsed links show only an icon, which has no text.
+	const collapsedLabel = isCollapsed && item.label ? item.label : undefined;
+
 	const linkClasses = classMap({
 		'ml-sidebar__item-link': true,
 		'ml-sidebar__item-link--active': isActive,
@@ -107,7 +110,10 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 	});
 
 	const handleClick = (event: Event) => {
-		if (item.disabled) return;
+		if (item.disabled) {
+			event.preventDefault();
+			return;
+		}
 		if (hasChildren) {
 			event.preventDefault();
 			c.handleConfigToggle(item);
@@ -148,11 +154,14 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 				() => html`
 					<a
 						class=${linkClasses}
-						href=${item.href}
+						href=${item.disabled ? undefined : item.href}
+						aria-label=${collapsedLabel}
+						aria-current=${isActive ? 'page' : undefined}
+						aria-disabled=${item.disabled ? 'true' : undefined}
 						target=${item.external ? '_blank' : null}
 						rel=${item.external ? 'noopener noreferrer' : null}
 						@click=${(event: MouseEvent) => {
-							routeAnchorClick(event, item.href ?? '', { external: item.external });
+							if (!item.disabled) routeAnchorClick(event, item.href ?? '', { external: item.external });
 							handleClick(event);
 						}}
 					>
@@ -163,6 +172,9 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 					<button
 						type="button"
 						class=${linkClasses}
+						aria-label=${collapsedLabel}
+						aria-current=${isActive ? 'page' : undefined}
+						aria-expanded=${hasChildren ? String(isExpanded && !isCollapsed) : undefined}
 						?disabled=${item.disabled}
 						@click=${handleClick}
 					>

@@ -21,6 +21,8 @@ export function checkboxTemplate(c: CheckboxComponent) {
 				.checked=${c.checked}
 				.indeterminate=${c.indeterminate}
 				?disabled=${c.disabled}
+				aria-label=${c.label ? undefined : c.hostLabel}
+				aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
 				aria-invalid=${c.error ? 'true' : undefined}
 				@change=${c.handleChange}
 			/>
@@ -46,8 +48,8 @@ export function checkboxTemplate(c: CheckboxComponent) {
 		</label>
 		${when(
 			!!c.error,
-			() => html`<span class="ml-checkbox__error">${c.error}</span>`,
-			() => html`${when(!!c.hint, () => html`<span class="ml-checkbox__hint">${c.hint}</span>`)}`
+			() => html`<span id="error" class="ml-checkbox__error">${c.error}</span>`,
+			() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`
 		)}
 	`;
 }

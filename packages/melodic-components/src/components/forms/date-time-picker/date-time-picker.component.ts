@@ -1,6 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnCreate, OnDisconnect } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
+import { getHostLabel } from '../host-label.js';
 import { dateTimePickerTemplate } from './date-time-picker.template.js';
 import { dateTimePickerStyles } from './date-time-picker.styles.js';
 import {
@@ -105,9 +106,9 @@ function formatDateTimeDisplay(value: string, use12Hour: boolean): string {
 	selector: 'ml-date-time-picker',
 	template: dateTimePickerTemplate,
 	styles: dateTimePickerStyles,
-	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min-date', 'max-date', 'min-time', 'max-time', 'step', 'twelve-hour', 'timezone', 'timezone-label', 'viewer-hint']
+	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min-date', 'max-date', 'min-time', 'max-time', 'step', 'twelve-hour', 'timezone', 'timezone-label', 'viewer-hint', 'locale', 'week-starts-on', 'aria-label']
 })
-export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy {
+export class DateTimePickerComponent implements IElementRef, OnCreate, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/**
@@ -182,6 +183,12 @@ export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy
 	 */
 	public viewerHint = false;
 
+	/** BCP 47 locale passed to the date picker (date format, month and weekday names) */
+	public locale = '';
+
+	/** Day the calendar's weeks start on (0=Sunday, 1=Monday) */
+	public weekStartsOn = 0;
+
 	/** Internal date portion (always naive YYYY-MM-DD in the picker's zone) */
 	public dateValue = '';
 
@@ -190,6 +197,11 @@ export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy
 
 	private _listeners: Array<() => void> = [];
 	private _lastSyncedValue = '';
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
 
 	public get use12Hour(): boolean {
 		return this.twelveHour;
@@ -240,10 +252,13 @@ export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy
 
 	public onCreate(): void {
 		this.syncFromValue();
+	}
+
+	public onConnect(): void {
 		this.attachChildListeners();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		for (const cleanup of this._listeners) cleanup();
 		this._listeners = [];
 	}
@@ -291,9 +306,12 @@ export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy
 		}
 
 		// Otherwise treat incoming as naive (zoned or unzoned — both render the same).
-		const [datePart, timePart] = incoming.split('T');
-		if (datePart) this.dateValue = datePart;
-		if (timePart) this.timeValue = timePart;
+		// A half-filled picker emits its one part alone (`2026-02-08` or `09:30`),
+		// so either has to be read back as what it is, and replace both parts.
+		const isTimeOnly = !incoming.includes('T') && /^\d{1,2}:\d{2}/.test(incoming);
+		const [datePart, timePart = ''] = isTimeOnly ? ['', incoming] : incoming.split('T');
+		this.dateValue = datePart;
+		this.timeValue = timePart;
 
 		// Auto-surface the UTC equivalent when a naive value is seeded under
 		// an active timezone — otherwise consumers binding to e.detail.valueUtc
@@ -301,7 +319,7 @@ export class DateTimePickerComponent implements IElementRef, OnCreate, OnDestroy
 		// Recursion is blocked by the _lastSyncedValue guard above: emitChange
 		// re-assigns this.value to the same naive string, which the framework
 		// setter no-ops for equal values.
-		if (this.timezone && timePart) {
+		if (this.timezone && datePart && timePart) {
 			this.emitChange();
 		}
 	}

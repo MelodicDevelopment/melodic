@@ -49,7 +49,7 @@ The attribute directives register themselves when their module is imported: `:po
 | Area | Exports | Guide |
 |---|---|---|
 | Components | `MelodicComponent`, `ComponentBase`, `emit` | [COMPONENT_SYSTEM.md](./COMPONENT_SYSTEM.md) |
-| Templates | `html`, `css`, `render`, `repeat`, `repeatRaw` (deprecated; prefer `repeat`), `when`, `classMap`, `styleMap`, `unsafeHTML`, `live`, `portalDirective` | [TEMPLATE_SYSTEM.md](./TEMPLATE_SYSTEM.md), [PORTAL.md](./PORTAL.md) |
+| Templates | `html`, `css`, `svg`, `render`, `repeat`, `repeatRaw` (deprecated; prefer `repeat`), `when`, `classMap`, `styleMap`, `unsafeHTML`, `live`, `portalDirective` | [TEMPLATE_SYSTEM.md](./TEMPLATE_SYSTEM.md), [PORTAL.md](./PORTAL.md) |
 | Signals | `signal`, `computed`, `effect`, `untracked`, `batch`, `isSignal` | [SIGNALS.md](./SIGNALS.md) |
 | Routing | `provideRouter`, `RouterService`, `RouterOutletComponent`, `RouterLinkComponent`, `routerLinkDirective`, `createGuard`, `createDeactivateGuard`, `createResolver`, `findRouteByName`, `buildPathFromRoute` | [ROUTING.md](./ROUTING.md) |
 | Forms | `createFormControl`, `createFormGroup`, `createFormArray`, `AbstractControl`, `FormControl`, `FormGroup`, `FormArray`, `Validators`, `createValidator`, `createAsyncValidator`, `registerDefaultMessages`, `setDefaultMessage`, `registerAdapter`, `formControlDirective`, `modelDirective` | [FORMS.md](./FORMS.md) |
@@ -74,15 +74,15 @@ Exported for typing only (`import type`).
 
 | Area | Types |
 |---|---|
-| Components | `Component`, `ComponentMeta`, `TypedComponentMeta`, `ComponentAttributes`, `AttributeType`, `IElementRef`, `ILifeCycleHooks`, `OnInit`, `OnCreate`, `OnConnect`, `OnDisconnect`, `OnRender`, `OnDestroy`, `OnAttributeChange`, `OnPropertyChange`, `IEmitOptions` |
+| Components | `Component`, `ComponentMeta`, `TypedComponentMeta`, `ComponentAttributes`, `AttributeType`, `IElementRef`, `ILifeCycleHooks`, `OnInit`, `OnCreate`, `OnConnect`, `OnDisconnect`, `OnRender`, `OnDestroy`, `OnAttributeChange`, `OnPropertyChange`, `OnError`, `ComponentErrorPhase`, `IEmitOptions` |
 | Templates | `PortalOptions`, `PortalValue` |
 | Signals | `Signal`, `ReadonlySignal`, `ISignalOptions`, `IComputedOptions`, `IEffectOptions`, `IEffectRef`, `EffectCleanup`, `Subscriber`, `Unsubscriber` |
 | Routing | `IRoute`, `RouteParams`, `IRouterOptions`, `INavigationOptions`, `INavigationResult`, `INavigationEvent`, `NavigationEventType`, `IRouteChange`, `IRouteChangeAware`, `GuardFunction`, `GuardResult`, `AsyncGuardResult`, `IGuardContext`, `IRouteGuard`, `ResolverFunction`, `ResolverResult`, `IResolverContext`, `IRouteResolver`, `IRouterLinkOptions`, `IRouteMatch`, `IRouteMatchResult` |
-| Forms | `ControlOptions`, `ControlState`, `SetValueOptions`, `UpdateOn`, `ValidatorFn`, `AsyncValidatorFn`, `ValidationError`, `ValidationErrors`, `MessageMap`, `MessageValue`, `MessageResolver`, `FormGroupControls`, `FormGroupValue`, `ICreateValidatorOptions` |
+| Forms | `ControlOptions`, `ControlState`, `SetValueOptions`, `UpdateOn`, `ValueAs`, `ValidatorFn`, `AsyncValidatorFn`, `ValidationError`, `ValidationErrors`, `MessageMap`, `MessageValue`, `MessageResolver`, `FormGroupControls`, `FormGroupValue`, `ICreateValidatorOptions` |
 | HTTP | `IHttpClientConfig`, `IRequestConfig`, `IHttpResponse`, `IHttpRequestInterceptor`, `IHttpResponseInterceptor`, `IHttpResponseErrorContext`, `IInterceptorApi`, `IProgressEvent`, `IRequestCancellation`, `HttpMethod`, `HttpRequestBody`, `HttpResponseType` |
 | Injection | `Token`, `IInjectionToken`, `IClassBindingOptions`, `IFactoryBindingOptions` |
 | State | `State`, `Action`, `TypedAction`, `ActionRef`, `TypedActionRef`, `ActionPayload`, `ActionIdentifier`, `Reducer`, `ActionReducer`, `ReducerConfig`, `ActionReducerMap`, `Effect`, `ActionEffect`, `ActionEffects`, `ActionEffectsMap` |
-| Config | `Environment`, `ConfigDefinition` |
+| Config | `Environment`, `ConfigDefinition`, `ConfigOverride` |
 | Bootstrap | `IAppConfig`, `IMelodicApp`, `Provider` |
 | Testing | `IMountedComponent`, `IMountOptions` (from `@melodicdev/core/testing`) |
 | Shared | `INewable` |

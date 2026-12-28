@@ -34,6 +34,10 @@ export * from './components/forms/select/index.js';
 export * from './components/forms/slider/index.js';
 export * from './components/forms/form-field/index.js';
 export * from './components/forms/date-picker/index.js';
+export * from './components/forms/time-picker/index.js';
+export * from './components/forms/date-time-picker/index.js';
+export * from './components/forms/autocomplete/index.js';
+export * from './components/forms/file-upload/index.js';
 
 // Feedback
 export * from './components/feedback/spinner/index.js';

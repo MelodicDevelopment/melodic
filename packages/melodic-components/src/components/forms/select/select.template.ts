@@ -35,6 +35,7 @@ export function selectTemplate(c: SelectComponent) {
 					aria-controls=${c.multiple ? undefined : c.listboxId}
 					aria-activedescendant=${c.multiple ? undefined : c.activeDescendant}
 					aria-labelledby=${!c.multiple && c.label ? c.labelId : undefined}
+					aria-label=${!c.multiple && !c.label ? c.hostLabel : undefined}
 					aria-describedby=${c.multiple ? undefined : c.describedBy}
 					aria-invalid=${!c.multiple && c.error ? 'true' : undefined}
 					aria-required=${!c.multiple && c.required ? 'true' : undefined}
@@ -58,7 +59,9 @@ export function selectTemplate(c: SelectComponent) {
 					popover="auto"
 					aria-multiselectable=${c.multiple || false}
 				>
-					${c.filteredOptions.length
+					${!c.isOpen && !c.optionsRendered
+						? ''
+						: c.filteredOptions.length
 						? repeat(
 								c.filteredOptions,
 								// Key by identity only. Embedding the selection state in the
@@ -126,7 +129,7 @@ function renderMultiValue(c: SelectComponent) {
 			aria-invalid=${c.error ? 'true' : undefined}
 			aria-required=${c.required ? 'true' : undefined}
 			placeholder=${c.values.length ? '' : c.placeholder}
-			aria-label=${c.label ? undefined : c.placeholder || 'Search'}
+			aria-label=${c.label ? undefined : c.hostLabel || c.placeholder || 'Search'}
 			aria-disabled=${c.disabled ? 'true' : undefined}
 			tabindex=${c.disabled ? '-1' : undefined}
 			.value=${c.search}

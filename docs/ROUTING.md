@@ -183,6 +183,21 @@ Use in routes:
 { path: 'users/:id', component: 'user-detail', resolve: { user: userResolver } }
 ```
 
+### Cancelling work for an abandoned navigation
+
+Guards and resolvers receive a `signal` (`AbortSignal`) in their context. It aborts when a
+newer navigation supersedes the one they are working for, and never after the navigation
+has finished. Pass it on to stop the request:
+
+```typescript
+export const userResolver = createResolver(({ params, signal }) =>
+	inject(HttpClient).get(`/users/${params.id}`, { signal })
+);
+```
+
+A rejection caused by that abort is not logged. A guard redirect belongs to the same
+navigation, so it does not abort the signal.
+
 ## Route Data and Params
 
 Access route data and params through `RouterService`:
@@ -260,6 +275,8 @@ class NavMenuComponent {
 ```
 
 - **Paths are root-relative.** `navigate('about')` means `/about`, whatever the current URL.
+  A target that is only a query string or fragment (`'?page=2'`, `'#intro'`) applies to the
+  current page.
 - **`navigate()` does not reject.** A navigation that is blocked, fails or is superseded
   resolves `{ success: false, error }` — check `result.success`.
 - **Only this origin is routed.** A same-origin absolute URL is reduced to its path. A URL
