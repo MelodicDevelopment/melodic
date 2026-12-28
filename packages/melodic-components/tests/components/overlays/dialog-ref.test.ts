@@ -229,3 +229,84 @@ describe('DialogRef native close (Escape-dismiss) handling', () => {
 		expect(closeSpy).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe('DialogRef dismissal in browsers', () => {
+	let dialogEl: any;
+	let content: HTMLElement;
+	let ref: DialogRef;
+
+	beforeEach(() => {
+		dialogEl = document.createElement('dialog');
+		content = document.createElement('p');
+		dialogEl.appendChild(content);
+		dialogEl.showModal = () => (dialogEl.open = true);
+		// The platform queues the close event.
+		dialogEl.close = () => {
+			if (!dialogEl.open) return;
+			dialogEl.open = false;
+			setTimeout(() => dialogEl.dispatchEvent(new Event('close')), 0);
+		};
+		document.body.appendChild(dialogEl);
+		ref = new DialogRef(newID(), dialogEl);
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	const pressAndRelease = (from: Element, to: Element): void => {
+		from.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		to.dispatchEvent(new Event('pointerup', { bubbles: true }));
+		// The click goes to the common ancestor.
+		(from === to ? from : dialogEl).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+	};
+
+	it('stays open when a drag starts or ends in the content', () => {
+		ref.open();
+		pressAndRelease(content, dialogEl);
+		expect(dialogEl.open).toBe(true);
+		pressAndRelease(dialogEl, content);
+		expect(dialogEl.open).toBe(true);
+		pressAndRelease(dialogEl, dialogEl);
+		expect(dialogEl.open).toBe(false);
+	});
+
+	it('disableClose turns platform close requests off, and back on', () => {
+		ref.applyConfig({ disableClose: true });
+		expect(dialogEl.getAttribute('closedby')).toBe('none');
+		ref.applyConfig({ disableClose: false });
+		expect(dialogEl.hasAttribute('closedby')).toBe(false);
+	});
+
+	it('close() then open() reports that one close, synchronously, and nothing while open', async () => {
+		const closed = vi.fn();
+		ref.afterClosed(closed);
+		ref.open();
+		ref.close('A');
+		expect(closed).toHaveBeenCalledTimes(1);
+		ref.open();
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(closed.mock.calls).toEqual([['A']]);
+
+		ref.close('B');
+		expect(closed.mock.calls).toEqual([['A'], ['B']]);
+	});
+
+	it('dismisses popovers in content that is slotted into the dialog', () => {
+		const host = document.createElement('div');
+		document.body.appendChild(host);
+		const root = host.attachShadow({ mode: 'open' });
+		root.appendChild(dialogEl);
+		dialogEl.appendChild(document.createElement('slot'));
+
+		const wrapper = document.createElement('div');
+		const { el: slotted, spy } = makePopover();
+		wrapper.appendChild(slotted);
+		host.appendChild(wrapper);
+
+		ref.open();
+		ref.close();
+		expect(spy).toHaveBeenCalledTimes(1);
+	});
+});

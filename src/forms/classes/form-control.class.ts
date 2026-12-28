@@ -1,12 +1,15 @@
-import type { ControlOptions, SetValueOptions } from '../types/control.types';
+import type { ControlOptions, SetValueOptions, ValueAs } from '../types/control.types';
 import { AbstractControl } from './abstract-control.class';
 
 export class FormControl<T = unknown> extends AbstractControl<T> {
 	public readonly initialValue: T;
+	/** How the `:formControl` directive converts what the user typed. */
+	public readonly valueAs: ValueAs | undefined;
 
 	constructor(initialValue: T, options: ControlOptions<T> = {}) {
 		super(initialValue, options);
 		this.initialValue = initialValue;
+		this.valueAs = options.valueAs;
 		this.initializeAggregates();
 		void this.runValidation();
 	}

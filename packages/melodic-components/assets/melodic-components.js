@@ -339,11 +339,8 @@ function createHook() {
 	};
 }
 function getHook() {
-	if (hook !== void 0) return hook;
-	if (typeof window === "undefined" || !isDevMode()) {
-		hook = null;
-		return hook;
-	}
+	if (hook) return hook;
+	if (typeof window === "undefined" || !isDevMode()) return null;
 	hook = window[HOOK_KEY] ?? createHook();
 	window[HOOK_KEY] = hook;
 	return hook;
@@ -476,7 +473,9 @@ var RequestManager = class {
 			identity.credentials ?? "",
 			identity.mode ?? "",
 			identity.body === void 0 || identity.body === null ? "" : this.serializeBody(identity.body),
-			identity.responseType ?? ""
+			identity.responseType ?? "",
+			identity.cache ?? "",
+			identity.redirect ?? ""
 		]);
 	}
 	serializeParams(params) {
@@ -577,6 +576,14 @@ function createTimeoutSignal(ms) {
 	setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), ms);
 	return controller.signal;
 }
+function mergeHeaders(...sources) {
+	const merged = /* @__PURE__ */ new Map();
+	for (const source of sources) for (const [name, value] of Object.entries(source ?? {})) merged.set(name.toLowerCase(), [name, value]);
+	return Object.fromEntries(merged.values());
+}
+function isTimeout(signal$1) {
+	return signal$1.reason instanceof DOMException && signal$1.reason.name === "TimeoutError";
+}
 var HttpClient = class {
 	constructor(config) {
 		this._requestManager = new RequestManager();
@@ -641,6 +648,10 @@ var HttpClient = class {
 		const originalConfig = config;
 		let requestConfig = this.mergeConfig(config);
 		requestConfig = await this.executeRequestInterceptors(requestConfig);
+		if (requestConfig.headers && !(requestConfig.headers instanceof Headers)) requestConfig = {
+			...requestConfig,
+			headers: mergeHeaders(requestConfig.headers)
+		};
 		if (requestConfig.cancel?.cancelled) {
 			let cancelledResponse = {
 				data: null,
@@ -655,12 +666,8 @@ var HttpClient = class {
 			};
 			return Promise.resolve(cancelledResponse);
 		}
-		if (requestConfig.body instanceof FormData) {
-			const headers = { ...requestConfig.headers };
-			delete headers["Content-Type"];
-			delete headers["content-type"];
-			requestConfig.headers = headers;
-		} else if (this.shouldDefaultJsonContentType(requestConfig.body)) {
+		if (requestConfig.body instanceof FormData) requestConfig.headers = Object.fromEntries(Object.entries(requestConfig.headers ?? {}).filter(([name]) => name.toLowerCase() !== "content-type"));
+		else if (this.shouldDefaultJsonContentType(requestConfig.body)) {
 			const headers = { ...requestConfig.headers };
 			if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
 				headers["Content-Type"] = "application/json";
@@ -690,7 +697,9 @@ var HttpClient = class {
 			credentials: config.credentials,
 			mode: config.mode,
 			body: config.body,
-			responseType: config.responseType
+			responseType: config.responseType,
+			cache: config.cache,
+			redirect: config.redirect
 		});
 		let shared = this._requestManager.joinPendingRequest(requestKey, callerSignal);
 		if (!shared) {
@@ -699,6 +708,7 @@ var HttpClient = class {
 				...originalConfig,
 				signal: sharedController.signal,
 				abortController: void 0,
+				timeout: void 0,
 				deduplicate: false
 			};
 			const promise = this.executeRequest(config, sharedController.signal).then((response) => this.executeResponseInterceptors(response, 0)).catch((error) => {
@@ -715,7 +725,7 @@ var HttpClient = class {
 	raceCallerAbort(promise, signal$1, config) {
 		if (!signal$1) return promise;
 		const toAbortError = () => {
-			return new AbortError(signal$1.reason instanceof DOMException && signal$1.reason.name === "TimeoutError" ? "Request timed out" : "Request aborted", config);
+			return new AbortError(isTimeout(signal$1) ? "Request timed out" : "Request aborted", config);
 		};
 		if (signal$1.aborted) return Promise.reject(toAbortError());
 		return new Promise((resolve, reject) => {
@@ -743,8 +753,7 @@ var HttpClient = class {
 				if (retryCount >= MAX_RETRIES) throw new Error(`[HttpClient] Max retries (${MAX_RETRIES}) exceeded`);
 				return this.internalRequest({
 					...originalConfig,
-					_retryCount: retryCount + 1,
-					abortController: void 0
+					_retryCount: retryCount + 1
 				});
 			};
 			const context = {
@@ -771,14 +780,19 @@ var HttpClient = class {
 		return typeof body === "object";
 	}
 	async executeRequest(config, signal$1) {
-		return fetch(config.url, {
+		const init = {
 			method: config.method,
 			headers: config.headers,
 			body: this.prepareBody(config.body),
 			credentials: config.credentials,
 			mode: config.mode,
+			cache: config.cache,
+			keepalive: config.keepalive,
+			redirect: config.redirect,
 			signal: signal$1
-		}).then(async (response) => {
+		};
+		if (config.body instanceof ReadableStream) init.duplex = "half";
+		return fetch(config.url, init).then(async (response) => {
 			const httpResponse = {
 				data: await this.parseResponse(response, config.onProgress, config.responseType),
 				status: response.status,
@@ -790,6 +804,7 @@ var HttpClient = class {
 			return httpResponse;
 		}).catch((error) => {
 			if (error instanceof HttpError) throw error;
+			if (signal$1?.aborted) throw new AbortError(isTimeout(signal$1) ? "Request timed out" : "Request aborted", config);
 			if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) throw new AbortError(error.name === "TimeoutError" ? "Request timed out" : "Request aborted", config);
 			throw new NetworkError((error instanceof Error ? error.message : "Network error") || "Network error", config);
 		});
@@ -815,27 +830,27 @@ var HttpClient = class {
 			return {
 				...clientConfig,
 				...config,
-				headers: { ...config.headers },
+				headers: mergeHeaders(config.headers),
 				url
 			};
 		}
 		return {
 			...this._clientConfig,
 			...config,
-			headers: {
-				...this._clientConfig.defaultHeaders,
-				...config.headers
-			},
+			headers: mergeHeaders(this._clientConfig.defaultHeaders, config.headers),
 			url
 		};
 	}
 	shouldSendDefaultsTo(url) {
 		if (this._clientConfig.allowCrossOriginDefaults) return true;
-		const isAbsolute = ABSOLUTE_URL_PATTERN$1.test(url) || url.startsWith("//");
 		const pageHref = typeof location !== "undefined" && typeof location.href === "string" ? location.href : void 0;
-		if (!isAbsolute) return true;
+		let target;
 		try {
-			const target = new URL(url, pageHref).origin;
+			target = new URL(url, pageHref).origin;
+		} catch {
+			return !ABSOLUTE_URL_PATTERN$1.test(url) && !url.startsWith("//");
+		}
+		try {
 			const baseUrl = this._clientConfig.baseURL;
 			if (baseUrl && (ABSOLUTE_URL_PATTERN$1.test(baseUrl) || baseUrl.startsWith("//")) && new URL(baseUrl, pageHref).origin === target) return true;
 			return pageHref !== void 0 && new URL(pageHref).origin === target;
@@ -880,10 +895,11 @@ var HttpClient = class {
 				if (done) break;
 				chunks.push(value);
 				loaded += value.length;
+				const total = Math.max(contentLength, loaded);
 				onProgress({
 					loaded,
-					total: contentLength,
-					percentage: loaded / contentLength * 100
+					total,
+					percentage: loaded / total * 100
 				});
 			}
 			const blob = new Blob(chunks, contentType ? { type: contentType } : void 0);
@@ -1080,6 +1096,8 @@ var globalStylesAttribute = "melodic-styles";
 var globalStyleSelector = `style[${globalStylesAttribute}], link[rel="stylesheet"][${globalStylesAttribute}]`;
 var cachedCssSheets = [];
 var cachedCssTexts = [];
+var globalSheets = /* @__PURE__ */ new WeakSet();
+var loadGeneration = 0;
 var loadingPromise = null;
 var loadSettled = false;
 var pendingRoots = /* @__PURE__ */ new Set();
@@ -1105,15 +1123,14 @@ const applyGlobalStyles = (root) => {
 	}
 };
 const refreshGlobalStyles = async () => {
-	cachedCssSheets.length = 0;
-	cachedCssTexts.length = 0;
 	loadingPromise = null;
 	loadSettled = false;
 	await loadStyles().catch(() => void 0);
 	for (const ref of [...adoptedRoots]) {
 		const root = ref.deref();
-		if (root) applyAdoptedSheets(root);
-		else adoptedRoots.delete(ref);
+		if (root) {
+			if (root.ownerDocument === document) applyAdoptedSheets(root);
+		} else adoptedRoots.delete(ref);
 	}
 };
 var adoptedRoots = /* @__PURE__ */ new Set();
@@ -1129,11 +1146,12 @@ var rememberRoot = (root) => {
 const getGlobalStyleSheets = () => cachedCssSheets;
 const getGlobalStyleTexts = () => cachedCssTexts;
 var loadStyles = async () => {
+	const generation = ++loadGeneration;
+	const texts = [];
 	const globalStyleElements = document.querySelectorAll(globalStyleSelector);
-	if (globalStyleElements.length === 0) return;
 	for (const element of globalStyleElements) {
 		if (element instanceof HTMLStyleElement) {
-			cacheCssSheet(element.textContent ?? "");
+			texts.push(element.textContent ?? "");
 			continue;
 		}
 		if (element instanceof HTMLLinkElement) {
@@ -1142,27 +1160,44 @@ var loadStyles = async () => {
 				element.addEventListener("error", () => resolve(), { once: true });
 			});
 			try {
-				cacheCssSheet(Array.from(element.sheet?.cssRules ?? []).map((rule) => rule.cssText).join("\n"));
+				texts.push(Array.from(element.sheet?.cssRules ?? []).map((rule) => rule.cssText).join("\n"));
 			} catch (error) {
 				devWarn(`global-styles-cors:${element.href}`, `Global stylesheet "${element.href}" is cross-origin, so its rules cannot be copied into shadow roots. Serve it from the same origin to have it adopted.`, error);
 			}
 		}
 	}
+	if (generation === loadGeneration) cacheCssSheets(texts);
 };
 var applyAdoptedSheets = (root) => {
 	rememberRoot(root);
 	const adopted = root.adoptedStyleSheets ?? [];
-	const newSheets = cachedCssSheets.filter((sheet) => !adopted.includes(sheet));
-	if (newSheets.length > 0) root.adoptedStyleSheets = [...adopted, ...newSheets];
-};
-var cacheCssSheet = (text) => {
-	const trimmedText = text.trim();
-	if (trimmedText.length > 0) {
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(trimmedText);
-		cachedCssSheets.push(sheet);
-		cachedCssTexts.push(trimmedText);
+	const firstGlobal = adopted.findIndex((sheet) => globalSheets.has(sheet));
+	if (firstGlobal === -1) {
+		if (cachedCssSheets.length > 0) root.adoptedStyleSheets = [...adopted, ...cachedCssSheets];
+		return;
 	}
+	const others = adopted.filter((sheet) => !globalSheets.has(sheet));
+	root.adoptedStyleSheets = [
+		...others.slice(0, firstGlobal),
+		...cachedCssSheets,
+		...others.slice(firstGlobal)
+	];
+};
+var cacheCssSheets = (texts) => {
+	const sheets = [];
+	const cssTexts = [];
+	for (const text of texts) {
+		const trimmedText = text.trim();
+		if (trimmedText.length > 0) {
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(trimmedText);
+			globalSheets.add(sheet);
+			sheets.push(sheet);
+			cssTexts.push(trimmedText);
+		}
+	}
+	cachedCssSheets = sheets;
+	cachedCssTexts = cssTexts;
 };
 var hasCachedSheets = () => {
 	return cachedCssSheets.length > 0;
@@ -1243,7 +1278,7 @@ function restoreDirectiveContainer(container, startMarker, endMarker) {
 }
 function renderDetachedItem(template, container, start, end) {
 	const target = container;
-	const structureChanged = target.__parts !== void 0 && target.__templateKey !== template.templateKey;
+	const structureChanged = target.__parts === void 0 || target.__templateKey !== template.templateKey;
 	template.renderInto(container);
 	if (!structureChanged) return false;
 	clearBetween(start, end);
@@ -1257,6 +1292,8 @@ var ATTRIBUTE_MARKER_REGEX = new RegExp(`${ATTRIBUTE_MARKER_PREFIX}(\\d+)__`, "g
 var createAttributeMarker = (index) => `${ATTRIBUTE_MARKER_PREFIX}${index}__`;
 var templateCache = /* @__PURE__ */ new Map();
 var templateCacheByStrings = /* @__PURE__ */ new WeakMap();
+var svgTemplateCacheByStrings = /* @__PURE__ */ new WeakMap();
+var UNCOMMITTED = Symbol("uncommitted");
 var URL_ATTRIBUTES = new Set([
 	"href",
 	"src",
@@ -1414,9 +1451,12 @@ var TemplateResult = class TemplateResult {
 	get templateKey() {
 		return getTemplateKey(this.strings);
 	}
+	get isSvg() {
+		return false;
+	}
 	renderOnce(container) {
 		const target = container;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 		const cache = this.getTemplate(templateKey);
 		const clone = cache.element.content.cloneNode(true);
 		const parts = this.prepareParts(clone, cache);
@@ -1428,7 +1468,7 @@ var TemplateResult = class TemplateResult {
 	}
 	renderInto(container) {
 		const target = container;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 		const existingKey = target.__templateKey;
 		if (existingKey && existingKey !== templateKey) {
 			if (target.__parts) disposeParts(target.__parts);
@@ -1457,13 +1497,14 @@ var TemplateResult = class TemplateResult {
 		}
 	}
 	getTemplate(key) {
-		const byStrings = templateCacheByStrings.get(this.strings);
+		const cacheByStrings = this.isSvg ? svgTemplateCacheByStrings : templateCacheByStrings;
+		const byStrings = cacheByStrings.get(this.strings);
 		if (byStrings) return byStrings;
 		let cached$1 = templateCache.get(key);
 		if (cached$1) {
 			templateCache.delete(key);
 			templateCache.set(key, cached$1);
-			templateCacheByStrings.set(this.strings, cached$1);
+			cacheByStrings.set(this.strings, cached$1);
 			return cached$1;
 		}
 		const parts = [];
@@ -1525,7 +1566,11 @@ var TemplateResult = class TemplateResult {
 		}
 		const hasUnsupportedBinding = warnUnsupportedBindingPositions(html$1);
 		const element = document.createElement("template");
-		element.innerHTML = html$1;
+		element.innerHTML = this.isSvg ? `<svg>${html$1}</svg>` : html$1;
+		if (this.isSvg) {
+			const wrapper = element.content.firstChild;
+			wrapper.replaceWith(...wrapper.childNodes);
+		}
 		const partPaths = [];
 		let nodePartCursor = 0;
 		const nodeParts = [];
@@ -1639,7 +1684,7 @@ var TemplateResult = class TemplateResult {
 			parts,
 			partPaths
 		};
-		templateCacheByStrings.set(this.strings, cached$1);
+		cacheByStrings.set(this.strings, cached$1);
 		if (templateCache.size >= 500) {
 			const oldestKey = templateCache.keys().next().value;
 			if (oldestKey) templateCache.delete(oldestKey);
@@ -1888,7 +1933,7 @@ var TemplateResult = class TemplateResult {
 	renderNestedTemplate(part, template) {
 		this.ensureMarkers(part);
 		if (part.nestedContainer) {
-			if (part.nestedContainer.__templateKey === getTemplateKey(template.strings)) {
+			if (part.nestedContainer.__templateKey === template.templateKey) {
 				template.renderInto(part.nestedContainer);
 				return;
 			}
@@ -2064,109 +2109,117 @@ var TemplateResult = class TemplateResult {
 	commit(parts) {
 		for (const part of parts) {
 			const value = this.values[part.index];
-			const isCompositeAttribute = part.type === "attribute" && part.attributeIndices && part.attributeStrings;
-			if (!isCompositeAttribute && !isDirective(value) && part.type !== "action" && part.previousValue === value) continue;
-			switch (part.type) {
-				case "node":
-					if (part.node) {
-						const wasDirective = isDirective(part.previousValue);
-						const nowDirective = isDirective(value);
-						if (wasDirective && !nowDirective && part.directiveState) this.clearDirectiveDOM(part);
-						if (!wasDirective && nowDirective) this.clearRenderedNodes(part);
-						if (nowDirective) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) this.clearDirectiveDOM(part);
-							part.directiveState = value.render(part.node, part.directiveState);
-							part.directiveType = value.type;
-						} else if (value instanceof TemplateResult) this.renderNestedTemplate(part, value);
-						else if (value instanceof Node) this.renderNode(part, value);
-						else if (Array.isArray(value)) this.renderArray(part, value);
-						else {
-							this.clearRenderedNodes(part);
-							part.node.textContent = String(value ?? "");
-						}
-					}
-					break;
-				case "attribute":
-					if (part.node && part.name) {
-						const element = part.node;
-						if (isCompositeAttribute) {
-							this.commitCompositeAttribute(part, element);
-							continue;
-						}
-						if (!isDirective(value) && part.directiveState !== void 0) {
-							disposeDirectiveState(part.directiveState);
-							part.directiveState = void 0;
-							part.directiveType = void 0;
-						}
-						if (isDirective(value)) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) {
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = void 0;
-							}
-							part.directiveState = value.render(element, part.directiveState, part.name);
-							part.directiveType = value.type;
-						} else if (typeof value === "boolean" && part.name.startsWith("aria-")) element.setAttribute(part.name, String(value));
-						else if (value === null || value === void 0 || value === false) element.removeAttribute(part.name);
-						else if (value === true) element.setAttribute(part.name, "");
-						else {
-							const text = String(value);
-							element.setAttribute(part.name, text);
-							warnScriptableAttribute(element, part.name, text);
-						}
-					}
-					break;
-				case "boolean-attribute":
-					if (part.node && part.name) {
-						const element = part.node;
-						if (value) element.setAttribute(part.name, "");
-						else element.removeAttribute(part.name);
-					}
-					break;
-				case "property":
-					if (part.node && part.name) {
-						if (!isDirective(value) && part.directiveState !== void 0) {
-							disposeDirectiveState(part.directiveState);
-							part.directiveState = void 0;
-							part.directiveType = void 0;
-						}
-						if (isDirective(value)) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) {
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = void 0;
-							}
-							part.directiveState = value.render(part.node, part.directiveState, part.name);
-							part.directiveType = value.type;
-						} else {
-							if (part.name === "innerHTML" || part.name === "outerHTML") warnUnsafePropertyBinding(part.name);
-							part.node[part.name] = value;
-						}
-					}
-					break;
-				case "event":
-					if (part.node && part.name) this.commitEventPart(part, value);
-					break;
-				case "action":
-					if (part.node && part.name) {
-						const element = part.node;
-						const directiveValue = part.index >= 0 ? value : part.staticValue;
-						if (part.index >= 0 && part.previousValue === directiveValue) continue;
-						if (part.index < 0 && part.actionCleanup !== void 0) continue;
-						if (part.actionCleanup) {
-							part.actionCleanup();
-							part.actionCleanup = void 0;
-						}
-						const directive$1 = getAttributeDirective(part.name);
-						if (directive$1) {
-							const cleanup = directive$1(element, directiveValue, part.name);
-							if (typeof cleanup === "function") part.actionCleanup = cleanup;
-							else part.actionCleanup = () => {};
-						} else console.warn(`Attribute directive ':${part.name}' not found in registry`);
-					}
-					break;
-				default: break;
+			if (part.previousValue === value && part.type !== "action" && !part.attributeStrings && !isDirective(value)) continue;
+			try {
+				this.commitPart(part, value);
+			} catch (error) {
+				if (part.directiveState === void 0 && !part.attributeStrings) part.previousValue = UNCOMMITTED;
+				throw error;
 			}
-			part.previousValue = value;
 		}
+	}
+	commitPart(part, value) {
+		const isCompositeAttribute = part.type === "attribute" && part.attributeIndices && part.attributeStrings;
+		switch (part.type) {
+			case "node":
+				if (part.node) {
+					const wasDirective = isDirective(part.previousValue);
+					const nowDirective = isDirective(value);
+					if (wasDirective && !nowDirective && part.directiveState) this.clearDirectiveDOM(part);
+					if (!wasDirective && nowDirective) this.clearRenderedNodes(part);
+					if (nowDirective) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) this.clearDirectiveDOM(part);
+						part.directiveState = value.render(part.node, part.directiveState);
+						part.directiveType = value.type;
+					} else if (value instanceof TemplateResult) this.renderNestedTemplate(part, value);
+					else if (value instanceof Node) this.renderNode(part, value);
+					else if (Array.isArray(value)) this.renderArray(part, value);
+					else {
+						this.clearRenderedNodes(part);
+						part.node.textContent = String(value ?? "");
+					}
+				}
+				break;
+			case "attribute":
+				if (part.node && part.name) {
+					const element = part.node;
+					if (isCompositeAttribute) {
+						this.commitCompositeAttribute(part, element);
+						return;
+					}
+					if (!isDirective(value) && part.directiveState !== void 0) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = void 0;
+						part.directiveType = void 0;
+					}
+					if (isDirective(value)) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) {
+							disposeDirectiveState(part.directiveState);
+							part.directiveState = void 0;
+						}
+						part.directiveState = value.render(element, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else if (typeof value === "boolean" && part.name.startsWith("aria-")) element.setAttribute(part.name, String(value));
+					else if (value === null || value === void 0 || value === false) element.removeAttribute(part.name);
+					else if (value === true) element.setAttribute(part.name, "");
+					else {
+						const text = String(value);
+						element.setAttribute(part.name, text);
+						warnScriptableAttribute(element, part.name, text);
+					}
+				}
+				break;
+			case "boolean-attribute":
+				if (part.node && part.name) {
+					const element = part.node;
+					if (value) element.setAttribute(part.name, "");
+					else element.removeAttribute(part.name);
+				}
+				break;
+			case "property":
+				if (part.node && part.name) {
+					if (!isDirective(value) && part.directiveState !== void 0) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = void 0;
+						part.directiveType = void 0;
+					}
+					if (isDirective(value)) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) {
+							disposeDirectiveState(part.directiveState);
+							part.directiveState = void 0;
+						}
+						part.directiveState = value.render(part.node, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else {
+						if (part.name === "innerHTML" || part.name === "outerHTML") warnUnsafePropertyBinding(part.name);
+						part.node[part.name] = value;
+					}
+				}
+				break;
+			case "event":
+				if (part.node && part.name) this.commitEventPart(part, value);
+				break;
+			case "action":
+				if (part.node && part.name) {
+					const element = part.node;
+					const directiveValue = part.index >= 0 ? value : part.staticValue;
+					if (part.index >= 0 && part.previousValue === directiveValue) return;
+					if (part.index < 0 && part.actionCleanup !== void 0) return;
+					if (part.actionCleanup) {
+						part.actionCleanup();
+						part.actionCleanup = void 0;
+					}
+					const directive$1 = getAttributeDirective(part.name);
+					if (directive$1) {
+						const cleanup = directive$1(element, directiveValue, part.name);
+						if (typeof cleanup === "function") part.actionCleanup = cleanup;
+						else part.actionCleanup = () => {};
+					} else console.warn(`Attribute directive ':${part.name}' not found in registry`);
+				}
+				break;
+			default: break;
+		}
+		part.previousValue = value;
 	}
 };
 var CssResult = class extends TemplateResult {
@@ -2308,6 +2361,11 @@ function flushBatch() {
 		effects: pendingEffects.size
 	}));
 	const errors = [];
+	let circular = null;
+	const writerEffect = getActiveEffect();
+	const writerComponent = getActiveComponent();
+	setActiveEffect(null);
+	setActiveComponent(null);
 	try {
 		while (pendingNotifications.size > 0 || pendingEffects.size > 0) {
 			if (pendingNotifications.size > 0) {
@@ -2325,9 +2383,8 @@ function flushBatch() {
 				for (const effect$1 of effects) {
 					const runs = (flushRuns.get(effect$1) ?? 0) + 1;
 					if (runs > MAX_FLUSH_RUNS) {
-						pendingNotifications.clear();
-						pendingEffects.clear();
-						throw errors.length > 0 ? new AggregateError([circularError(), ...errors], "Circular dependency detected in effect") : circularError();
+						circular ??= circularError();
+						continue;
 					}
 					flushRuns.set(effect$1, runs);
 					try {
@@ -2341,8 +2398,11 @@ function flushBatch() {
 	} finally {
 		flushing = false;
 		flushRuns.clear();
+		setActiveEffect(writerEffect);
+		setActiveComponent(writerComponent);
 		emitDevtools("flush:end");
 	}
+	if (circular !== null) throw errors.length > 0 ? new AggregateError([circular, ...errors], "Circular dependency detected in effect") : circular;
 	rethrow(errors);
 }
 function batch(fn) {
@@ -2416,6 +2476,7 @@ var SignalEffect = class {
 			} while (this._needsRerun && !this._destroyed);
 		} finally {
 			this._isRunning = false;
+			if (this._destroyed) this.clearDependencies();
 		}
 	}
 	addDependency(producer) {
@@ -2631,6 +2692,7 @@ function effect(fn, options = {}) {
 		runCleanup();
 		const result = fn();
 		cleanup = typeof result === "function" ? result : null;
+		if (destroyed) runCleanup();
 	}, options.name !== void 0 ? { name: options.name } : void 0);
 	const ref = {
 		run: () => {
@@ -2716,6 +2778,9 @@ var AbstractControl = class {
 			disabled: this.disabled(),
 			enabled: !this.disabled()
 		}));
+	}
+	applyPatch(value, options) {
+		this.setValue(value, options);
 	}
 	get destroyed() {
 		return this._destroyed;
@@ -2829,7 +2894,7 @@ var AbstractControl = class {
 			return;
 		}
 		if (this._asyncValidators.length > 0) {
-			if (this.errors() !== null) this.errors.set(null);
+			if (untracked(() => this.errors()) !== null) this.errors.set(null);
 			this._pending.set(true);
 			try {
 				const results = await Promise.all(this._asyncValidators.map(async (v) => ({
@@ -2898,12 +2963,14 @@ var AbstractControl = class {
 	}
 };
 var MAX_RENDERS_PER_TASK = 25;
+var nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+var nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
 var renderTaskEpoch = 0;
 var renderTaskEpochArmed = false;
 function currentRenderTaskEpoch() {
 	if (!renderTaskEpochArmed) {
 		renderTaskEpochArmed = true;
-		setTimeout(() => {
+		nativeSetTimeout(() => {
 			renderTaskEpochArmed = false;
 			renderTaskEpoch++;
 		}, 0);
@@ -2978,7 +3045,11 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		try {
 			untracked(() => {
 				this.observe();
-				if (this._component.onInit) this._component.onInit();
+				if (this._component.onInit) try {
+					this._component.onInit();
+				} catch (error) {
+					this.handleError(error, "onInit");
+				}
 			});
 		} finally {
 			setActiveComponent(prevActive);
@@ -3021,16 +3092,38 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			selector: this._meta.selector
 		}));
 		this.subscribeReactiveSources();
-		this.render();
+		let renderFailure = null;
+		try {
+			this.render();
+		} catch (error) {
+			renderFailure = { error };
+		}
+		try {
+			this.runConnectHooks();
+		} catch (error) {
+			if (!renderFailure) throw error;
+			console.error(`[Melodic] <${this._meta.selector}> connect hook failed after its render had failed:`, error);
+		}
+		if (renderFailure) throw renderFailure.error;
+	}
+	runConnectHooks() {
 		const prev = getActiveComponent();
 		setActiveComponent(this);
 		try {
 			untracked(() => {
 				if (!this._created) {
 					this._created = true;
-					this._component.onCreate?.();
+					try {
+						this._component.onCreate?.();
+					} catch (error) {
+						this.handleError(error, "onCreate");
+					}
 				}
-				this._component.onConnect?.();
+				try {
+					this._component.onConnect?.();
+				} catch (error) {
+					this.handleError(error, "onConnect");
+				}
 			});
 		} finally {
 			setActiveComponent(prev);
@@ -3047,6 +3140,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		}
 		try {
 			untracked(() => this._component.onDisconnect?.());
+		} catch (error) {
+			this.handleError(error, "onDisconnect");
 		} finally {
 			if (!this._teardownScheduled && !this._destroyed) {
 				this._teardownScheduled = true;
@@ -3061,12 +3156,48 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		const prop = attributeToProperty(attribute);
 		const component = this._component;
 		const current = component[prop];
+		if (isSignal(current) || current instanceof AbstractControl) {
+			this.writeAttributeToSource(prop, newVal, current);
+			this.runAttributeHook(attribute, oldVal, newVal);
+			return;
+		}
 		const value = this.coerceAttributeValue(prop, newVal, current);
 		if (!Object.is(current, value)) {
 			component[prop] = value;
 			this.scheduleRender();
 		}
-		if (this._component.onAttributeChange !== void 0) untracked(() => this._component.onAttributeChange(attribute, oldVal, newVal));
+		this.runAttributeHook(attribute, oldVal, newVal);
+	}
+	runAttributeHook(attribute, oldVal, newVal) {
+		if (this._component.onAttributeChange !== void 0) try {
+			untracked(() => this._component.onAttributeChange(attribute, oldVal, newVal));
+		} catch (error) {
+			this.handleError(error, "onAttributeChange");
+		}
+	}
+	runPropertyHook(prop, oldVal, newVal) {
+		if (this._component.onPropertyChange !== void 0) try {
+			untracked(() => this._component.onPropertyChange(prop, oldVal, newVal));
+		} catch (error) {
+			this.handleError(error, "onPropertyChange");
+		}
+	}
+	writeAttributeToSource(prop, raw, source) {
+		let current;
+		if (isSignal(source)) {
+			try {
+				current = untracked(() => source());
+			} catch {
+				current = void 0;
+			}
+			if (typeof current === "number") this._numberProperties.add(prop);
+			else if (typeof current === "boolean") this._booleanProperties.add(prop);
+		}
+		this.writeFromHost(prop, this.coerceAttributeValue(prop, raw, current));
+	}
+	handleError(error, phase) {
+		const component = this._component;
+		if (typeof component.onError !== "function" || untracked(() => component.onError(error, phase)) !== true) throw error;
 	}
 	coerceAttributeValue(prop, raw, current) {
 		if (this._stringProperties.has(prop)) return raw;
@@ -3089,7 +3220,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			getHook()?.components.delete(this._devtoolsId);
 		}
 		if (this._renderBurstReset !== null) {
-			clearTimeout(this._renderBurstReset);
+			nativeClearTimeout(this._renderBurstReset);
 			this._renderBurstReset = null;
 		}
 		this._renderCatchingUp = false;
@@ -3106,6 +3237,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				this._onDestroyRan = true;
 				untracked(() => this._component.onDestroy());
 			}
+		} catch (error) {
+			this.handleError(error, "onDestroy");
 		} finally {
 			if (this._disposables.size > 0) this._ownedResourcesDestroyed = true;
 			for (const d of this._disposables) try {
@@ -3202,16 +3335,27 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		this._rendering = true;
 		this._selectEpoch++;
 		try {
-			if (this._meta.template) {
-				render(this._meta.template(this._component, this._meta.template.length > 1 ? this.getAttributeValues() : void 0), this._root);
-				if (this._style && this._style.parentNode !== this._root) this._root.appendChild(this._style);
+			if (this._meta.template && !this.renderContent(this._meta.template)) return;
+			if (this._component.onRender !== void 0) try {
+				untracked(() => this._component.onRender());
+			} catch (error) {
+				this.handleError(error, "onRender");
 			}
-			if (this._component.onRender !== void 0) untracked(() => this._component.onRender());
 		} finally {
 			this._rendering = false;
 			setActiveComponent(prev);
 			this.sweepRenderScopedSelects();
 		}
+	}
+	renderContent(template) {
+		try {
+			render(template(this._component, template.length > 1 ? this.getAttributeValues() : void 0), this._root);
+		} catch (error) {
+			this.handleError(error, "render");
+			return false;
+		}
+		if (this._style && this._style.parentNode !== this._root) this._root.appendChild(this._style);
+		return true;
 	}
 	enteredRenderLoop() {
 		const epoch = currentRenderTaskEpoch();
@@ -3224,7 +3368,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			this._renderLoopReported = true;
 			console.error(`[Melodic] <${this._meta.selector}> rendered ${MAX_RENDERS_PER_TASK} times without yielding and was stopped. A render loop is usually a property or signal written from onRender (or from the template itself), which schedules the render that writes it again.`);
 		}
-		if (this._renderBurstReset === null && !this._renderCatchingUp) this._renderBurstReset = setTimeout(() => {
+		if (this._renderBurstReset === null && !this._renderCatchingUp) this._renderBurstReset = nativeSetTimeout(() => {
 			this._renderBurstReset = null;
 			if (!this._dirty || !this.isConnected || this._destroyed) {
 				this._renderLoopReported = false;
@@ -3232,7 +3376,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			}
 			this._renderCatchingUp = true;
 			this.scheduleRender();
-			this._renderBurstReset = setTimeout(() => {
+			this._renderBurstReset = nativeSetTimeout(() => {
 				this._renderBurstReset = null;
 				this._renderCatchingUp = false;
 				this._renderLoopReported = false;
@@ -3296,6 +3440,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			dataProps.push([prop, descriptor]);
 		}
 		for (const prop of sourceProps) this.observeReactiveSource(prop);
+		const boundAccessors = [];
 		for (const [prop, descriptor] of dataProps) {
 			const wrapperValue = Object.getOwnPropertyDescriptor(this, prop)?.value;
 			let value = wrapperValue === void 0 ? this._component[prop] : wrapperValue;
@@ -3304,7 +3449,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			let componentGetter = () => value;
 			let componentSetter = (newVal) => {
 				if (!Object.is(value, newVal)) {
-					untracked(() => this._component.onPropertyChange?.(prop, value, newVal));
+					this.runPropertyHook(prop, value, newVal);
 					value = newVal;
 					this.scheduleRender();
 				}
@@ -3316,10 +3461,21 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			if (descriptor?.set) {
 				const originalSetter = descriptor.set;
 				const baseSetter = componentSetter;
+				const currentGetter = componentGetter;
 				componentSetter = (newVal) => {
+					if (!Object.is(value, newVal)) {
+						originalSetter.call(this._component, newVal);
+						baseSetter(newVal);
+						return;
+					}
+					const before = untracked(currentGetter);
 					originalSetter.call(this._component, newVal);
-					baseSetter(newVal);
+					if (!Object.is(before, newVal) && !Object.is(before, untracked(currentGetter))) {
+						this.runPropertyHook(prop, before, newVal);
+						this.scheduleRender();
+					}
 				};
+				if (wrapperValue !== void 0) boundAccessors.push([(bound) => originalSetter.call(this._component, bound), wrapperValue]);
 			}
 			Object.defineProperty(this._component, prop, {
 				get: componentGetter,
@@ -3327,7 +3483,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				enumerable: true,
 				configurable: true
 			});
-			if (isNativeElementProperty(prop)) devWarn(`native-prop:${this._meta.selector}:${prop}`, `<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. The native behaviour is kept on the element; the component's field is still reactive internally, but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`);
+			if (isNativeElementProperty(prop)) this.warnNativeProperty(prop);
 			else Object.defineProperty(this, prop, {
 				get: componentGetter,
 				set: componentSetter,
@@ -3335,6 +3491,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				configurable: true
 			});
 		}
+		for (const [deliver, value] of boundAccessors) deliver(value);
 		for (const prop of getterOnly) {
 			if (Object.prototype.hasOwnProperty.call(this, prop)) continue;
 			Object.defineProperty(this, prop, {
@@ -3344,13 +3501,18 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				configurable: true
 			});
 		}
-		for (const prop of functionFields) this.exposePassthrough(prop);
-		for (const prop of sourceProps) this.exposePassthrough(prop);
+		for (const prop of [...functionFields, ...sourceProps]) {
+			if (isNativeElementProperty(prop)) this.warnNativeProperty(prop);
+			this.exposePassthrough(prop);
+		}
 		for (const attribute of attributeNames(this._meta.attributes)) {
 			const prop = attributeToProperty(attribute);
 			if (!seen.has(prop) || typeof this._component[prop] !== "function" || Object.prototype.hasOwnProperty.call(this._component, prop)) this.exposePassthrough(prop);
 		}
 		this.warnAboutUnknownHostProperties();
+	}
+	warnNativeProperty(prop) {
+		devWarn(`native-prop:${this._meta.selector}:${prop}`, `<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. The native behaviour is kept on the element; the component's field still works internally, but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`);
 	}
 	exposePassthrough(prop) {
 		if (prop in ComponentBase.prototype) return;
@@ -3450,7 +3612,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			get: () => current,
 			set: (newVal) => {
 				if (Object.is(current, newVal)) return;
-				untracked(() => this._component.onPropertyChange?.(prop, current, newVal));
+				this.runPropertyHook(prop, current, newVal);
 				current = newVal;
 				for (const unsubscribe of entry.unsubscribers) unsubscribe();
 				entry.unsubscribers = [];
@@ -3581,13 +3743,18 @@ var UNSAFE_MERGE_KEYS = new Set([
 	"constructor",
 	"prototype"
 ]);
+function isPlainObject(value) {
+	if (value === null || typeof value !== "object") return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === null || prototype === Object.prototype;
+}
 function deepMerge(target, source) {
 	const result = { ...target };
 	for (const key of Object.keys(source)) {
 		if (UNSAFE_MERGE_KEYS.has(key)) continue;
 		const targetVal = result[key];
 		const sourceVal = source[key];
-		if (sourceVal !== null && typeof sourceVal === "object" && !Array.isArray(sourceVal) && targetVal !== null && typeof targetVal === "object" && !Array.isArray(targetVal)) result[key] = deepMerge(targetVal, sourceVal);
+		if (isPlainObject(sourceVal) && isPlainObject(targetVal)) result[key] = deepMerge(targetVal, sourceVal);
 		else result[key] = sourceVal;
 	}
 	return result;
@@ -3608,6 +3775,7 @@ var FormControl = class extends AbstractControl {
 	constructor(initialValue, options = {}) {
 		super(initialValue, options);
 		this.initialValue = initialValue;
+		this.valueAs = options.valueAs;
 		this.initializeAggregates();
 		this.runValidation();
 	}
@@ -3688,10 +3856,13 @@ var FormGroup = class FormGroup extends AbstractControl {
 	getRawValue() {
 		return FormGroup.computeValue(this.controls(), true);
 	}
+	applyPatch(value, options) {
+		if (value !== null && value !== void 0) this.patchValue(value, options);
+	}
 	patchValue(value, options) {
 		batch(() => {
 			const controls = this.controls();
-			for (const key of Object.keys(value)) if (value[key] !== void 0) controls[key]?.setValue(value[key], options);
+			for (const key of Object.keys(value)) if (value[key] !== void 0) controls[key]?.applyPatch(value[key], options);
 			if (options?.markAsPristine) this._dirty.set(false);
 		});
 	}
@@ -3702,6 +3873,8 @@ var FormGroup = class FormGroup extends AbstractControl {
 				const resetValue = value?.[key];
 				controls[key].reset(resetValue);
 			}
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 	markAllAsTouched() {
@@ -3815,17 +3988,17 @@ var FormArray = class extends AbstractControl {
 	at(index) {
 		return this.controls()[index];
 	}
-	push(control) {
-		control.parent = this;
-		this.controls.update((current) => [...current, control]);
+	push(...added) {
+		this.insert(this.controls().length, ...added);
 	}
-	insert(index, control) {
-		control.parent = this;
-		this.controls.update((current) => {
-			const next = [...current];
-			next.splice(index, 0, control);
-			return next;
-		});
+	insert(index, ...added) {
+		if (added.length === 0) return;
+		for (const control of added) control.parent = this;
+		this.controls.update((current) => [
+			...current.slice(0, index),
+			...added,
+			...current.slice(index)
+		]);
 	}
 	removeAt(index) {
 		const control = this.controls()[index];
@@ -3853,11 +4026,14 @@ var FormArray = class extends AbstractControl {
 	getRawValue() {
 		return this.controls().map((c) => c.getRawValue());
 	}
+	applyPatch(value, options) {
+		if (value !== null && value !== void 0) this.patchValue(value, options);
+	}
 	patchValue(value, options) {
 		batch(() => {
 			const controls = this.controls();
 			value.forEach((v, i) => {
-				if (v !== void 0) controls[i]?.setValue(v, options);
+				if (v !== void 0) controls[i]?.applyPatch(v, options);
 			});
 			if (options?.markAsPristine) this._dirty.set(false);
 		});
@@ -3867,6 +4043,8 @@ var FormArray = class extends AbstractControl {
 			this.controls().forEach((control, i) => {
 				control.reset(value?.[i]);
 			});
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 	markAllAsTouched() {
@@ -3959,6 +4137,9 @@ function isEmpty(value) {
 const Validators = {
 	required(value) {
 		return isEmpty(value) ? { required: { code: "required" } } : null;
+	},
+	requiredTrue(value) {
+		return value === true ? null : { required: { code: "required" } };
 	},
 	minLength(min) {
 		return (value) => {
@@ -4145,6 +4326,23 @@ function registerNativeAdapters() {
 	registerAdapter((el) => el.tagName === "INPUT" && el.type === "checkbox", checkboxAdapter);
 }
 registerNativeAdapters();
+function observeSelectOptions(element, resync) {
+	if (element.tagName !== "SELECT" || element.multiple) return () => void 0;
+	const observer = new MutationObserver(resync);
+	observer.observe(element, {
+		childList: true,
+		subtree: true,
+		characterData: true,
+		attributes: true,
+		attributeFilter: ["value"]
+	});
+	return () => observer.disconnect();
+}
+function toNumberOrNull(value) {
+	if (value === null || value === void 0 || typeof value === "string" && value.trim() === "") return null;
+	const parsed = Number(value);
+	return Number.isNaN(parsed) ? null : parsed;
+}
 function formControlDirective(element, value, _) {
 	if (!(value instanceof AbstractControl)) {
 		console.warn("formControl directive: value must be an AbstractControl");
@@ -4157,8 +4355,12 @@ function formControlDirective(element, value, _) {
 		return;
 	}
 	const cleanupFns = [];
+	const asNumber = control instanceof FormControl && control.valueAs === "number";
+	let writing = null;
+	let hasPendingInput = false;
 	const syncElementValue = (val) => {
 		if (control.destroyed) return;
+		if (writing && Object.is(writing.value, val)) return;
 		adapter.setValue(element, val);
 	};
 	const syncDisabled = (disabled) => {
@@ -4187,15 +4389,23 @@ function formControlDirective(element, value, _) {
 	};
 	const writeToModel = (onlyIfChanged = false) => {
 		if (control.destroyed) return;
-		const next = adapter.getValue(element);
+		hasPendingInput = false;
+		const raw = adapter.getValue(element);
+		const next = asNumber ? toNumberOrNull(raw) : raw;
 		if (onlyIfChanged && Object.is(next, control.value())) return;
-		control.setValue(next);
+		writing = asNumber ? { value: next } : null;
+		try {
+			control.setValue(next);
+		} finally {
+			writing = null;
+		}
 		control.markAsDirty();
 	};
 	const handleInput = (event) => {
 		const target = event.target;
 		if (target !== element && !element.contains(target)) return;
 		if (control.updateOn === "change") writeToModel();
+		else hasPendingInput = true;
 	};
 	const handleBlur = () => {
 		if (control.updateOn === "blur") writeToModel(true);
@@ -4216,6 +4426,9 @@ function formControlDirective(element, value, _) {
 	cleanupFns.push(control.disabled.subscribe((d) => syncDisabled(d)));
 	cleanupFns.push(control.state.subscribe(() => syncClasses()));
 	cleanupFns.push(control.state.subscribe(() => syncError()));
+	cleanupFns.push(observeSelectOptions(element, () => {
+		if (!hasPendingInput && !control.destroyed) syncElementValue(control.value());
+	}));
 	element.addEventListener(adapter.inputEvent, handleInput);
 	element.addEventListener(adapter.blurEvent, handleBlur);
 	let form = null;
@@ -4268,8 +4481,10 @@ function modelDirective(element, value, name) {
 	};
 	pushToElement(model());
 	const unsubscribe = model.subscribe(pushToElement);
+	const stopObserving = observeSelectOptions(element, () => pushToElement(untracked(() => model())));
 	element.addEventListener(adapter.inputEvent, handleInput);
 	return () => {
+		stopObserving();
 		unsubscribe();
 		element.removeEventListener(adapter.inputEvent, handleInput);
 	};
@@ -4300,7 +4515,6 @@ var RouteMatcher = class {
 	constructor(route, rules) {
 		this._reEscape = /[-[\]{}()+?.,\\^$|#\s*]/g;
 		this._reToken = /(\*\*)|:(\w+)|\*(\w+)|(\*)/g;
-		this._reParam = /([:*])(\w+)/g;
 		this._names = [];
 		this._isWildcard = false;
 		this._route = route;
@@ -4317,7 +4531,7 @@ var RouteMatcher = class {
 		let anonCount = 0;
 		let match;
 		while ((match = this._reToken.exec(route)) !== null) {
-			pattern += route.slice(lastIndex, match.index).replace(this._reEscape, "\\$&");
+			pattern += this.escapeLiteral(route.slice(lastIndex, match.index));
 			if (match[1] || match[4]) {
 				this._names.push(`_wildcard${anonCount++}`);
 				pattern += "(.*)";
@@ -4330,8 +4544,21 @@ var RouteMatcher = class {
 			}
 			lastIndex = this._reToken.lastIndex;
 		}
-		pattern += route.slice(lastIndex).replace(this._reEscape, "\\$&");
+		pattern += this.escapeLiteral(route.slice(lastIndex));
 		return pattern;
+	}
+	escapeLiteral(literal) {
+		return this.canonicalize(literal).replace(this._reEscape, "\\$&");
+	}
+	canonicalize(path) {
+		if (/^[\w\-.~/]*$/.test(path)) return path;
+		return path.split("/").map((segment) => {
+			try {
+				return encodeURIComponent(decodeURIComponent(segment));
+			} catch {
+				return segment;
+			}
+		}).join("/");
 	}
 	decode(value) {
 		try {
@@ -4345,7 +4572,7 @@ var RouteMatcher = class {
 		let param;
 		let value;
 		const params = {};
-		const matches = url.match(this._routeRegex);
+		const matches = this.canonicalize(url).match(this._routeRegex);
 		if (!matches) return null;
 		while (i < this._names.length) {
 			param = this._names[i++];
@@ -4361,7 +4588,7 @@ var RouteMatcher = class {
 			matchedPath: "",
 			remainingPath: url
 		};
-		const matches = url.match(this._prefixRegex);
+		const matches = this.canonicalize(url).match(this._prefixRegex);
 		if (!matches) return null;
 		const params = {};
 		for (let i = 0; i < this._names.length; i++) {
@@ -4378,13 +4605,12 @@ var RouteMatcher = class {
 		};
 	}
 	stringify(params) {
-		let re;
-		let result = this._route;
-		for (const param in params) {
-			re = /* @__PURE__ */ new RegExp("[:*]" + param + "\\b");
-			result = result.replace(re, (token) => token.charAt(0) === "*" ? params[param].split("/").map(encodeURIComponent).join("/") : encodeURIComponent(params[param]));
-		}
-		return result.replace(this._reParam, "").replace(/\*+/g, "");
+		return this._route.replace(this._reToken, (_token, _catchAll, name, splat) => {
+			const key = name ?? splat;
+			if (key === void 0 || !(key in params)) return "";
+			const value = String(params[key]);
+			return splat !== void 0 ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value);
+		});
 	}
 	calculateMatchedPath(url) {
 		if (this._isWildcard) return url;
@@ -4569,7 +4795,7 @@ function matchRouteLevel(routes, remainingPath, basePath, accumulatedMatches, ac
 		if (route.children || route.loadChildren) {
 			const prefixResult = matcher.parsePrefix(remainingPath);
 			if (prefixResult && prefixResult.params !== null) {
-				const fullPath = basePath ? `${basePath}/${prefixResult.matchedPath}` : prefixResult.matchedPath;
+				const fullPath = [basePath, prefixResult.matchedPath].filter(Boolean).join("/");
 				const match = {
 					route,
 					params: prefixResult.params,
@@ -4714,7 +4940,12 @@ function toRootRelative(path) {
 	} catch {
 		return null;
 	}
-	return path.startsWith("/") ? path : `/${path}`;
+	const rooted = path.startsWith("/") ? path : `/${path}`;
+	try {
+		const url = new URL(rooted, window.location.href);
+		if (url.protocol !== window.location.protocol || url.host !== window.location.host) return null;
+	} catch {}
+	return rooted;
 }
 function __decorateMetadata(k, v) {
 	if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
@@ -4750,7 +4981,12 @@ var RouterService = class RouterService$1 {
 		this._navigationId = 0;
 		this._pendingTarget = null;
 		this._historyIndex = 0;
-		this._ignorePopStates = 0;
+		this._committedIndex = 0;
+		this._correctingTo = null;
+		this._uncommittedPopState = null;
+		this._currentHash = window.location.hash;
+		this._commitFailed = false;
+		this._navigationAbort = null;
 		this._scrollPositions = /* @__PURE__ */ new Map();
 		this._scrollRestoration = true;
 		this._previousScrollRestoration = null;
@@ -4762,6 +4998,7 @@ var RouterService = class RouterService$1 {
 		this._resolvedData = signal({});
 		this._events = signal(null);
 		this._historyIndex = this.readHistoryIndex(history.state) ?? 0;
+		this._committedIndex = this._historyIndex;
 		this.ensureHistoryStamp();
 		this.enableScrollRestoration(true);
 		this._navigationListener = (event) => {
@@ -4841,13 +5078,17 @@ var RouterService = class RouterService$1 {
 		return matchRouteTree(this._routes, this.normalizePath(path));
 	}
 	emit(type, id, url, trigger, extra = {}) {
-		this._events.set({
-			type,
-			id,
-			url,
-			trigger,
-			...extra
-		});
+		try {
+			this._events.set({
+				type,
+				id,
+				url,
+				trigger,
+				...extra
+			});
+		} catch (error) {
+			console.error(`[Melodic] A subscriber to router.events threw on '${type}':`, error);
+		}
 		emitDevtools(`nav:${type}`, () => ({
 			id,
 			url,
@@ -4917,10 +5158,28 @@ var RouterService = class RouterService$1 {
 		this._currentMatches = result.matches;
 		this._contextService.setMatchResult(result);
 	}
-	commit(result) {
+	commit(result, failed = false) {
+		this.settlePosition(failed);
 		this.setCurrentMatches(result);
 		this.publishRouteState(result);
 		this._committedRoute.set(result);
+	}
+	settlePosition(failed) {
+		this._committedIndex = this._historyIndex;
+		this._currentHash = window.location.hash;
+		this._uncommittedPopState = null;
+		this._commitFailed = failed;
+	}
+	claimNavigation(isRedirect = false) {
+		if (!isRedirect) this._navigationAbort?.abort(new DOMException("Navigation superseded", "AbortError"));
+		this._navigationAbort = new AbortController();
+		return {
+			navId: ++this._navigationId,
+			signal: this._navigationAbort.signal
+		};
+	}
+	releaseNavigation(navId) {
+		if (this._navigationId === navId) this._navigationAbort = null;
 	}
 	publishRouteState(result) {
 		this._params.set({ ...result.params });
@@ -4928,7 +5187,14 @@ var RouterService = class RouterService$1 {
 		this._resolvedData.set(this._contextService.getMergedResolvedData());
 	}
 	async initialNavigation() {
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation();
+		try {
+			return await this.runInitialNavigation(navId, signal$1);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
+	async runInitialNavigation(navId, signal$1) {
 		this._pendingTarget = null;
 		const currentUrl = `${window.location.pathname}${window.location.search}`;
 		this.emit("start", navId, currentUrl, "initial");
@@ -4968,7 +5234,7 @@ var RouterService = class RouterService$1 {
 				matches: [],
 				params: {},
 				isExactMatch: false
-			});
+			}, true);
 			this.emit("error", navId, currentUrl, "initial", { error: resolved.error });
 			return {
 				success: false,
@@ -4976,7 +5242,7 @@ var RouterService = class RouterService$1 {
 			};
 		}
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, currentUrl, "initial");
 				return {
@@ -4998,7 +5264,7 @@ var RouterService = class RouterService$1 {
 					error: "Navigation blocked by guard"
 				};
 			}
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, currentUrl, "initial");
 				return {
@@ -5011,7 +5277,7 @@ var RouterService = class RouterService$1 {
 					matches: [],
 					params: {},
 					isExactMatch: false
-				});
+				}, true);
 				const error = resolverResult.error ?? "Navigation blocked by resolver";
 				this.emit("error", navId, currentUrl, "initial", { error });
 				return {
@@ -5043,11 +5309,11 @@ var RouterService = class RouterService$1 {
 				error
 			};
 		}
-		path = local;
+		path = this.resolveRelativeToCurrent(local);
 		const fullPath = appendQueryParams(path, queryParams);
 		const chain = redirect ? redirect.chain : [];
 		const skipDeactivation = skipGuards || (redirect?.skipDeactivation ?? false);
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation(redirect !== null);
 		const { pathname, search, hash } = this.parseUrl(fullPath);
 		this._pendingTarget = {
 			pathname,
@@ -5058,7 +5324,9 @@ var RouterService = class RouterService$1 {
 			const error = `Redirect limit (${MAX_REDIRECTS}) exceeded: ${[...chain, fullPath].join(" → ")}`;
 			console.error(`[Melodic] ${error}`);
 			this._pendingTarget = null;
+			this.releaseNavigation(navId);
 			this.emit("error", navId, fullPath, "imperative", { error });
+			this.restoreCommittedEntry();
 			return {
 				success: false,
 				error
@@ -5076,11 +5344,15 @@ var RouterService = class RouterService$1 {
 			scrollToTop,
 			skipResolvers
 		});
+		let committed = false;
 		try {
-			const targetUrl = `${pathname}${search}`;
-			if (onSameUrlNavigation === "ignore" && targetUrl === this._currentPath && this._committedRoute() !== null) {
+			const targetUrl = this.toLocationForm(`${pathname}${search}`);
+			const isCurrentUrl = targetUrl === this._currentPath && targetUrl === `${window.location.pathname}${window.location.search}` && this._committedRoute() !== null;
+			if (onSameUrlNavigation === "ignore" && isCurrentUrl && !this._commitFailed) {
 				if (hash) {
+					this.rememberScrollPosition();
 					this.pushOrReplace(replace, data, fullPath);
+					this._committedIndex = this._historyIndex;
 					this.scrollToHash(hash.slice(1));
 				} else if (scrollToTop) window.scrollTo(0, 0);
 				this.emit("end", navId, fullPath, "imperative", { result: this._committedRoute() ?? void 0 });
@@ -5090,7 +5362,7 @@ var RouterService = class RouterService$1 {
 				};
 			}
 			if (!skipDeactivation && this._currentMatches.length > 0) {
-				const deactivateResult = await this.runDeactivationGuards(fullPath);
+				const deactivateResult = await this.runDeactivationGuards(fullPath, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (deactivateResult !== true) {
 					if (typeof deactivateResult === "string") {
@@ -5101,6 +5373,7 @@ var RouterService = class RouterService$1 {
 						});
 					}
 					this.emit("blocked", navId, fullPath, "imperative", { error: "Navigation blocked by guard" });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error: "Navigation blocked by guard"
@@ -5123,13 +5396,14 @@ var RouterService = class RouterService$1 {
 			}
 			if (resolved.error) {
 				this.emit("error", navId, fullPath, "imperative", { error: resolved.error });
+				this.restoreCommittedEntry();
 				return {
 					success: false,
 					error: resolved.error
 				};
 			}
 			if (!skipGuards && matchResult.matches.length > 0) {
-				const guardResult = await this.runGuards(matchResult);
+				const guardResult = await this.runGuards(matchResult, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (guardResult !== true) {
 					if (typeof guardResult === "string") {
@@ -5140,6 +5414,7 @@ var RouterService = class RouterService$1 {
 						});
 					}
 					this.emit("blocked", navId, fullPath, "imperative", { error: "Navigation blocked by guard" });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error: "Navigation blocked by guard"
@@ -5147,21 +5422,34 @@ var RouterService = class RouterService$1 {
 				}
 			}
 			if (!skipResolvers && matchResult.matches.length > 0) {
-				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (!resolverResult.success) {
 					const error = resolverResult.error ?? "Navigation blocked by resolver";
 					this.emit("error", navId, fullPath, "imperative", { error });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error
 					};
 				}
 			}
+			const previousMatch = this._contextService.getCurrentMatchResult();
 			this.setCurrentMatches(matchResult);
 			this.rememberScrollPosition();
-			this.pushOrReplace(replace, data, fullPath);
+			try {
+				this.pushOrReplace(replace || this._commitFailed && isCurrentUrl, data, fullPath);
+			} catch (error) {
+				this.setCurrentMatches(previousMatch ?? {
+					matches: [],
+					params: {},
+					isExactMatch: false
+				});
+				throw error;
+			}
 			this._currentPath = targetUrl;
+			this.settlePosition(false);
+			committed = true;
 			this.publishRouteState(matchResult);
 			this._committedRoute.set(matchResult);
 			if (hash) this.scrollToHash(hash.slice(1));
@@ -5171,9 +5459,55 @@ var RouterService = class RouterService$1 {
 				success: true,
 				url: fullPath
 			};
+		} catch (error) {
+			console.error(`[Melodic] Navigation to '${fullPath}' failed:`, error);
+			if (committed) {
+				this.emit("end", navId, fullPath, "imperative", { result: this._committedRoute() ?? void 0 });
+				return {
+					success: true,
+					url: fullPath
+				};
+			}
+			const message = error instanceof Error ? error.message : String(error);
+			this.emit("error", navId, fullPath, "imperative", { error: message });
+			if (this._navigationId === navId) this.restoreCommittedEntry();
+			return {
+				success: false,
+				error: message
+			};
 		} finally {
+			this.releaseNavigation(navId);
 			if (this._navigationId === navId) this._pendingTarget = null;
 		}
+	}
+	resolveRelativeToCurrent(path) {
+		if (path === "") return "/";
+		if (path.startsWith("?")) return `${window.location.pathname}${path}`;
+		return path.startsWith("#") ? `${window.location.pathname}${window.location.search}${path}` : path;
+	}
+	toLocationForm(path) {
+		try {
+			const url = new URL(path, window.location.href);
+			return `${url.pathname}${url.search}`;
+		} catch {
+			return path;
+		}
+	}
+	restoreCommittedEntry() {
+		const moved = this._uncommittedPopState;
+		if (!moved) return;
+		this._uncommittedPopState = null;
+		if (moved.targetIndex === null) {
+			history.replaceState(moved.state, "", this._currentPath);
+			return;
+		}
+		const delta = this._committedIndex - moved.targetIndex;
+		if (delta === 0) {
+			history.replaceState(moved.state, "", this._currentPath);
+			return;
+		}
+		this._correctingTo = this._committedIndex;
+		history.go(delta);
 	}
 	async navigateByName(name, params = {}, options = {}) {
 		const path = buildPathFromRoute(this._routes, name, params);
@@ -5198,7 +5532,7 @@ var RouterService = class RouterService$1 {
 	go(delta) {
 		history.go(delta);
 	}
-	async runDeactivationGuards(targetPath) {
+	async runDeactivationGuards(targetPath, signal$1) {
 		for (const match of this._currentMatches) {
 			const guards = match.route.canDeactivate ?? [];
 			for (const guard of guards) {
@@ -5206,20 +5540,22 @@ var RouterService = class RouterService$1 {
 					matches: this._currentMatches,
 					params: this._contextService.getCurrentParams(),
 					isExactMatch: true
-				});
+				}, signal$1);
 				context.targetPath = targetPath;
 				const result = await this.executeGuard(guard, "canDeactivate", context);
+				if (signal$1?.aborted) return false;
 				if (result !== true) return result;
 			}
 		}
 		return true;
 	}
-	async runGuards(matchResult) {
+	async runGuards(matchResult, signal$1) {
 		for (const match of matchResult.matches) {
 			const guards = match.route.canActivate ?? [];
 			for (const guard of guards) {
-				const context = this.createGuardContext(match, matchResult);
+				const context = this.createGuardContext(match, matchResult, signal$1);
 				const result = await this.executeGuard(guard, "canActivate", context);
+				if (signal$1?.aborted) return false;
 				if (result !== true) return result;
 			}
 		}
@@ -5232,28 +5568,30 @@ var RouterService = class RouterService$1 {
 			const result = fn.call(guard, context);
 			return result instanceof Promise ? await result : result;
 		} catch (error) {
+			if (context.signal?.aborted) return false;
 			console.error(`[Melodic] ${method} guard for '${context.targetPath}' threw; treating as blocked:`, error);
 			return false;
 		}
 	}
-	createGuardContext(match, matchResult) {
+	createGuardContext(match, matchResult, signal$1) {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
 			params: matchResult.params,
 			queryParams: this.targetQueryParams(),
 			targetPath: this.targetPathname(),
-			currentPath: window.location.pathname,
-			data: match.route.data
+			currentPath: this._uncommittedPopState ? this.parseUrl(this._currentPath).pathname : window.location.pathname,
+			data: match.route.data,
+			signal: signal$1
 		};
 	}
-	async runResolvers(matchResult, isCurrent = () => true) {
+	async runResolvers(matchResult, isCurrent = () => true, signal$1) {
 		const collected = [];
 		for (let depth = 0; depth < matchResult.matches.length; depth++) {
 			const match = matchResult.matches[depth];
 			const resolvers = match.route.resolve;
 			if (!resolvers) continue;
-			const context = this.createResolverContext(match, matchResult);
+			const context = this.createResolverContext(match, matchResult, signal$1);
 			const entries = Object.entries(resolvers);
 			const settled = await Promise.all(entries.map(async ([key, resolver]) => {
 				try {
@@ -5268,6 +5606,10 @@ var RouterService = class RouterService$1 {
 					};
 				}
 			}));
+			if (!isCurrent()) return {
+				success: false,
+				error: "Navigation superseded"
+			};
 			const failure = settled.find((entry) => "error" in entry);
 			if (failure && "error" in failure) {
 				const error = failure.error;
@@ -5293,32 +5635,47 @@ var RouterService = class RouterService$1 {
 		return { success: true };
 	}
 	async handlePopState(event) {
-		if (this._ignorePopStates > 0) {
-			this._ignorePopStates--;
-			this._historyIndex = this.readHistoryIndex(event.state) ?? this._historyIndex;
-			return;
+		if (this._correctingTo !== null) {
+			const expected = this._correctingTo;
+			const arrived = this.readHistoryIndex(event.state) ?? expected;
+			this._correctingTo = null;
+			if (arrived === expected) {
+				this._historyIndex = expected;
+				return;
+			}
 		}
 		const targetPath = `${window.location.pathname}${window.location.search}`;
-		const previousPath = this._currentPath;
-		const previousIndex = this._historyIndex;
 		const targetIndex = this.readHistoryIndex(event.state);
-		this.rememberScrollPosition(previousIndex);
-		if (targetPath === previousPath && this._committedRoute() !== null) {
-			this._historyIndex = targetIndex ?? this._historyIndex;
+		this.rememberScrollPosition();
+		if (targetPath === this._currentPath && this._committedRoute() !== null && !this._commitFailed) {
+			if (this._uncommittedPopState) {
+				const { navId: navId$1 } = this.claimNavigation();
+				this.releaseNavigation(navId$1);
+				this._pendingTarget = null;
+			}
+			if (targetIndex !== null) this._historyIndex = targetIndex;
+			else this.adoptNativeEntry();
+			this.settlePosition(false);
 			if (window.location.hash) this.scrollToHash(window.location.hash.slice(1));
 			else this.restoreScrollPosition(this._historyIndex);
 			return;
 		}
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation();
+		this._historyIndex = targetIndex ?? this._historyIndex;
+		this._uncommittedPopState = {
+			targetIndex,
+			state: event.state
+		};
 		this._pendingTarget = null;
 		this.emit("start", navId, targetPath, "popstate");
-		const revert = () => {
-			if (targetIndex !== null) {
-				this._ignorePopStates++;
-				history.go(previousIndex - targetIndex);
-			} else history.replaceState(event.state, "", previousPath);
-		};
-		const deactivateResult = await this.runDeactivationGuards(targetPath);
+		try {
+			await this.runPopStateNavigation(event, navId, signal$1, targetPath);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
+	async runPopStateNavigation(event, navId, signal$1, targetPath) {
+		const deactivateResult = await this.runDeactivationGuards(targetPath, signal$1);
 		if (this._navigationId !== navId) {
 			this.emit("superseded", navId, targetPath, "popstate");
 			return;
@@ -5326,18 +5683,16 @@ var RouterService = class RouterService$1 {
 		if (deactivateResult !== true) {
 			if (typeof deactivateResult === "string") {
 				this.emit("redirect", navId, targetPath, "popstate", { redirectTo: deactivateResult });
-				this._historyIndex = targetIndex ?? this._historyIndex;
 				await this.navigateInternal(deactivateResult, { replace: true }, {
 					chain: [targetPath],
 					skipDeactivation: true
 				});
 			} else {
 				this.emit("blocked", navId, targetPath, "popstate", { error: "Navigation blocked by guard" });
-				revert();
+				this.restoreCommittedEntry();
 			}
 			return;
 		}
-		this._historyIndex = targetIndex ?? this._historyIndex;
 		const resolved = await this.resolveMatch(window.location.pathname, () => this._navigationId === navId);
 		if (resolved.superseded || this._navigationId !== navId) {
 			this.emit("superseded", navId, targetPath, "popstate");
@@ -5359,12 +5714,12 @@ var RouterService = class RouterService$1 {
 				matches: [],
 				params: {},
 				isExactMatch: false
-			});
+			}, true);
 			this.emit("error", navId, targetPath, "popstate", { error: resolved.error });
 			return;
 		}
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, targetPath, "popstate");
 				return;
@@ -5378,12 +5733,11 @@ var RouterService = class RouterService$1 {
 					});
 				} else {
 					this.emit("blocked", navId, targetPath, "popstate", { error: "Navigation blocked by guard" });
-					this._historyIndex = previousIndex;
-					revert();
+					this.restoreCommittedEntry();
 				}
 				return;
 			}
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, targetPath, "popstate");
 				return;
@@ -5394,7 +5748,7 @@ var RouterService = class RouterService$1 {
 					matches: [],
 					params: {},
 					isExactMatch: false
-				});
+				}, true);
 				this.emit("error", navId, targetPath, "popstate", { error: resolverResult.error ?? "Navigation blocked by resolver" });
 				return;
 			}
@@ -5413,9 +5767,20 @@ var RouterService = class RouterService$1 {
 		if (replace) history.replaceState(state, "", fullPath);
 		else {
 			history.pushState(state, "", fullPath);
-			for (const key of [...this._scrollPositions.keys()]) if (key >= index) this._scrollPositions.delete(key);
+			this.forgetScrollPositionsFrom(index);
 		}
 		this._historyIndex = index;
+		this._currentHash = window.location.hash;
+	}
+	adoptNativeEntry() {
+		if (window.location.hash !== this._currentHash) {
+			this._historyIndex++;
+			this.forgetScrollPositionsFrom(this._historyIndex);
+		}
+		this.ensureHistoryStamp();
+	}
+	forgetScrollPositionsFrom(index) {
+		for (const key of [...this._scrollPositions.keys()]) if (key >= index) this._scrollPositions.delete(key);
 	}
 	stampHistoryIndex(data, index) {
 		if (data === null || data === void 0) return { [HISTORY_INDEX_KEY]: index };
@@ -5481,13 +5846,14 @@ var RouterService = class RouterService$1 {
 		const result = resolver.resolve(context);
 		return result instanceof Promise ? await result : result;
 	}
-	createResolverContext(match, matchResult) {
+	createResolverContext(match, matchResult, signal$1) {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
 			params: matchResult.params,
 			queryParams: this.targetQueryParams(),
-			targetPath: this.targetPathname()
+			targetPath: this.targetPathname(),
+			signal: signal$1
 		};
 	}
 };
@@ -5527,13 +5893,7 @@ var RouterLinkCore = class {
 	}
 	buildFullPath() {
 		const href = this._options.href ?? "";
-		let path = toRootRelative(href) ?? href;
-		const queryParams = this._options.queryParams;
-		if (queryParams && Object.keys(queryParams).length > 0) {
-			const params = new URLSearchParams(queryParams);
-			path = `${path}${path.includes("?") ? "&" : "?"}${params.toString()}`;
-		}
-		return path;
+		return appendQueryParams(toRootRelative(href) ?? href, this._options.queryParams);
 	}
 	isExternal() {
 		return toRootRelative(this._options.href ?? "") === null;
@@ -5638,11 +5998,28 @@ function provideRouter(routes, options = {}) {
 		});
 	};
 }
+var svgKeys = /* @__PURE__ */ new WeakMap();
+var SvgResult = class extends TemplateResult {
+	get templateKey() {
+		let key = svgKeys.get(this.strings);
+		if (key === void 0) {
+			key = `svg:${super.templateKey}`;
+			svgKeys.set(this.strings, key);
+		}
+		return key;
+	}
+	get isSvg() {
+		return true;
+	}
+};
 function html(strings, ...values) {
 	return new TemplateResult(strings, values);
 }
 function css(strings, ...values) {
 	return new CssResult(strings, values);
+}
+function svg(strings, ...values) {
+	return new SvgResult(strings, values);
 }
 var _ref$1;
 var OUTLET_REGISTER_EVENT = "melodic:outlet-register";
@@ -5802,7 +6179,14 @@ var RouterOutletComponent = class RouterOutletComponent$1 {
 		} else await this.render404();
 	}
 	async renderFromContext() {
-		if (!this._context || this.routes.length === 0) return;
+		if (!this._context) return;
+		if (this.routes.length === 0) {
+			this._renderGeneration++;
+			this.clearCurrentElement();
+			this._currentComponent = null;
+			this._currentSignature = null;
+			return;
+		}
 		const match = this._context.matches?.[this._depth];
 		if (match) {
 			this._context = {
@@ -6035,6 +6419,13 @@ function getSelectorCacheKey(selectFn) {
 	}
 	return key;
 }
+function runEffect(effect$1, action) {
+	try {
+		return Promise.resolve(effect$1.effect(action));
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
 function getComponentCachedSelect(consumer, fullKey, create) {
 	const cache = consumer.getSelectCache();
 	const cached$1 = cache.get(fullKey);
@@ -6070,6 +6461,9 @@ var ComponentStateBaseService = class extends EffectsBase {
 		return computed(() => selectFn(this._state()));
 	}
 	dispatch(action) {
+		untracked(() => this.runDispatch(action));
+	}
+	runDispatch(action) {
 		if (this._debug) {
 			console.log(`[ComponentState] Action: ${action.type}`);
 			console.log(`[ComponentState] Payload:`, action.payload);
@@ -6090,7 +6484,7 @@ var ComponentStateBaseService = class extends EffectsBase {
 	}
 	executeEffects(action) {
 		this.getEffects().filter((effect$1) => effect$1.actions.some((a) => a().type === action.type)).forEach((effect$1) => {
-			effect$1.effect(action).then((newAction) => {
+			runEffect(effect$1, action).then((newAction) => {
 				if (newAction === void 0) return;
 				(Array.isArray(newAction) ? newAction : [newAction]).forEach((na) => this.dispatch(na));
 			}).catch((error) => {
@@ -6118,6 +6512,9 @@ var SignalStoreService = class SignalStoreService$1 {
 		return untracked(() => this._state[key]());
 	}
 	dispatch(x, y) {
+		untracked(() => this.runDispatch(x, y));
+	}
+	runDispatch(x, y) {
 		const key = typeof x === "string" ? x : void 0;
 		const action = typeof x === "string" ? y : x;
 		if (this._debug) {
@@ -6166,7 +6563,7 @@ var SignalStoreService = class SignalStoreService$1 {
 	}
 	runEffects(actionEffects, action) {
 		actionEffects.forEach((effect$1) => {
-			effect$1.effect(action).then((newAction) => {
+			runEffect(effect$1, action).then((newAction) => {
 				if (newAction === void 0) return;
 				(Array.isArray(newAction) ? newAction : [newAction]).forEach((na) => {
 					this.dispatch(na);
@@ -6298,16 +6695,11 @@ function updateList$1(newItems, keyFn, template, state) {
 		removeAllItems(state);
 		return;
 	}
-	const oldItemsByKey = /* @__PURE__ */ new Map();
-	const oldIndexByKey = /* @__PURE__ */ new Map();
+	const oldIndexesByKey = /* @__PURE__ */ new Map();
 	for (let i$1 = 0; i$1 < oldItems.length; i$1++) {
-		const oldItem = oldItems[i$1];
-		const bucket = oldItemsByKey.get(oldItem.key);
-		if (bucket) bucket.push(oldItem);
-		else {
-			oldItemsByKey.set(oldItem.key, [oldItem]);
-			oldIndexByKey.set(oldItem.key, i$1);
-		}
+		const bucket = oldIndexesByKey.get(oldItems[i$1].key);
+		if (bucket) bucket.push(i$1);
+		else oldIndexesByKey.set(oldItems[i$1].key, [i$1]);
 	}
 	const newEntries = [];
 	let reused = 0;
@@ -6315,14 +6707,15 @@ function updateList$1(newItems, keyFn, template, state) {
 		for (let i$1 = 0; i$1 < newItems.length; i$1++) {
 			const item = newItems[i$1];
 			const key = newKeys[i$1];
-			const bucket = oldItemsByKey.get(key);
+			const bucket = oldIndexesByKey.get(key);
 			if (bucket && bucket.length > 0) {
-				const oldItem = bucket.shift();
-				if (bucket.length === 0) oldItemsByKey.delete(key);
+				const oldIndex = bucket.shift();
+				const oldItem = oldItems[oldIndex];
+				if (bucket.length === 0) oldIndexesByKey.delete(key);
 				renderDetachedItem(template(item, i$1), oldItem.container, oldItem.start, oldItem.end);
 				newEntries.push({
 					item: oldItem,
-					oldIndex: oldIndexByKey.get(key) ?? -1,
+					oldIndex,
 					isNew: false
 				});
 				reused++;
@@ -6340,7 +6733,7 @@ function updateList$1(newItems, keyFn, template, state) {
 		throw error;
 	}
 	if (reused === 0 && oldItems.length > 0) removeAllItems(state);
-	else for (const bucket of oldItemsByKey.values()) for (const oldItem of bucket) removeItemRange(oldItem);
+	else for (const bucket of oldIndexesByKey.values()) for (const oldIndex of bucket) removeItemRange(oldItems[oldIndex]);
 	const lisPositions = reused > 0 ? getLisPositions(newEntries) : null;
 	const parent = state.startMarker.parentNode;
 	let nextSibling = state.endMarker;
@@ -7380,10 +7773,17 @@ function getBasePlacement(reference, floating, placement) {
 		y
 	};
 }
+function getFloatingRect(floating) {
+	const rect = floating.getBoundingClientRect();
+	const { offsetWidth, offsetHeight } = floating;
+	const width = offsetWidth > 0 && Math.abs(offsetWidth - rect.width) >= 1 ? offsetWidth : rect.width;
+	const height = offsetHeight > 0 && Math.abs(offsetHeight - rect.height) >= 1 ? offsetHeight : rect.height;
+	return width === rect.width && height === rect.height ? rect : new DOMRect(rect.x, rect.y, width, height);
+}
 function computePosition(reference, floating, config = {}) {
 	const { placement = "bottom", middleware = [] } = config;
 	const referenceRect = reference.getBoundingClientRect();
-	const floatingRect = floating.getBoundingClientRect();
+	const floatingRect = getFloatingRect(floating);
 	const { x, y } = getBasePlacement(referenceRect, floatingRect, placement);
 	let state = {
 		x,
@@ -7436,6 +7836,11 @@ function getScrollAncestors(element) {
 	const ancestors = [];
 	let node = element;
 	while (node) {
+		const slot = node instanceof Element ? node.assignedSlot ?? null : null;
+		if (slot) {
+			node = slot;
+			continue;
+		}
 		const parent = node.parentNode;
 		if (parent instanceof ShadowRoot) {
 			node = parent.host;
@@ -7676,8 +8081,15 @@ var FOCUSABLE_SELECTOR = [
 	"[contenteditable]",
 	"[tabindex]:not([tabindex=\"-1\"])"
 ].join(", ");
+function isRendered(element) {
+	if (element.offsetParent !== null || element.style.position === "fixed") return true;
+	return element.getClientRects().length > 0;
+}
+function isTabbable(element) {
+	return !(Number.parseInt(element.getAttribute("tabindex") ?? "", 10) < 0);
+}
 function isVisiblyFocusable(element) {
-	if (element.offsetParent === null && element.style.position !== "fixed") return false;
+	if (!isRendered(element)) return false;
 	return getComputedStyle(element).visibility !== "hidden";
 }
 function collectDeep(root, out) {
@@ -7696,12 +8108,10 @@ function visitDeep(element, out) {
 	collectDeep(element.shadowRoot ?? element, out);
 }
 function getFocusableElements(container, options = {}) {
-	if (options.deep) {
-		const focusables = [];
-		collectDeep(container.shadowRoot ?? container, focusables);
-		return focusables;
-	}
-	return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isVisiblyFocusable);
+	let focusables = [];
+	if (options.deep) collectDeep(container.shadowRoot ?? container, focusables);
+	else focusables = Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isVisiblyFocusable);
+	return options.tabbable ? focusables.filter(isTabbable) : focusables;
 }
 function getFirstFocusable(container) {
 	return getFocusableElements(container)[0] ?? null;
@@ -7740,7 +8150,10 @@ function isDeepFocusWithin(container) {
 	return false;
 }
 function collectFocusables(container) {
-	return getFocusableElements(container, { deep: true });
+	return getFocusableElements(container, {
+		deep: true,
+		tabbable: true
+	});
 }
 function createFocusTrap(container, options = {}) {
 	const { initialFocus = null, returnFocus = null, autoFocus = true } = options;
@@ -8140,7 +8553,8 @@ var VirtualScroller = class {
 		const viewportHeight = this._viewport.clientHeight;
 		const scrollTop = this._viewport.scrollTop;
 		const rowH = rowHeight();
-		onUpdate(Math.max(0, Math.floor(scrollTop / rowH) - buffer), Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowH) + buffer));
+		const lastStart = Math.max(0, count - Math.ceil(viewportHeight / rowH) - buffer);
+		onUpdate(Math.min(lastStart, Math.max(0, Math.floor(scrollTop / rowH) - buffer)), Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowH) + buffer));
 	}
 };
 const newID = () => {
@@ -8234,6 +8648,15 @@ function positionOverlayArrow(arrowEl, placement, arrowData) {
 var ToggleDismissGuard = class {
 	constructor() {
 		this._justDismissed = false;
+		this._openAtPress = false;
+	}
+	pressed(isOpen) {
+		this._openAtPress = isOpen;
+	}
+	shouldSkipClick(event, isOpen) {
+		const skip = this._openAtPress && !isOpen && event.detail !== 0;
+		this._openAtPress = false;
+		return skip;
 	}
 	dismissed() {
 		this._justDismissed = true;
@@ -8247,6 +8670,39 @@ var ToggleDismissGuard = class {
 			return true;
 		}
 		return false;
+	}
+};
+function isPopoverOpen(popoverEl, fallback) {
+	if (typeof ToggleEvent === "undefined") return fallback;
+	return popoverEl.matches(":popover-open");
+}
+var BackdropPress = class {
+	constructor() {
+		this._dialogEl = null;
+		this._touchedContent = false;
+		this.handlePointerDown = (event) => {
+			this._touchedContent = event.target !== this._dialogEl;
+		};
+		this.handlePointerUp = (event) => {
+			if (event.target !== this._dialogEl) this._touchedContent = true;
+		};
+	}
+	attach(dialogEl) {
+		this.detach();
+		this._dialogEl = dialogEl;
+		dialogEl.addEventListener("pointerdown", this.handlePointerDown);
+		dialogEl.addEventListener("pointerup", this.handlePointerUp);
+	}
+	detach() {
+		this._dialogEl?.removeEventListener("pointerdown", this.handlePointerDown);
+		this._dialogEl?.removeEventListener("pointerup", this.handlePointerUp);
+		this._dialogEl = null;
+		this._touchedContent = false;
+	}
+	isBackdropClick(event) {
+		const touchedContent = this._touchedContent;
+		this._touchedContent = false;
+		return event.target === this._dialogEl && !touchedContent;
 	}
 };
 function tooltipTemplate(c) {
@@ -8350,7 +8806,7 @@ const tooltipStyles = () => css`
 
 	.ml-tooltip__content--visible {
 		opacity: 1;
-		transform: scale(1);
+		transform: none;
 	}
 
 	.ml-tooltip__arrow {
@@ -8377,6 +8833,29 @@ const tooltipStyles = () => css`
 		left: -4px;
 	}
 `;
+var TriggerDescription = class {
+	constructor() {
+		this._target = null;
+		this._text = null;
+	}
+	apply(trigger, content) {
+		const target = getFocusableControl(trigger);
+		if (this._target !== target) this.clear();
+		const current = target.getAttribute("aria-description");
+		if (trigger.hasAttribute("aria-describedby") || target.hasAttribute("aria-describedby") || current !== null && current !== this._text) {
+			this.clear();
+			return;
+		}
+		setCrossRootDescription(target, content ? [content] : []);
+		this._target = target;
+		this._text = target.getAttribute("aria-description");
+	}
+	clear() {
+		if (this._target && this._text !== null && this._target.getAttribute("aria-description") === this._text) clearCrossRootDescription(this._target);
+		this._target = null;
+		this._text = null;
+	}
+};
 var TooltipComponent = class TooltipComponent$1 {
 	constructor() {
 		this.content = "";
@@ -8387,6 +8866,7 @@ var TooltipComponent = class TooltipComponent$1 {
 		this.tooltipID = newID();
 		this._showTimeout = null;
 		this._hideTimeout = null;
+		this._description = new TriggerDescription();
 		this._positioner = new OverlayPositioner(() => ({
 			placement: this.placement,
 			offset: 8,
@@ -8394,58 +8874,58 @@ var TooltipComponent = class TooltipComponent$1 {
 			placementAttribute: true
 		}));
 		this.show = () => {
-			if (this._hideTimeout) {
-				clearTimeout(this._hideTimeout);
-				this._hideTimeout = null;
-			}
+			this.clearTimers();
+			this.syncTriggerAria();
+			if (this.isVisible) return;
 			this._showTimeout = window.setTimeout(() => {
+				this._showTimeout = null;
 				this.isVisible = true;
 				this.startPositioning();
 				document.addEventListener("keydown", this.handleDocumentKeydown, true);
 			}, this.delay);
 		};
 		this.hide = () => {
-			if (this._showTimeout) {
-				clearTimeout(this._showTimeout);
-				this._showTimeout = null;
-			}
+			this.clearTimers();
 			this._hideTimeout = window.setTimeout(() => {
+				this._hideTimeout = null;
 				this.dismiss();
 			}, 100);
 		};
 		this.handleDocumentKeydown = (event) => {
 			if (event.key !== "Escape") return;
-			if (this._showTimeout) {
-				clearTimeout(this._showTimeout);
-				this._showTimeout = null;
-			}
-			if (this._hideTimeout) {
-				clearTimeout(this._hideTimeout);
-				this._hideTimeout = null;
-			}
+			this.clearTimers();
 			this.dismiss();
 		};
 		this.syncTriggerAria = () => {
 			const root = this.elementRef.shadowRoot;
 			const trigger = ((root?.querySelector(".ml-tooltip__trigger slot"))?.assignedElements() ?? [])[0];
 			const content = root?.querySelector(".ml-tooltip__content");
-			if (!trigger || trigger.hasAttribute("aria-describedby")) return;
-			setCrossRootDescription(trigger, content ? [content] : []);
+			if (trigger) this._description.apply(trigger, content);
+			else this._description.clear();
 		};
 	}
-	onCreate() {
+	onConnect() {
 		this.elementRef.shadowRoot?.addEventListener("slotchange", this.syncTriggerAria);
 		this.syncTriggerAria();
 	}
 	onRender() {
 		this.syncTriggerAria();
 	}
-	onDestroy() {
-		if (this._showTimeout) clearTimeout(this._showTimeout);
-		if (this._hideTimeout) clearTimeout(this._hideTimeout);
-		this.stopPositioning();
-		document.removeEventListener("keydown", this.handleDocumentKeydown, true);
+	onDisconnect() {
+		this.clearTimers();
+		this.dismiss();
 		this.elementRef.shadowRoot?.removeEventListener("slotchange", this.syncTriggerAria);
+		this._description.clear();
+	}
+	clearTimers() {
+		if (this._showTimeout) {
+			clearTimeout(this._showTimeout);
+			this._showTimeout = null;
+		}
+		if (this._hideTimeout) {
+			clearTimeout(this._hideTimeout);
+			this._hideTimeout = null;
+		}
 	}
 	dismiss() {
 		this.isVisible = false;
@@ -8495,6 +8975,7 @@ function createState$1(element) {
 	const component = tooltip.component;
 	const show = () => {
 		ensureInserted(element, tooltip);
+		describe(element, state);
 		component?.show();
 	};
 	const hide = () => {
@@ -8507,45 +8988,27 @@ function createState$1(element) {
 	const state = {
 		tooltip,
 		pendingRemoval: false,
-		ownsDescribedBy: false,
+		description: new TriggerDescription(),
 		show,
 		hide
 	};
-	describeWhenReady(element, tooltip, state);
+	describeAfterRender(element, state);
 	return state;
 }
-function describeWhenReady(element, tooltip, state) {
-	if (element.hasAttribute("aria-describedby")) return;
-	const attach = () => {
-		const content = tooltip.shadowRoot?.querySelector(".ml-tooltip__content");
-		if (!content || state.pendingRemoval) return false;
-		setCrossRootDescription(element, [content]);
-		state.ownsDescribedBy = true;
-		return true;
-	};
-	if (attach()) return;
-	Promise.resolve().then(() => attach()).then((done) => {
-		if (!done) setTimeout(attach, 0);
-	});
+function describe(element, state) {
+	const content = state.tooltip.shadowRoot?.querySelector(".ml-tooltip__content") ?? null;
+	if (content && !state.pendingRemoval) state.description.apply(element, content);
 }
-function redescribeAfterRender(element, state) {
-	if (!state.ownsDescribedBy) return;
-	const refresh = () => {
-		const content = state.tooltip.shadowRoot?.querySelector(".ml-tooltip__content");
-		if (content && !state.pendingRemoval && state.ownsDescribedBy) setCrossRootDescription(element, [content]);
-	};
-	Promise.resolve().then(refresh);
-	setTimeout(refresh, 0);
+function describeAfterRender(element, state) {
+	Promise.resolve().then(() => describe(element, state));
+	setTimeout(() => describe(element, state), 0);
 }
 function destroyState(element, state) {
 	element.removeEventListener("mouseenter", state.show);
 	element.removeEventListener("mouseleave", state.hide);
 	element.removeEventListener("focusin", state.show);
 	element.removeEventListener("focusout", state.hide);
-	if (state.ownsDescribedBy) {
-		state.ownsDescribedBy = false;
-		clearCrossRootDescription(element);
-	}
+	state.description.clear();
 	state.tooltip.anchorEl = null;
 	state.tooltip.remove();
 	if (tooltipStates.get(element) === state) tooltipStates.delete(element);
@@ -8562,7 +9025,7 @@ function tooltipDirective(element, value) {
 	}
 	if (state.tooltip.getAttribute("content") !== content) {
 		state.tooltip.setAttribute("content", content);
-		redescribeAfterRender(element, state);
+		describeAfterRender(element, state);
 	}
 	const resolvedPlacement = placement ?? "top";
 	if (state.tooltip.getAttribute("placement") !== resolvedPlacement) state.tooltip.setAttribute("placement", resolvedPlacement);
@@ -8694,6 +9157,9 @@ SpinnerComponent = __decorate([MelodicComponent({
 	styles: spinnerStyles,
 	attributes: ["size", "label"]
 })], SpinnerComponent);
+function getHostLabel(host) {
+	return host?.getAttribute("aria-label") || void 0;
+}
 function buttonTemplate(c) {
 	const classes = classMap({
 		"ml-button": true,
@@ -8724,6 +9190,7 @@ function buttonTemplate(c) {
 				class=${classes}
 				role="button"
 				@click=${c.handleClick}
+				aria-label=${c.hostLabel}
 				aria-disabled=${c.isDisabled ? "true" : "false"}
 				aria-busy=${c.loading ? "true" : "false"}
 			>
@@ -8736,6 +9203,7 @@ function buttonTemplate(c) {
 			class=${classes}
 			?disabled=${c.isDisabled}
 			@click=${c.handleClick}
+			aria-label=${c.hostLabel}
 			aria-disabled=${c.isDisabled ? "true" : "false"}
 			aria-busy=${c.loading ? "true" : "false"}
 		>
@@ -9026,6 +9494,12 @@ var ButtonComponent = class ButtonComponent$1 {
 		this.download = null;
 		this._internals = null;
 		this._internalsAttached = false;
+		this.blockDisabledClick = (event) => {
+			if (this.isDisabled) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+			}
+		};
 		this.handleClick = (event) => {
 			if (this.isDisabled) {
 				event.preventDefault();
@@ -9042,6 +9516,12 @@ var ButtonComponent = class ButtonComponent$1 {
 				else if (this.type === "reset") this.findForm()?.reset();
 			}
 		};
+	}
+	onInit() {
+		this.elementRef.addEventListener("click", this.blockDisabledClick, true);
+	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
 	}
 	get isDisabled() {
 		return this.disabled || this.loading;
@@ -9097,7 +9577,8 @@ ButtonComponent = __decorate([MelodicComponent({
 		"href",
 		"target",
 		"rel",
-		"download"
+		"download",
+		"aria-label"
 	]
 })], ButtonComponent);
 function buttonGroupTemplate(c) {
@@ -9109,10 +9590,12 @@ function buttonGroupTemplate(c) {
 		"ml-button-group--error": !!c.error
 	})}
 			role="group"
+			aria-label=${c.hostLabel}
+			aria-describedby=${c.error ? "error" : void 0}
 		>
 			<slot @slotchange=${c.handleSlotChange}></slot>
 		</div>
-		${when(!!c.error, () => html`<span class="ml-button-group__error">${c.error}</span>`)}
+		${when(!!c.error, () => html`<span id="error" class="ml-button-group__error">${c.error}</span>`)}
 	`;
 }
 const buttonGroupStyles = () => css`
@@ -9172,8 +9655,12 @@ registerAdapter((el) => el.tagName === "ML-BUTTON-GROUP", {
 	},
 	setValue: (el, value) => {
 		const e = el;
-		if (Array.isArray(value)) e.values = value;
-		else e.value = value !== null && value !== void 0 ? String(value) : "";
+		if (Array.isArray(value)) {
+			e.values = value;
+			return;
+		}
+		if (e.multiple && (value === null || value === void 0 || value === "")) e.values = [];
+		e.value = value !== null && value !== void 0 ? String(value) : "";
 	},
 	setDisabled: (el, disabled) => {
 		el.disabled = disabled;
@@ -9214,14 +9701,17 @@ var ButtonGroupComponent = class ButtonGroupComponent$1 {
 			}
 		};
 	}
-	onCreate() {
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	onConnect() {
 		this.elementRef.addEventListener("ml:item-click", this._handleItemClick);
 		this.syncItems();
 	}
 	onRender() {
 		this.syncItems();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.removeEventListener("ml:item-click", this._handleItemClick);
 	}
 	syncItems() {
@@ -9245,7 +9735,8 @@ ButtonGroupComponent = __decorate([MelodicComponent({
 		"size",
 		"disabled",
 		"multiple",
-		"error"
+		"error",
+		"aria-label"
 	]
 })], ButtonGroupComponent);
 function buttonGroupItemTemplate(c) {
@@ -9254,6 +9745,7 @@ function buttonGroupItemTemplate(c) {
 			type="button"
 			class="ml-button-group-item"
 			?disabled=${c.isDisabled}
+			aria-label=${c.hostLabel}
 			aria-pressed=${c.active ? "true" : "false"}
 			@click=${c.handleClick}
 		>
@@ -9398,6 +9890,9 @@ var ButtonGroupItemComponent = class ButtonGroupItemComponent$1 {
 			}));
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 	get isDisabled() {
 		return this.disabled || this.groupDisabled;
 	}
@@ -9412,7 +9907,8 @@ ButtonGroupItemComponent = __decorate([MelodicComponent({
 		"disabled",
 		"active",
 		"group-disabled",
-		"group-size"
+		"group-size",
+		"aria-label"
 	]
 })], ButtonGroupItemComponent);
 function inputTemplate(c) {
@@ -9706,20 +10202,24 @@ var InputComponent = class InputComponent$1 {
 		this.pattern = "";
 		this.inputmode = "";
 		this.handleInput = (event) => {
-			this.value = event.target.value;
+			const target = event.target;
+			this.value = target.value;
 			this.elementRef.dispatchEvent(new CustomEvent("ml:input", {
 				bubbles: true,
 				composed: true,
 				detail: { value: this.value }
 			}));
+			this.syncWriteBack(target);
 		};
 		this.handleChange = (event) => {
-			this.value = event.target.value;
+			const target = event.target;
+			this.value = target.value;
 			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
 				bubbles: true,
 				composed: true,
 				detail: { value: this.value }
 			}));
+			this.syncWriteBack(target);
 		};
 		this.handleFocus = () => {
 			this.focused = true;
@@ -9738,6 +10238,12 @@ var InputComponent = class InputComponent$1 {
 	}
 	get fieldLabel() {
 		return this.label || this.elementRef?.getAttribute("aria-label") || this.placeholder || "";
+	}
+	syncWriteBack(target) {
+		const value = String(this.value ?? "");
+		if (target.value === value) return;
+		if (this.type === "number" && value !== "" && target.value !== "" && Number(target.value) === Number(value)) return;
+		target.value = value;
 	}
 };
 InputComponent = __decorate([MelodicComponent({
@@ -9763,7 +10269,8 @@ InputComponent = __decorate([MelodicComponent({
 		"max",
 		"step",
 		"pattern",
-		"inputmode"
+		"inputmode",
+		"aria-label"
 	]
 })], InputComponent);
 function textareaTemplate(c) {
@@ -10021,20 +10528,24 @@ var TextareaComponent = class TextareaComponent$1 {
 		this.focused = false;
 		this.name = "";
 		this.handleInput = (event) => {
-			this.value = event.target.value;
+			const target = event.target;
+			this.value = target.value;
 			this.elementRef.dispatchEvent(new CustomEvent("ml:input", {
 				bubbles: true,
 				composed: true,
 				detail: { value: this.value }
 			}));
+			this.syncWriteBack(target);
 		};
 		this.handleChange = (event) => {
-			this.value = event.target.value;
+			const target = event.target;
+			this.value = target.value;
 			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
 				bubbles: true,
 				composed: true,
 				detail: { value: this.value }
 			}));
+			this.syncWriteBack(target);
 		};
 		this.handleFocus = () => {
 			this.focused = true;
@@ -10054,6 +10565,10 @@ var TextareaComponent = class TextareaComponent$1 {
 	get fieldLabel() {
 		return this.label || this.elementRef?.getAttribute("aria-label") || this.placeholder || "";
 	}
+	syncWriteBack(target) {
+		const value = String(this.value ?? "");
+		if (target.value !== value) target.value = value;
+	}
 };
 TextareaComponent = __decorate([MelodicComponent({
 	selector: "ml-textarea",
@@ -10072,7 +10587,8 @@ TextareaComponent = __decorate([MelodicComponent({
 		"readonly",
 		"required",
 		"resize",
-		"name"
+		"name",
+		"aria-label"
 	]
 })], TextareaComponent);
 function checkboxTemplate(c) {
@@ -10095,6 +10611,8 @@ function checkboxTemplate(c) {
 				.checked=${c.checked}
 				.indeterminate=${c.indeterminate}
 				?disabled=${c.disabled}
+				aria-label=${c.label ? void 0 : c.hostLabel}
+				aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
 				aria-invalid=${c.error ? "true" : void 0}
 				@change=${c.handleChange}
 			/>
@@ -10112,7 +10630,7 @@ function checkboxTemplate(c) {
 			</span>
 			${when(!!c.label, () => html`<span class="ml-checkbox__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.error, () => html`<span class="ml-checkbox__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-checkbox__hint">${c.hint}</span>`)}`)}
+		${when(!!c.error, () => html`<span id="error" class="ml-checkbox__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`)}
 	`;
 }
 const checkboxStyles = () => css`
@@ -10335,6 +10853,9 @@ var CheckboxComponent = class CheckboxComponent$1 {
 			}));
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 };
 CheckboxComponent = __decorate([MelodicComponent({
 	selector: "ml-checkbox",
@@ -10349,7 +10870,8 @@ CheckboxComponent = __decorate([MelodicComponent({
 		"indeterminate",
 		"disabled",
 		"name",
-		"value"
+		"value",
+		"aria-label"
 	]
 })], CheckboxComponent);
 function radioTemplate(c) {
@@ -10359,7 +10881,7 @@ function radioTemplate(c) {
 		"ml-radio": true,
 		[`ml-radio--${c.size}`]: true,
 		"ml-radio--checked": c.checked,
-		"ml-radio--disabled": c.disabled
+		"ml-radio--disabled": c.isDisabled
 	})}
 		>
 			<input
@@ -10369,7 +10891,9 @@ function radioTemplate(c) {
 				value="${c.value}"
 				tabindex=${c.tabbable ? "0" : "-1"}
 				.checked=${c.checked}
-				?disabled=${c.disabled}
+				?disabled=${c.isDisabled}
+				aria-label=${c.label ? void 0 : c.hostLabel}
+				aria-describedby=${c.hint ? "hint" : void 0}
 				@change=${c.handleChange}
 			/>
 			<span class="ml-radio__circle">
@@ -10377,7 +10901,7 @@ function radioTemplate(c) {
 			</span>
 			${when(!!c.label, () => html`<span class="ml-radio__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.hint, () => html`<span class="ml-radio__hint">${c.hint}</span>`)}
+		${when(!!c.hint, () => html`<span id="hint" class="ml-radio__hint">${c.hint}</span>`)}
 	`;
 }
 const radioStyles = () => css`
@@ -10563,6 +11087,7 @@ var RadioComponent = class RadioComponent$1 {
 		this.size = "md";
 		this.checked = false;
 		this.disabled = false;
+		this.groupDisabled = false;
 		this.tabbable = true;
 		this.handleChange = () => {
 			this.checked = true;
@@ -10576,6 +11101,12 @@ var RadioComponent = class RadioComponent$1 {
 			}));
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	get isDisabled() {
+		return this.disabled || this.groupDisabled;
+	}
 };
 RadioComponent = __decorate([MelodicComponent({
 	selector: "ml-radio",
@@ -10588,7 +11119,8 @@ RadioComponent = __decorate([MelodicComponent({
 		"hint",
 		"size",
 		"checked",
-		"disabled"
+		"disabled",
+		"aria-label"
 	]
 })], RadioComponent);
 function radioGroupTemplate(c) {
@@ -10602,6 +11134,10 @@ function radioGroupTemplate(c) {
 	})}
 			role="radiogroup"
 			aria-labelledby=${c.label ? "legend" : void 0}
+			aria-label=${c.label ? void 0 : c.hostLabel}
+			aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+			aria-invalid=${c.error ? "true" : void 0}
+			aria-required=${c.required ? "true" : void 0}
 		>
 			${when(!!c.label, () => html`
 					<legend id="legend" class="ml-radio-group__legend">
@@ -10611,10 +11147,10 @@ function radioGroupTemplate(c) {
 				`)}
 
 			<div class="ml-radio-group__options">
-				<slot></slot>
+				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span class="ml-radio-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-radio-group__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" class="ml-radio-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`)}
 		</fieldset>
 	`;
 }
@@ -10699,8 +11235,12 @@ var RadioGroupComponent = class RadioGroupComponent$1 {
 		this.orientation = "vertical";
 		this.disabled = false;
 		this.required = false;
+		this._knownRadios = /* @__PURE__ */ new WeakSet();
+		this.handleSlotChange = () => {
+			this.updateChildRadios();
+		};
 		this.handleChildChange = (event) => {
-			if (event.target === this.elementRef) return;
+			if (event.target?.tagName !== "ML-RADIO") return;
 			event.stopImmediatePropagation();
 			this.value = event.detail.value;
 			this.updateChildRadios();
@@ -10716,10 +11256,11 @@ var RadioGroupComponent = class RadioGroupComponent$1 {
 			if (event.key === "ArrowRight" || event.key === "ArrowDown") direction = 1;
 			else if (event.key === "ArrowLeft" || event.key === "ArrowUp") direction = -1;
 			else return;
+			const originRadio = event.composedPath().find((node) => node.tagName === "ML-RADIO") ?? null;
+			if (!originRadio && event.target !== this.elementRef) return;
 			const radios = this.getEnabledRadios();
 			if (radios.length === 0) return;
 			event.preventDefault();
-			const originRadio = event.target?.closest?.("ml-radio") ?? null;
 			let index = originRadio ? radios.indexOf(originRadio) : -1;
 			if (index === -1) index = radios.findIndex((radio) => this.getRadioValue(radio) === this.value && this.value !== "");
 			if (index === -1) index = direction === 1 ? -1 : 0;
@@ -10727,12 +11268,12 @@ var RadioGroupComponent = class RadioGroupComponent$1 {
 			this.selectRadio(next);
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 	onInit() {
 		this.elementRef.addEventListener("ml:change", this.handleChildChange);
 		this.elementRef.addEventListener("keydown", this.handleKeyDown);
-	}
-	onCreate() {
-		(this.elementRef.shadowRoot?.querySelector("slot"))?.addEventListener("slotchange", () => this.updateChildRadios());
 	}
 	onRender() {
 		this.updateChildRadios();
@@ -10758,8 +11299,9 @@ var RadioGroupComponent = class RadioGroupComponent$1 {
 	}
 	updateChildRadios() {
 		const radios = this.elementRef.querySelectorAll("ml-radio");
-		if (this.value === "") {
-			for (const radio of radios) if (radio.checked === true || radio.hasAttribute("checked")) {
+		if (this.value === "") for (const radio of radios) {
+			if (this._knownRadios.has(radio)) continue;
+			if (radio.checked === true || radio.hasAttribute("checked")) {
 				this.value = this.getRadioValue(radio);
 				break;
 			}
@@ -10769,7 +11311,8 @@ var RadioGroupComponent = class RadioGroupComponent$1 {
 		if (!tabbableRadio) tabbableRadio = this.getEnabledRadios()[0] ?? null;
 		radios.forEach((radio) => {
 			if (this.name) radio.name = this.name;
-			radio.disabled = this.disabled;
+			this._knownRadios.add(radio);
+			radio.groupDisabled = this.disabled;
 			const radioValue = this.getRadioValue(radio);
 			radio.checked = this.value !== "" && radioValue === this.value;
 			radio.tabbable = radio === tabbableRadio;
@@ -10788,7 +11331,8 @@ RadioGroupComponent = __decorate([MelodicComponent({
 		"error",
 		"orientation",
 		"disabled",
-		"required"
+		"required",
+		"aria-label"
 	]
 })], RadioGroupComponent);
 function radioCardGroupTemplate(c) {
@@ -10800,7 +11344,11 @@ function radioCardGroupTemplate(c) {
 		"ml-radio-card-group--error": !!c.error
 	})}
 			role="radiogroup"
-			aria-labelledby=${c.label ? "legend" : ""}
+			aria-labelledby=${c.label ? "legend" : void 0}
+			aria-label=${c.label ? void 0 : c.hostLabel}
+			aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+			aria-invalid=${c.error ? "true" : void 0}
+			aria-required=${c.required ? "true" : void 0}
 		>
 			${when(!!c.label, () => html`
 					<legend id="legend" class="ml-radio-card-group__legend">
@@ -10816,7 +11364,7 @@ function radioCardGroupTemplate(c) {
 				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span class="ml-radio-card-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-radio-card-group__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" class="ml-radio-card-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-card-group__hint">${c.hint}</span>`)}`)}
 		</fieldset>
 	`;
 }
@@ -10934,6 +11482,7 @@ var RadioCardGroupComponent = class RadioCardGroupComponent$1 {
 		this.orientation = "vertical";
 		this.disabled = false;
 		this.required = false;
+		this._knownCards = /* @__PURE__ */ new WeakSet();
 		this.handleGroupKeyDown = (event) => {
 			if (![
 				"ArrowDown",
@@ -10941,13 +11490,15 @@ var RadioCardGroupComponent = class RadioCardGroupComponent$1 {
 				"ArrowUp",
 				"ArrowLeft"
 			].includes(event.key)) return;
-			const cards = [...this.elementRef.querySelectorAll("ml-radio-card")].filter((card) => !card.hasAttribute("disabled") && !card.hasAttribute("group-disabled"));
+			const origin = event.composedPath()[0];
+			if (!(origin === this.elementRef || origin instanceof HTMLElement && (origin.tagName === "ML-RADIO-CARD" || origin.classList.contains("ml-radio-card"))) || this.disabled) return;
+			const cards = [...this.elementRef.querySelectorAll("ml-radio-card")].filter((card) => !this.isCardDisabled(card));
 			if (cards.length === 0) return;
-			const next = cards[(Math.max(0, cards.findIndex((card) => (card.getAttribute("value") ?? "") === this.value)) + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + cards.length) % cards.length];
+			const next = cards[(Math.max(0, cards.findIndex((card) => this.getCardValue(card) === this.value)) + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + cards.length) % cards.length];
 			event.preventDefault();
-			this.value = next.getAttribute("value") ?? "";
+			this.value = this.getCardValue(next);
 			this.syncCards();
-			next.focus();
+			next.shadowRoot?.querySelector(".ml-radio-card")?.focus();
 			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
 				bubbles: true,
 				composed: true,
@@ -10968,30 +11519,39 @@ var RadioCardGroupComponent = class RadioCardGroupComponent$1 {
 			}));
 		};
 	}
-	onCreate() {
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	onConnect() {
 		this.elementRef.addEventListener("ml:card-select", this._handleCardSelect);
 		this.elementRef.addEventListener("keydown", this.handleGroupKeyDown);
-		this.elementRef.shadowRoot?.querySelector("slot")?.addEventListener("slotchange", this.handleSlotChange);
 	}
 	onRender() {
 		this.syncCards();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.removeEventListener("ml:card-select", this._handleCardSelect);
 		this.elementRef.removeEventListener("keydown", this.handleGroupKeyDown);
+	}
+	getCardValue(card) {
+		return card.value ?? card.getAttribute("value") ?? "";
+	}
+	isCardDisabled(card, includeGroup = true) {
+		return card.disabled === true || card.hasAttribute("disabled") || includeGroup && card.hasAttribute("group-disabled");
 	}
 	syncCards() {
 		const cards = this.elementRef.querySelectorAll("ml-radio-card");
 		if (this.value === "") {
-			for (const card of cards) if (card.hasAttribute("selected")) {
-				this.value = card.getAttribute("value") ?? "";
+			for (const card of cards) if (!this._knownCards.has(card) && card.hasAttribute("selected")) {
+				this.value = this.getCardValue(card);
 				break;
 			}
 		}
-		const enabled = [...cards].filter((card) => !card.hasAttribute("disabled"));
-		const tabStopCard = enabled.find((card) => (card.getAttribute("value") ?? "") === this.value) ?? enabled[0];
+		const enabled = [...cards].filter((card) => !this.isCardDisabled(card, false));
+		const tabStopCard = enabled.find((card) => this.getCardValue(card) === this.value) ?? enabled[0];
 		cards.forEach((card) => {
-			const isSelected = (card.getAttribute("value") ?? "") === this.value;
+			this._knownCards.add(card);
+			const isSelected = this.value !== "" && this.getCardValue(card) === this.value;
 			card.toggleAttribute("selected", isSelected);
 			card.toggleAttribute("group-disabled", this.disabled);
 			card.toggleAttribute("tab-stop", card === tabStopCard);
@@ -11009,7 +11569,8 @@ RadioCardGroupComponent = __decorate([MelodicComponent({
 		"error",
 		"orientation",
 		"disabled",
-		"required"
+		"required",
+		"aria-label"
 	]
 })], RadioCardGroupComponent);
 function radioCardTemplate(c) {
@@ -11325,6 +11886,8 @@ function toggleTemplate(c) {
 				class="ml-toggle__input"
 				.checked=${c.checked}
 				?disabled=${c.disabled}
+				aria-label=${c.label ? void 0 : c.hostLabel}
+				aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
 				aria-invalid=${c.error ? "true" : void 0}
 				@change=${c.handleChange}
 			/>
@@ -11333,7 +11896,7 @@ function toggleTemplate(c) {
 			</span>
 			${when(!!c.label, () => html`<span class="ml-toggle__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.error, () => html`<span class="ml-toggle__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-toggle__hint">${c.hint}</span>`)}`)}
+		${when(!!c.error, () => html`<span id="error" class="ml-toggle__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-toggle__hint">${c.hint}</span>`)}`)}
 	`;
 }
 const toggleStyles = () => css`
@@ -11563,6 +12126,9 @@ var ToggleComponent = class ToggleComponent$1 {
 			}));
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 };
 ToggleComponent = __decorate([MelodicComponent({
 	selector: "ml-toggle",
@@ -11574,7 +12140,8 @@ ToggleComponent = __decorate([MelodicComponent({
 		"error",
 		"size",
 		"checked",
-		"disabled"
+		"disabled",
+		"aria-label"
 	]
 })], ToggleComponent);
 function registerListboxAdapter(tagName) {
@@ -11587,8 +12154,12 @@ function registerListboxAdapter(tagName) {
 		},
 		setValue: (el, value) => {
 			const e = el;
-			if (Array.isArray(value)) e.values = value;
-			else e.value = value !== null && value !== void 0 ? String(value) : "";
+			if (Array.isArray(value)) {
+				e.values = value;
+				return;
+			}
+			if (e.multiple && (value === null || value === void 0 || value === "")) e.values = [];
+			e.value = value !== null && value !== void 0 ? String(value) : "";
 		},
 		setDisabled: (el, disabled) => {
 			el.disabled = disabled;
@@ -11710,6 +12281,7 @@ function selectTemplate(c) {
 					aria-controls=${c.multiple ? void 0 : c.listboxId}
 					aria-activedescendant=${c.multiple ? void 0 : c.activeDescendant}
 					aria-labelledby=${!c.multiple && c.label ? c.labelId : void 0}
+					aria-label=${!c.multiple && !c.label ? c.hostLabel : void 0}
 					aria-describedby=${c.multiple ? void 0 : c.describedBy}
 					aria-invalid=${!c.multiple && c.error ? "true" : void 0}
 					aria-required=${!c.multiple && c.required ? "true" : void 0}
@@ -11717,7 +12289,7 @@ function selectTemplate(c) {
 					@click=${c.toggle}
 				>
 					<span class="ml-select__value">
-						${when(c.multiple, () => renderMultiValue(c), () => renderSingleValue(c))}
+						${when(c.multiple, () => renderMultiValue$1(c), () => renderSingleValue$1(c))}
 					</span>
 					<ml-icon icon="caret-down" size="sm" format="regular" class="ml-select__chevron"></ml-icon>
 				</div>
@@ -11729,7 +12301,7 @@ function selectTemplate(c) {
 					popover="auto"
 					aria-multiselectable=${c.multiple || false}
 				>
-					${c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption(c, option, index)) : html`<div class="ml-select__empty">No results found</div>`}
+					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption$1(c, option, index)) : html`<div class="ml-select__empty">No results found</div>`}
 				</div>
 			</div>
 
@@ -11737,13 +12309,13 @@ function selectTemplate(c) {
 		</div>
 	`;
 }
-function renderSingleValue(c) {
+function renderSingleValue$1(c) {
 	return html`
 		${when(!!c.selectedOption?.icon, () => html`<ml-icon icon="${c.selectedOption?.icon ?? ""}" size="sm" class="ml-select__value-icon"></ml-icon>`)}
 		${c.displayText ? html`<span class="ml-select__value-text">${c.displayText}</span>` : html`<span class="ml-select__placeholder">${c.placeholder}</span>`}
 	`;
 }
-function renderMultiValue(c) {
+function renderMultiValue$1(c) {
 	return html`
 		<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-select__search-icon"></ml-icon>
 		<span class="ml-select__tags">
@@ -11771,7 +12343,7 @@ function renderMultiValue(c) {
 			aria-invalid=${c.error ? "true" : void 0}
 			aria-required=${c.required ? "true" : void 0}
 			placeholder=${c.values.length ? "" : c.placeholder}
-			aria-label=${c.label ? void 0 : c.placeholder || "Search"}
+			aria-label=${c.label ? void 0 : c.hostLabel || c.placeholder || "Search"}
 			aria-disabled=${c.disabled ? "true" : void 0}
 			tabindex=${c.disabled ? "-1" : void 0}
 			.value=${c.search}
@@ -11780,7 +12352,7 @@ function renderMultiValue(c) {
 		/>
 	`;
 }
-function renderOption(c, option, index) {
+function renderOption$1(c, option, index) {
 	const isSelected = c.multiple ? c.values.includes(option.value) : c.value === option.value;
 	const isFocused = c.focusedIndex === index;
 	return html`
@@ -12273,6 +12845,7 @@ var SelectComponent = class SelectComponent$1 {
 		this.search = "";
 		this.isOpen = false;
 		this.focusedIndex = -1;
+		this.optionsRendered = false;
 		this._handleKeyDown = this.onKeyDown.bind(this);
 		this._handlePopoverToggle = this.onPopoverToggle.bind(this);
 		this._uid = newID();
@@ -12285,6 +12858,7 @@ var SelectComponent = class SelectComponent$1 {
 		this._valueSync = new ListboxValueSync(this);
 		this._typeaheadBuffer = "";
 		this._typeaheadLastTime = 0;
+		this._scrollOnRender = false;
 		this.optionId = (index) => {
 			return `${this.listboxId}-option-${index}`;
 		};
@@ -12296,6 +12870,7 @@ var SelectComponent = class SelectComponent$1 {
 		};
 		this.open = () => {
 			if (this.disabled || this.isOpen) return;
+			this.optionsRendered = true;
 			this.getDropdownEl()?.showPopover();
 		};
 		this.close = () => {
@@ -12321,6 +12896,7 @@ var SelectComponent = class SelectComponent$1 {
 		};
 		this.handleOptionClick = (event, option) => {
 			event.stopPropagation();
+			if (this.disabled) return;
 			this.selectOption(option);
 		};
 		this.handleTagRemove = (event, value) => {
@@ -12347,17 +12923,27 @@ var SelectComponent = class SelectComponent$1 {
 			if (!this.isOpen) this.open();
 		};
 	}
-	onCreate() {
+	onConnect() {
 		this.elementRef.addEventListener("keydown", this._handleKeyDown);
 		this.getDropdownEl()?.addEventListener("toggle", this._handlePopoverToggle);
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.removeEventListener("keydown", this._handleKeyDown);
-		this.stopPositioning();
 		this.getDropdownEl()?.removeEventListener("toggle", this._handlePopoverToggle);
+		this.resetOpenState();
+	}
+	onRender() {
+		if (this._scrollOnRender) {
+			this._scrollOnRender = false;
+			this.scrollFocusedOptionIntoView();
+		}
 	}
 	onPropertyChange(name, _, newValue) {
+		if (name === "disabled" && newValue && this.isOpen) this.close();
 		this._valueSync.handlePropertyChange(name, newValue);
+	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
 	}
 	get selectedOption() {
 		return this.options.find((opt) => opt.value === this.value);
@@ -12415,25 +13001,31 @@ var SelectComponent = class SelectComponent$1 {
 	}
 	onPopoverToggle(event) {
 		if (event.newState === "open") {
+			this.optionsRendered = true;
 			this.isOpen = true;
 			this.focusedIndex = this.getInitialFocusIndex();
+			this._scrollOnRender = true;
 			this.startPositioning();
 			this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
 				bubbles: true,
 				composed: true
 			}));
 		} else {
-			this.isOpen = false;
-			this.focusedIndex = -1;
-			this.search = "";
-			this._typeaheadBuffer = "";
+			this.resetOpenState();
 			this._lastCloseTime = Date.now();
-			this.stopPositioning();
 			this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
 				bubbles: true,
 				composed: true
 			}));
 		}
+	}
+	resetOpenState() {
+		this.isOpen = false;
+		this.focusedIndex = -1;
+		this.search = "";
+		this._typeaheadBuffer = "";
+		this._scrollOnRender = false;
+		this.stopPositioning();
 	}
 	startPositioning() {
 		const triggerEl = this.elementRef.shadowRoot?.querySelector(".ml-select__trigger");
@@ -12449,10 +13041,12 @@ var SelectComponent = class SelectComponent$1 {
 	}
 	onKeyDown(event) {
 		if (this.disabled) return;
-		const isSearchInput = event.target?.classList?.contains("ml-select__search") ?? false;
+		const origin = event.composedPath()[0];
+		const isSearchInput = origin?.classList?.contains("ml-select__search") ?? false;
 		switch (event.key) {
 			case "Enter":
 			case " ":
+				if (origin?.classList?.contains("ml-select__tag-remove")) return;
 				if (isSearchInput && (event.key === " " || !this.isOpen || this.focusedIndex < 0)) return;
 				event.preventDefault();
 				if (this.isOpen && this.focusedIndex >= 0) {
@@ -12506,7 +13100,7 @@ var SelectComponent = class SelectComponent$1 {
 		const query = this._typeaheadBuffer.length > 1 && this._typeaheadBuffer.split("").every((char) => char === this._typeaheadBuffer[0]) ? this._typeaheadBuffer[0] : this._typeaheadBuffer;
 		const options = this.getActiveOptions();
 		const startIndex = this.isOpen ? this.focusedIndex : options.findIndex((opt) => opt.value === this.value);
-		const matchIndex = this.findTypeaheadMatch(query, startIndex);
+		const matchIndex = this.findTypeaheadMatch(query, query.length > 1 ? startIndex - 1 : startIndex);
 		if (matchIndex < 0) return;
 		if (this.isOpen) {
 			this.focusedIndex = matchIndex;
@@ -12514,12 +13108,12 @@ var SelectComponent = class SelectComponent$1 {
 			return;
 		}
 		if (this.multiple) return;
-		this.selectOption(options[matchIndex]);
+		if (options[matchIndex].value !== this.value) this.selectOption(options[matchIndex]);
 	}
 	findTypeaheadMatch(query, startIndex) {
 		const options = this.getActiveOptions();
 		for (let offset$1 = 1; offset$1 <= options.length; offset$1++) {
-			const index = (startIndex + offset$1) % options.length;
+			const index = (Math.max(startIndex, -1) + offset$1) % options.length;
 			const option = options[index];
 			if (!option.disabled && option.label.toLowerCase().startsWith(query)) return index;
 		}
@@ -12578,7 +13172,8 @@ SelectComponent = __decorate([MelodicComponent({
 		"disabled",
 		"required",
 		"value",
-		"multiple"
+		"multiple",
+		"aria-label"
 	]
 })], SelectComponent);
 function sliderTemplate(c) {
@@ -12608,15 +13203,17 @@ function sliderTemplate(c) {
 					min=${c.min}
 					max=${c.max}
 					step=${c.step}
-					.value=${String(c.value)}
+					.value=${live(String(c.value))}
 					disabled=${c.disabled}
-					aria-label=${c.label || "Slider"}
+					aria-label=${c.label || c.hostLabel || "Slider"}
+					aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+					aria-invalid=${c.error ? "true" : void 0}
 					@input=${c.handleInput}
 					@change=${c.handleChange}
 				/>
 			</div>
 
-			${when(!!c.error, () => html`<span class="ml-slider__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-slider__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" class="ml-slider__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-slider__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -12886,10 +13483,13 @@ var SliderComponent = class SliderComponent$1 {
 			}));
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 	get ratio() {
 		const range = this.max - this.min;
 		if (range <= 0) return 0;
-		return (this.value - this.min) / range;
+		return Math.min(Math.max((this.value - this.min) / range, 0), 1);
 	}
 	get fillWidth() {
 		const p = this.ratio;
@@ -12910,7 +13510,8 @@ SliderComponent = __decorate([MelodicComponent({
 		"disabled",
 		"show-value",
 		"hint",
-		"error"
+		"error",
+		"aria-label"
 	]
 })], SliderComponent);
 function formFieldTemplate(c) {
@@ -13191,11 +13792,14 @@ var FormFieldComponent = class FormFieldComponent$1 {
 		};
 		this._control = null;
 		this._controlResolved = false;
+		this._ownsDisabled = false;
+		this._ownedLabel = null;
 		this._innerOwned = /* @__PURE__ */ new Set();
 		this._innerControl = null;
 		this.handleLabelClick = (event) => {
 			event.preventDefault();
-			this._control?.focus();
+			const control = this._control;
+			if (control) (this.findFocusTarget(control) ?? control).focus();
 		};
 	}
 	get fieldId() {
@@ -13221,6 +13825,7 @@ var FormFieldComponent = class FormFieldComponent$1 {
 	}
 	connectSlottedControl() {
 		if (this._control && !this._control.isConnected) this._controlResolved = false;
+		const previous = this._control;
 		if (!this._controlResolved) {
 			const slot = this.elementRef.shadowRoot?.querySelector("slot:not([name])");
 			if (!slot) return;
@@ -13228,14 +13833,56 @@ var FormFieldComponent = class FormFieldComponent$1 {
 			this._controlResolved = true;
 		}
 		const control = this._control;
+		if (previous && previous !== control) this.releaseControl(previous);
 		if (!control) return;
 		if (!control.id) control.id = this.fieldId;
 		this.syncDescription(control);
 		this.syncAttribute(control, "aria-invalid", this.error ? "true" : null);
 		this.syncAttribute(control, "aria-required", this.required ? "true" : null);
 		this.syncInnerControl(control);
-		if ("disabled" in control) control.disabled = this.disabled;
-		else this.syncAttribute(control, "aria-disabled", this.disabled ? "true" : null);
+		this.syncLabel(control);
+		this.syncDisabled(control);
+	}
+	syncDisabled(control) {
+		if (!("disabled" in control)) {
+			if (this.disabled && control.getAttribute("aria-disabled") !== "true") {
+				control.setAttribute("aria-disabled", "true");
+				this._ownsDisabled = true;
+			} else if (!this.disabled && this._ownsDisabled) {
+				control.removeAttribute("aria-disabled");
+				this._ownsDisabled = false;
+			}
+			return;
+		}
+		const target = control;
+		if (this.disabled) {
+			if (!target.disabled) {
+				target.disabled = true;
+				this._ownsDisabled = true;
+			}
+		} else if (this._ownsDisabled) {
+			this._ownsDisabled = false;
+			if (!target.classList.contains("mf-disabled")) target.disabled = false;
+		}
+	}
+	syncLabel(control) {
+		const current = control.getAttribute("aria-label");
+		const isOwn = this._ownedLabel !== null && current === this._ownedLabel;
+		const label = current !== null && !isOwn || control.hasAttribute("aria-labelledby") || (control.labels?.length ?? 0) > 0 || control.tagName.startsWith("ML-") && !!control.label ? "" : this.label;
+		if (label) {
+			if (current !== label) control.setAttribute("aria-label", label);
+			this._ownedLabel = label;
+		} else {
+			if (isOwn) control.removeAttribute("aria-label");
+			this._ownedLabel = null;
+		}
+	}
+	releaseControl(control) {
+		if (this._ownedLabel !== null && control.getAttribute("aria-label") === this._ownedLabel) control.removeAttribute("aria-label");
+		if (this._ownsDisabled && !("disabled" in control)) control.removeAttribute("aria-disabled");
+		else if (this._ownsDisabled && !control.classList.contains("mf-disabled")) control.disabled = false;
+		this._ownedLabel = null;
+		this._ownsDisabled = false;
 	}
 	getDescribers() {
 		const root = this.elementRef.shadowRoot;
@@ -13245,7 +13892,7 @@ var FormFieldComponent = class FormFieldComponent$1 {
 		setCrossRootDescription(control, this.getDescribers());
 	}
 	syncInnerControl(control) {
-		const inner = getFocusableControl(control);
+		const inner = this.findFocusTarget(control) ?? control;
 		const target = inner !== control ? inner : null;
 		if (this._innerControl && this._innerControl !== target) {
 			for (const name of this._innerOwned) this._innerControl.removeAttribute(name);
@@ -13266,6 +13913,19 @@ var FormFieldComponent = class FormFieldComponent$1 {
 			target.removeAttribute(name);
 			this._innerOwned.delete(name);
 		}
+	}
+	findFocusTarget(control) {
+		const root = control.shadowRoot;
+		if (!root) return null;
+		const combobox = root.querySelector("[role=\"combobox\"]");
+		if (combobox) return combobox;
+		const own = getFocusableControl(control);
+		if (own !== control) return own;
+		for (const child of [...root.querySelectorAll("*"), ...control.querySelectorAll("*")]) {
+			const target = child.shadowRoot ? this.findFocusTarget(child) : null;
+			if (target && target.tabIndex >= 0) return target;
+		}
+		return null;
 	}
 	syncAttribute(el, name, value) {
 		if (value === null) el.removeAttribute(name);
@@ -13300,9 +13960,10 @@ FormFieldComponent = __decorate([MelodicComponent({
 	]
 })], FormFieldComponent);
 function dayGrid(c) {
+	const dayTabStop = c.dayTabStop;
 	return html`
 		<div class="ml-calendar__weekdays" role="row">
-			${repeat(c.weekdays, (d) => d, (d) => html`
+			${repeat(c.weekdays, (_, index) => index, (d) => html`
 				<span class="ml-calendar__weekday" role="columnheader">${d}</span>
 			`)}
 		</div>
@@ -13320,9 +13981,9 @@ function dayGrid(c) {
 	})}
 					?disabled=${day.isDisabled || !day.isCurrentMonth}
 					data-key=${day.iso}
-					tabindex=${day.iso === c.dayTabStop ? "0" : "-1"}
+					tabindex=${day.iso === dayTabStop ? "0" : "-1"}
 					aria-selected=${day.isSelected ? "true" : "false"}
-					aria-label=${day.iso}
+					aria-label=${c.dayLabel(day)}
 					@click=${() => c.selectDay(day)}
 				>
 					<span class="ml-calendar__day-number">${day.date}</span>
@@ -13821,43 +14482,86 @@ const calendarStyles = () => css`
 		}
 	}
 `;
-var MONTH_NAMES = [
-	"January",
-	"February",
-	"March",
-	"April",
-	"May",
-	"June",
-	"July",
-	"August",
-	"September",
-	"October",
-	"November",
-	"December"
-];
-var MONTH_NAMES_SHORT = [
-	"Jan",
-	"Feb",
-	"Mar",
-	"Apr",
-	"May",
-	"Jun",
-	"Jul",
-	"Aug",
-	"Sep",
-	"Oct",
-	"Nov",
-	"Dec"
-];
-var WEEKDAYS = [
-	"Su",
-	"Mo",
-	"Tu",
-	"We",
-	"Th",
-	"Fr",
-	"Sa"
-];
+var DEFAULT_NAMES = {
+	months: [
+		"January",
+		"February",
+		"March",
+		"April",
+		"May",
+		"June",
+		"July",
+		"August",
+		"September",
+		"October",
+		"November",
+		"December"
+	],
+	monthsShort: [
+		"Jan",
+		"Feb",
+		"Mar",
+		"Apr",
+		"May",
+		"Jun",
+		"Jul",
+		"Aug",
+		"Sep",
+		"Oct",
+		"Nov",
+		"Dec"
+	],
+	weekdays: [
+		"Su",
+		"Mo",
+		"Tu",
+		"We",
+		"Th",
+		"Fr",
+		"Sa"
+	],
+	dayLabel: (iso) => iso
+};
+var namesByLocale = /* @__PURE__ */ new Map();
+function getCalendarNames(locale) {
+	if (!locale) return DEFAULT_NAMES;
+	let names$1 = namesByLocale.get(locale);
+	if (!names$1) {
+		names$1 = buildNames(locale);
+		namesByLocale.set(locale, names$1);
+	}
+	return names$1;
+}
+function buildNames(locale) {
+	try {
+		const formatter = (options) => new Intl.DateTimeFormat(locale, {
+			calendar: "gregory",
+			...options
+		});
+		const months = (width) => {
+			const format = formatter({ month: width });
+			return Array.from({ length: 12 }, (_, index) => format.format(new Date(2021, index, 1)));
+		};
+		const weekday = formatter({ weekday: "short" });
+		const day = formatter({
+			weekday: "long",
+			year: "numeric",
+			month: "long",
+			day: "numeric"
+		});
+		return {
+			months: months("long"),
+			monthsShort: months("short"),
+			weekdays: Array.from({ length: 7 }, (_, index) => weekday.format(new Date(2021, 0, 3 + index))),
+			dayLabel: (iso) => {
+				const [year, month, date] = iso.split("-").map(Number);
+				return day.format(new Date(year, month - 1, date));
+			}
+		};
+	} catch {
+		return DEFAULT_NAMES;
+	}
+}
 var YEARS_PER_PAGE = 12;
 var DEFAULT_MIN_YEAR_OFFSET = 120;
 var DEFAULT_MAX_YEAR_OFFSET = 10;
@@ -13883,6 +14587,8 @@ var CalendarComponent = class CalendarComponent$1 {
 		this.max = "";
 		this.minYear = "";
 		this.maxYear = "";
+		this.locale = "";
+		this.weekStartsOn = 0;
 		this.viewMonth = (/* @__PURE__ */ new Date()).getMonth();
 		this.viewYear = (/* @__PURE__ */ new Date()).getFullYear();
 		this.view = "day";
@@ -14015,6 +14721,7 @@ var CalendarComponent = class CalendarComponent$1 {
 				case "End":
 					nextIdx = cells.length - 1;
 					break;
+				default: break;
 			}
 			if (nextIdx < 0 || nextIdx >= cells.length) {
 				event.preventDefault();
@@ -14048,7 +14755,7 @@ var CalendarComponent = class CalendarComponent$1 {
 		}
 	}
 	get monthLabel() {
-		return MONTH_NAMES[this.viewMonth];
+		return getCalendarNames(this.locale).months[this.viewMonth];
 	}
 	get yearLabel() {
 		return String(this.viewYear);
@@ -14062,7 +14769,18 @@ var CalendarComponent = class CalendarComponent$1 {
 		return `${this.monthLabel} ${this.viewYear}`;
 	}
 	get weekdays() {
-		return WEEKDAYS;
+		const names$1 = getCalendarNames(this.locale).weekdays;
+		return names$1.map((_, index) => names$1[(index + this.firstWeekday) % 7]);
+	}
+	get firstWeekday() {
+		const day = Math.trunc(Number(this.weekStartsOn));
+		return Number.isFinite(day) ? (day % 7 + 7) % 7 : 0;
+	}
+	weekOffset(date) {
+		return (date.getDay() - this.firstWeekday + 7) % 7;
+	}
+	dayLabel(day) {
+		return getCalendarNames(this.locale).dayLabel(day.iso);
 	}
 	get resolvedMinYear() {
 		return parseYear(this.minYear) ?? (/* @__PURE__ */ new Date()).getFullYear() - DEFAULT_MIN_YEAR_OFFSET;
@@ -14073,14 +14791,14 @@ var CalendarComponent = class CalendarComponent$1 {
 	get days() {
 		const year = this.viewYear;
 		const month = this.viewMonth;
-		const firstDayOfWeek = new Date(year, month, 1).getDay();
+		const leadingDays = this.weekOffset(new Date(year, month, 1));
 		const daysInMonth = new Date(year, month + 1, 0).getDate();
 		const daysInPrevMonth = new Date(year, month, 0).getDate();
 		const today = todayIso();
 		const result = [];
 		const prevMonth = month === 0 ? 11 : month - 1;
 		const prevYear = month === 0 ? year - 1 : year;
-		for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+		for (let i = leadingDays - 1; i >= 0; i--) {
 			const d = daysInPrevMonth - i;
 			const iso = toIso(prevYear, prevMonth, d);
 			result.push({
@@ -14131,7 +14849,7 @@ var CalendarComponent = class CalendarComponent$1 {
 	get months() {
 		const selectedMonth = this.selectedMonthForYear(this.viewYear);
 		const now = /* @__PURE__ */ new Date();
-		return MONTH_NAMES_SHORT.map((label, index) => ({
+		return getCalendarNames(this.locale).monthsShort.map((label, index) => ({
 			index,
 			label,
 			isSelected: selectedMonth === index,
@@ -14211,10 +14929,10 @@ var CalendarComponent = class CalendarComponent$1 {
 				target = new Date(year, month - 1, day + 7);
 				break;
 			case "Home":
-				target = new Date(year, month - 1, day - from.getDay());
+				target = new Date(year, month - 1, day - this.weekOffset(from));
 				break;
 			case "End":
-				target = new Date(year, month - 1, day + (6 - from.getDay()));
+				target = new Date(year, month - 1, day + (6 - this.weekOffset(from)));
 				break;
 			case "PageUp":
 			case "PageDown": {
@@ -14278,7 +14996,9 @@ CalendarComponent = __decorate([MelodicComponent({
 		"min",
 		"max",
 		"min-year",
-		"max-year"
+		"max-year",
+		"locale",
+		"week-starts-on"
 	]
 })], CalendarComponent);
 function datePickerTemplate(c) {
@@ -14291,7 +15011,7 @@ function datePickerTemplate(c) {
 		"ml-date-picker--open": c.isOpen
 	})}>
 			${when(!!c.label, () => html`
-				<label class="ml-date-picker__label">
+				<label id="label" class="ml-date-picker__label">
 					${c.label}
 					${when(c.required, () => html`<span class="ml-date-picker__required">*</span>`)}
 				</label>
@@ -14306,6 +15026,10 @@ function datePickerTemplate(c) {
 					?disabled=${c.disabled}
 					?required=${c.required}
 					autocomplete="off"
+					aria-labelledby=${c.label ? "label" : void 0}
+					aria-label=${c.label ? void 0 : c.hostLabel}
+					aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+					aria-invalid=${c.error ? "true" : void 0}
 					aria-haspopup="dialog"
 					aria-expanded=${c.isOpen ? "true" : "false"}
 					@change=${c.handleInput}
@@ -14331,11 +15055,13 @@ function datePickerTemplate(c) {
 					max=${c.max}
 					min-year=${c.minYear}
 					max-year=${c.maxYear}
+					locale=${c.locale}
+					week-starts-on=${c.weekStartsOn}
 					@ml:select=${c.handleDateSelect}
 				></ml-calendar>
 			</div>
 
-			${when(!!c.error, () => html`<span class="ml-date-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-date-picker__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" class="ml-date-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -14601,6 +15327,7 @@ function formatDisplayDate(iso, locale) {
 }
 function dateFormatter(locale) {
 	const options = {
+		calendar: "gregory",
 		year: "numeric",
 		month: "2-digit",
 		day: "2-digit"
@@ -14668,6 +15395,7 @@ var DatePickerComponent = class DatePickerComponent$1 {
 		this.disabled = false;
 		this.required = false;
 		this.locale = "";
+		this.weekStartsOn = 0;
 		this.min = "";
 		this.max = "";
 		this.minYear = "";
@@ -14728,14 +15456,19 @@ var DatePickerComponent = class DatePickerComponent$1 {
 			}
 		};
 	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
 	get displayValue() {
 		return formatDisplayDate(this.value, this.locale);
 	}
-	onCreate() {
+	onConnect() {
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) popoverEl.addEventListener("toggle", this._handleToggle);
 	}
-	onDestroy() {
+	onDisconnect() {
+		this.isOpen = false;
+		this._restoreFocusOnClose = false;
 		this._positioner.stop();
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) popoverEl.removeEventListener("toggle", this._handleToggle);
@@ -14797,9 +15530,3498 @@ DatePickerComponent = __decorate([MelodicComponent({
 		"max",
 		"min-year",
 		"max-year",
-		"locale"
+		"locale",
+		"week-starts-on",
+		"aria-label"
 	]
 })], DatePickerComponent);
+function timePickerTemplate(c) {
+	return html`
+		<div class=${classMap({
+		"ml-time-picker": true,
+		[`ml-time-picker--${c.size}`]: true,
+		"ml-time-picker--error": !!c.error,
+		"ml-time-picker--disabled": c.disabled,
+		"ml-time-picker--open": c.isOpen
+	})}>
+			${when(!!c.label, () => html`
+				<label id="label" class="ml-time-picker__label">
+					${c.label}
+					${when(c.required, () => html`<span class="ml-time-picker__required">*</span>`)}
+				</label>
+			`)}
+
+			<div class="ml-time-picker__trigger">
+				<input
+					type="time"
+					class="ml-time-picker__input"
+					.value=${c.value}
+					min=${c.min}
+					max=${c.max}
+					step=${c.showSeconds ? "1" : "60"}
+					placeholder=${c.placeholder}
+					?disabled=${c.disabled}
+					?required=${c.required}
+					aria-labelledby=${c.label ? "label" : void 0}
+					aria-label=${c.label ? void 0 : c.hostLabel}
+					aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+					aria-invalid=${c.error ? "true" : void 0}
+					aria-haspopup="dialog"
+					aria-expanded=${c.isOpen ? "true" : "false"}
+					@change=${c.handleTimeInput}
+					@blur=${c.handleTimeBlur}
+					@click=${c.handleInputClick}
+					@keydown=${c.handleKeyDown}
+				/>
+				<button
+					type="button"
+					class="ml-time-picker__clock-btn"
+					?disabled=${c.disabled}
+					aria-label="Open time picker"
+					tabindex="-1"
+					@click=${c.togglePopover}
+				>
+					<ml-icon icon="clock" size="sm" class="ml-time-picker__icon"></ml-icon>
+				</button>
+			</div>
+
+			<div class="ml-time-picker__popover" popover="auto">
+				<div class="ml-time-picker__spinner-group">
+					<!-- Hour spinner -->
+					<div class="ml-time-picker__spinner">
+						<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment hour" @click=${c.incrementHour}>
+							<ml-icon icon="caret-up" size="sm"></ml-icon>
+						</button>
+						<input
+							type="text"
+							inputmode="numeric"
+							class="ml-time-picker__spin-input"
+							.value=${c.displayHour}
+							aria-label="Hour"
+							@input=${c.handleHourInput}
+							@focus=${c.handleInputFocus}
+							@blur=${c.handleHourBlur}
+							@keydown=${c.handleSpinnerKeyDown}
+						/>
+						<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement hour" @click=${c.decrementHour}>
+							<ml-icon icon="caret-down" size="sm"></ml-icon>
+						</button>
+					</div>
+
+					<span class="ml-time-picker__separator">:</span>
+
+					<!-- Minute spinner -->
+					<div class="ml-time-picker__spinner">
+						<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment minute" @click=${c.incrementMinute}>
+							<ml-icon icon="caret-up" size="sm"></ml-icon>
+						</button>
+						<input
+							type="text"
+							inputmode="numeric"
+							class="ml-time-picker__spin-input"
+							.value=${c.displayMinute}
+							aria-label="Minute"
+							@input=${c.handleMinuteInput}
+							@focus=${c.handleInputFocus}
+							@blur=${c.handleMinuteBlur}
+							@keydown=${c.handleSpinnerKeyDown}
+						/>
+						<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement minute" @click=${c.decrementMinute}>
+							<ml-icon icon="caret-down" size="sm"></ml-icon>
+						</button>
+					</div>
+
+					${when(c.showSeconds, () => html`
+						<span class="ml-time-picker__separator">:</span>
+						<div class="ml-time-picker__spinner">
+							<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment second" @click=${c.incrementSecond}>
+								<ml-icon icon="caret-up" size="sm"></ml-icon>
+							</button>
+							<input
+								type="text"
+								inputmode="numeric"
+								class="ml-time-picker__spin-input"
+								.value=${c.displaySecond}
+								aria-label="Second"
+								@input=${c.handleSecondInput}
+								@focus=${c.handleInputFocus}
+								@blur=${c.handleSecondBlur}
+								@keydown=${c.handleSpinnerKeyDown}
+							/>
+							<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement second" @click=${c.decrementSecond}>
+								<ml-icon icon="caret-down" size="sm"></ml-icon>
+							</button>
+						</div>
+					`)}
+
+					${when(c.use12Hour, () => html`
+						<div class="ml-time-picker__period">
+							<button type="button" class="ml-time-picker__period-btn" @click=${c.togglePeriod}>
+								${c.editPeriod}
+							</button>
+						</div>
+					`)}
+				</div>
+
+				<div class="ml-time-picker__footer">
+					<button type="button" class="ml-time-picker__now-btn" @click=${c.handleNowClick}>Now</button>
+					<button type="button" class="ml-time-picker__confirm-btn" @click=${c.confirmSelection}>OK</button>
+				</div>
+			</div>
+
+			${when(!!c.error, () => html`<span id="error" class="ml-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-time-picker__hint">${c.hint}</span>`)}`)}
+		</div>
+	`;
+}
+const timePickerStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Label
+	 * --ml-time-picker-label-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-label-font-weight: var(--ml-font-medium)
+	 * --ml-time-picker-label-color: var(--ml-color-text-secondary)
+	 * --ml-time-picker-label-line-height: var(--ml-leading-tight)
+	 * --ml-time-picker-label-margin-bottom: var(--ml-space-1-5)
+	 *
+	 * Required indicator
+	 * --ml-time-picker-required-color: var(--ml-color-danger)
+	 *
+	 * Trigger
+	 * --ml-time-picker-bg: var(--ml-color-input-bg)
+	 * --ml-time-picker-border-width: var(--ml-border)
+	 * --ml-time-picker-border-color: var(--ml-color-border)
+	 * --ml-time-picker-border-radius: var(--ml-radius)
+	 * --ml-time-picker-color: var(--ml-color-text)
+	 * --ml-time-picker-font-family: var(--ml-font-sans)
+	 * --ml-time-picker-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-time-picker-hover-border-color: var(--ml-color-border-strong)
+	 *
+	 * Focus
+	 * --ml-time-picker-focus-border-color: var(--ml-trigger-focus-border, var(--ml-color-primary))
+	 * --ml-time-picker-focus-shadow: var(--ml-shadow-focus-ring)
+	 *
+	 * Error
+	 * --ml-time-picker-error-border-color: var(--ml-color-danger)
+	 * --ml-time-picker-error-focus-shadow: var(--ml-shadow-ring-error)
+	 * --ml-time-picker-error-color: var(--ml-color-danger)
+	 *
+	 * Disabled
+	 * --ml-time-picker-disabled-opacity: 0.5
+	 * --ml-time-picker-disabled-bg: var(--ml-color-input-disabled-bg)
+	 *
+	 * Icon
+	 * --ml-time-picker-icon-color: var(--ml-color-text-muted)
+	 *
+	 * Popover
+	 * --ml-time-picker-popover-padding: var(--ml-space-4)
+	 * --ml-time-picker-popover-border-color: var(--ml-color-border)
+	 * --ml-time-picker-popover-border-radius: var(--ml-radius-lg)
+	 * --ml-time-picker-popover-bg: var(--ml-color-surface)
+	 * --ml-time-picker-popover-shadow: var(--ml-shadow-lg)
+	 *
+	 * Spinner
+	 * --ml-time-picker-spin-btn-size: 2rem
+	 * --ml-time-picker-spin-btn-color: var(--ml-color-text-muted)
+	 * --ml-time-picker-spin-btn-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-time-picker-spin-btn-hover-color: var(--ml-color-text)
+	 * --ml-time-picker-spin-btn-border-radius: var(--ml-radius-md)
+	 * --ml-time-picker-spin-input-width: 3rem
+	 * --ml-time-picker-spin-input-height: 2.5rem
+	 * --ml-time-picker-spin-input-font-size: var(--ml-text-xl)
+	 * --ml-time-picker-spin-input-font-weight: var(--ml-font-semibold)
+	 * --ml-time-picker-spin-input-font-family: var(--ml-font-mono, var(--ml-font-sans))
+	 * --ml-time-picker-spin-input-color: var(--ml-color-text)
+	 * --ml-time-picker-spin-input-bg: var(--ml-color-surface-sunken)
+	 * --ml-time-picker-spin-input-border-radius: var(--ml-radius-md)
+	 * --ml-time-picker-spin-input-focus-border-color: var(--ml-color-primary)
+	 * --ml-time-picker-spin-input-focus-bg: var(--ml-color-surface)
+	 *
+	 * Separator
+	 * --ml-time-picker-separator-font-size: var(--ml-text-xl)
+	 * --ml-time-picker-separator-font-weight: var(--ml-font-semibold)
+	 * --ml-time-picker-separator-color: var(--ml-color-text-muted)
+	 *
+	 * Period button
+	 * --ml-time-picker-period-bg: var(--ml-color-surface)
+	 * --ml-time-picker-period-border-color: var(--ml-color-border)
+	 * --ml-time-picker-period-border-radius: var(--ml-radius-md)
+	 * --ml-time-picker-period-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-period-font-weight: var(--ml-font-semibold)
+	 * --ml-time-picker-period-color: var(--ml-color-text)
+	 * --ml-time-picker-period-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-time-picker-period-hover-border-color: var(--ml-color-border-strong)
+	 *
+	 * Footer buttons
+	 * --ml-time-picker-footer-btn-bg: var(--ml-color-surface)
+	 * --ml-time-picker-footer-btn-border-color: var(--ml-color-border)
+	 * --ml-time-picker-footer-btn-border-radius: var(--ml-radius-md)
+	 * --ml-time-picker-footer-btn-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-footer-btn-font-weight: var(--ml-font-medium)
+	 * --ml-time-picker-footer-btn-color: var(--ml-color-text)
+	 * --ml-time-picker-footer-btn-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-time-picker-footer-btn-hover-border-color: var(--ml-color-border-strong)
+	 * --ml-time-picker-confirm-bg: var(--ml-color-primary)
+	 * --ml-time-picker-confirm-border-color: var(--ml-color-primary)
+	 * --ml-time-picker-confirm-color: var(--ml-color-text-inverse)
+	 * --ml-time-picker-confirm-hover-bg: var(--ml-color-primary-hover)
+	 * --ml-time-picker-confirm-hover-border-color: var(--ml-color-primary-hover)
+	 *
+	 * Hint
+	 * --ml-time-picker-hint-color: var(--ml-color-text-muted)
+	 * --ml-time-picker-hint-font-size: var(--ml-text-sm)
+	 *
+	 * Transition
+	 * --ml-time-picker-transition-duration: var(--ml-duration-150)
+	 * --ml-time-picker-transition-easing: var(--ml-ease-in-out)
+	 */
+
+	:host {
+		display: block;
+
+		--ml-time-picker-gap: var(--ml-space-2);
+
+		/* --- Placeholder --- */
+		--ml-time-picker-placeholder-color: var(--ml-color-text-muted);
+	}
+
+	/* Label */
+	.ml-time-picker__label {
+		display: block;
+		font-size: var(--ml-time-picker-label-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-time-picker-label-font-weight, var(--ml-font-medium));
+		color: var(--ml-time-picker-label-color, var(--ml-color-text-secondary));
+		margin-bottom: var(--ml-time-picker-label-margin-bottom, var(--ml-space-1-5));
+		line-height: var(--ml-time-picker-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-time-picker__required {
+		color: var(--ml-time-picker-required-color, var(--ml-color-danger));
+		margin-inline-start: var(--ml-space-0-5);
+	}
+
+	/* Trigger wrapper */
+	.ml-time-picker__trigger {
+		display: flex;
+		align-items: center;
+		width: 100%;
+		border: var(--ml-time-picker-border-width, var(--ml-border)) solid var(--ml-time-picker-border-color, var(--ml-color-border));
+		border-radius: var(--ml-time-picker-border-radius, var(--ml-radius));
+		background-color: var(--ml-time-picker-bg, var(--ml-color-input-bg));
+		transition:
+			border-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out)),
+			box-shadow var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-time-picker__trigger:hover:not(:has(:disabled)) {
+		border-color: var(--ml-time-picker-hover-border-color, var(--ml-color-border-strong));
+	}
+
+	.ml-time-picker__trigger:focus-within {
+		border-color: var(--ml-time-picker-focus-border-color, var(--ml-trigger-focus-border, var(--ml-color-primary)));
+		box-shadow: var(--ml-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-time-picker--open .ml-time-picker__trigger {
+		border-color: var(--ml-time-picker-focus-border-color, var(--ml-trigger-focus-border, var(--ml-color-primary)));
+		box-shadow: var(--ml-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-time-picker--error .ml-time-picker__trigger {
+		border-color: var(--ml-time-picker-error-border-color, var(--ml-color-danger));
+	}
+
+	.ml-time-picker--error .ml-time-picker__trigger:focus-within,
+	.ml-time-picker--error.ml-time-picker--open .ml-time-picker__trigger {
+		box-shadow: var(--ml-time-picker-error-focus-shadow, var(--ml-shadow-ring-error));
+	}
+
+	.ml-time-picker--disabled .ml-time-picker__trigger {
+		opacity: var(--ml-time-picker-disabled-opacity, 0.5);
+		cursor: not-allowed;
+		background-color: var(--ml-time-picker-disabled-bg, var(--ml-color-input-disabled-bg));
+	}
+
+	/* Time input */
+	.ml-time-picker__input {
+		flex: 1;
+		min-width: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: var(--ml-time-picker-color, var(--ml-color-text));
+		font-family: var(--ml-time-picker-font-family, var(--ml-font-sans));
+		font-size: var(--ml-time-picker-font-size, var(--ml-text-sm));
+		padding: var(--ml-time-picker-padding, var(--ml-space-2-5) var(--ml-space-3-5));
+	}
+
+	/* Hide native time picker indicator across browsers */
+	.ml-time-picker__input::-webkit-calendar-picker-indicator {
+		display: none;
+		-webkit-appearance: none;
+	}
+
+	.ml-time-picker__input::-webkit-date-and-time-value {
+		text-align: start;
+	}
+
+	.ml-time-picker__input:disabled {
+		cursor: not-allowed;
+	}
+
+	/* Sizes */
+	.ml-time-picker--sm .ml-time-picker__input {
+		padding: var(--ml-space-2) var(--ml-space-3);
+		font-size: var(--ml-text-sm);
+	}
+
+	.ml-time-picker--md .ml-time-picker__input {
+		padding: var(--ml-space-2-5) var(--ml-space-3-5);
+		font-size: var(--ml-text-sm);
+	}
+
+	.ml-time-picker--lg .ml-time-picker__input {
+		padding: var(--ml-space-3) var(--ml-space-3-5);
+		font-size: var(--ml-text-base);
+	}
+
+	/* Clock button */
+	.ml-time-picker__clock-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: none;
+		background: transparent;
+		cursor: pointer;
+		padding: 0 var(--ml-space-3) 0 0;
+		color: var(--ml-time-picker-icon-color, var(--ml-color-text-muted));
+		transition: color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-time-picker__clock-btn:hover:not(:disabled) {
+		color: var(--ml-time-picker-color, var(--ml-color-text));
+	}
+
+	.ml-time-picker__clock-btn:disabled {
+		cursor: not-allowed;
+	}
+
+	/* Icon */
+	.ml-time-picker__icon {
+		flex-shrink: 0;
+	}
+
+	/* Popover */
+	.ml-time-picker__popover {
+		position: fixed;
+		inset: unset;
+		margin: 0;
+		padding: var(--ml-time-picker-popover-padding, var(--ml-space-4));
+		border: var(--ml-time-picker-border-width, var(--ml-border)) solid var(--ml-time-picker-popover-border-color, var(--ml-color-border));
+		border-radius: var(--ml-time-picker-popover-border-radius, var(--ml-radius-lg));
+		background-color: var(--ml-time-picker-popover-bg, var(--ml-color-surface));
+		box-shadow: var(--ml-time-picker-popover-shadow, var(--ml-shadow-lg));
+		z-index: 50;
+
+		opacity: 0;
+		transform: scale(0.95);
+		transition:
+			opacity var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-ease-out),
+			transform var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-ease-out),
+			display var(--ml-time-picker-transition-duration, var(--ml-duration-150)) allow-discrete;
+	}
+
+	.ml-time-picker__popover:popover-open {
+		opacity: 1;
+		transform: scale(1);
+	}
+
+	@starting-style {
+		.ml-time-picker__popover:popover-open {
+			opacity: 0;
+			transform: scale(0.95);
+		}
+	}
+
+	/* Spinner group */
+	.ml-time-picker__spinner-group {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-space-1);
+		justify-content: center;
+	}
+
+	.ml-time-picker__spinner {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--ml-space-1);
+	}
+
+	.ml-time-picker__spin-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--ml-time-picker-spin-btn-size, 2rem);
+		height: var(--ml-time-picker-spin-btn-size, 2rem);
+		border: none;
+		border-radius: var(--ml-time-picker-spin-btn-border-radius, var(--ml-radius-md));
+		background: none;
+		color: var(--ml-time-picker-spin-btn-color, var(--ml-color-text-muted));
+		cursor: pointer;
+		transition:
+			background-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out)),
+			color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-time-picker__spin-btn:hover {
+		background-color: var(--ml-time-picker-spin-btn-hover-bg, var(--ml-color-surface-raised));
+		color: var(--ml-time-picker-spin-btn-hover-color, var(--ml-color-text));
+	}
+
+	.ml-time-picker__spin-btn:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-time-picker__spin-input {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--ml-time-picker-spin-input-width, 3rem);
+		height: var(--ml-time-picker-spin-input-height, 2.5rem);
+		font-size: var(--ml-time-picker-spin-input-font-size, var(--ml-text-xl));
+		font-weight: var(--ml-time-picker-spin-input-font-weight, var(--ml-font-semibold));
+		font-family: var(--ml-time-picker-spin-input-font-family, var(--ml-font-mono, var(--ml-font-sans)));
+		color: var(--ml-time-picker-spin-input-color, var(--ml-color-text));
+		background-color: var(--ml-time-picker-spin-input-bg, var(--ml-color-surface-sunken));
+		border: var(--ml-time-picker-border-width, var(--ml-border)) solid transparent;
+		border-radius: var(--ml-time-picker-spin-input-border-radius, var(--ml-radius-md));
+		text-align: center;
+		padding: 0;
+		outline: none;
+		-moz-appearance: textfield;
+	}
+
+	.ml-time-picker__spin-input::-webkit-outer-spin-button,
+	.ml-time-picker__spin-input::-webkit-inner-spin-button {
+		-webkit-appearance: none;
+		margin: 0;
+	}
+
+	.ml-time-picker__spin-input:focus {
+		border-color: var(--ml-time-picker-spin-input-focus-border-color, var(--ml-color-primary));
+		background-color: var(--ml-time-picker-spin-input-focus-bg, var(--ml-color-surface));
+	}
+
+	.ml-time-picker__separator {
+		font-size: var(--ml-time-picker-separator-font-size, var(--ml-text-xl));
+		font-weight: var(--ml-time-picker-separator-font-weight, var(--ml-font-semibold));
+		color: var(--ml-time-picker-separator-color, var(--ml-color-text-muted));
+		padding: 0 var(--ml-space-0-5);
+		align-self: center;
+	}
+
+	/* AM/PM toggle */
+	.ml-time-picker__period {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		margin-inline-start: var(--ml-space-2);
+	}
+
+	.ml-time-picker__period-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: var(--ml-space-1-5) var(--ml-space-2-5);
+		border: var(--ml-time-picker-border-width, var(--ml-border)) solid var(--ml-time-picker-period-border-color, var(--ml-color-border));
+		border-radius: var(--ml-time-picker-period-border-radius, var(--ml-radius-md));
+		background-color: var(--ml-time-picker-period-bg, var(--ml-color-surface));
+		font-family: var(--ml-time-picker-font-family, var(--ml-font-sans));
+		font-size: var(--ml-time-picker-period-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-time-picker-period-font-weight, var(--ml-font-semibold));
+		color: var(--ml-time-picker-period-color, var(--ml-color-text));
+		cursor: pointer;
+		transition:
+			background-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out)),
+			border-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-time-picker__period-btn:hover {
+		background-color: var(--ml-time-picker-period-hover-bg, var(--ml-color-surface-raised));
+		border-color: var(--ml-time-picker-period-hover-border-color, var(--ml-color-border-strong));
+	}
+
+	.ml-time-picker__period-btn:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	/* Footer */
+	.ml-time-picker__footer {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		padding-top: var(--ml-space-3);
+		margin-top: var(--ml-space-3);
+		border-top: var(--ml-time-picker-border-width, var(--ml-border)) solid var(--ml-time-picker-popover-border-color, var(--ml-color-border));
+	}
+
+	.ml-time-picker__now-btn,
+	.ml-time-picker__confirm-btn {
+		border: var(--ml-time-picker-border-width, var(--ml-border)) solid var(--ml-time-picker-footer-btn-border-color, var(--ml-color-border));
+		border-radius: var(--ml-time-picker-footer-btn-border-radius, var(--ml-radius-md));
+		background-color: var(--ml-time-picker-footer-btn-bg, var(--ml-color-surface));
+		font-family: var(--ml-time-picker-font-family, var(--ml-font-sans));
+		font-size: var(--ml-time-picker-footer-btn-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-time-picker-footer-btn-font-weight, var(--ml-font-medium));
+		color: var(--ml-time-picker-footer-btn-color, var(--ml-color-text));
+		padding: var(--ml-space-1-5) var(--ml-space-3);
+		cursor: pointer;
+		transition:
+			background-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out)),
+			border-color var(--ml-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-time-picker__now-btn:hover,
+	.ml-time-picker__confirm-btn:hover {
+		background-color: var(--ml-time-picker-footer-btn-hover-bg, var(--ml-color-surface-raised));
+		border-color: var(--ml-time-picker-footer-btn-hover-border-color, var(--ml-color-border-strong));
+	}
+
+	.ml-time-picker__now-btn:focus-visible,
+	.ml-time-picker__confirm-btn:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-time-picker__confirm-btn {
+		background-color: var(--ml-time-picker-confirm-bg, var(--ml-color-primary));
+		border-color: var(--ml-time-picker-confirm-border-color, var(--ml-color-primary));
+		color: var(--ml-time-picker-confirm-color, var(--ml-color-text-inverse));
+	}
+
+	.ml-time-picker__confirm-btn:hover {
+		background-color: var(--ml-time-picker-confirm-hover-bg, var(--ml-color-primary-hover));
+		border-color: var(--ml-time-picker-confirm-hover-border-color, var(--ml-color-primary-hover));
+	}
+
+	/* Hint / Error */
+	.ml-time-picker__hint,
+	.ml-time-picker__error {
+		display: block;
+		margin-top: var(--ml-time-picker-label-margin-bottom, var(--ml-space-1-5));
+		font-size: var(--ml-time-picker-hint-font-size, var(--ml-text-sm));
+		line-height: var(--ml-time-picker-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-time-picker__hint {
+		color: var(--ml-time-picker-hint-color, var(--ml-color-text-muted));
+	}
+
+	.ml-time-picker__error {
+		color: var(--ml-time-picker-error-color, var(--ml-color-danger));
+	}
+
+	/*
+	 * Forced colors (Windows High Contrast): box-shadow rings and background
+	 * highlights are not painted there, so focus falls back to a real outline.
+	 */
+	@media (forced-colors: active) {
+		.ml-time-picker__trigger:focus-within,
+		.ml-time-picker__spin-btn:focus-visible,
+		.ml-time-picker__period-btn:focus-visible,
+		.ml-time-picker__now-btn:focus-visible,
+		.ml-time-picker__confirm-btn:focus-visible {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+
+		.ml-time-picker__spin-input:focus {
+			outline: 2px solid Highlight;
+			outline-offset: -2px;
+		}
+	}
+`;
+registerAdapter((el) => el.tagName === "ML-TIME-PICKER", {
+	inputEvent: "ml:change",
+	blurEvent: "focusout",
+	getValue: (el) => el.value ?? "",
+	setValue: (el, value) => {
+		el.value = value !== null && value !== void 0 ? String(value) : "";
+	},
+	setDisabled: (el, disabled) => {
+		el.disabled = disabled;
+	}
+});
+function pad(n) {
+	return String(n).padStart(2, "0");
+}
+function formatDisplay(value, use12Hour) {
+	if (!value) return "";
+	const parts = value.split(":");
+	if (parts.length < 2) return value;
+	let h = parseInt(parts[0], 10);
+	const m = parts[1];
+	const s = parts[2];
+	const timeSuffix = s ? `:${s}` : "";
+	if (!use12Hour) return `${pad(h)}:${m}${timeSuffix}`;
+	const period = h >= 12 ? "PM" : "AM";
+	if (h === 0) h = 12;
+	else if (h > 12) h -= 12;
+	return `${h}:${m}${timeSuffix} ${period}`;
+}
+function clamp(val, min, max) {
+	if (val < min) return max;
+	if (val > max) return min;
+	return val;
+}
+var TimePickerComponent = class TimePickerComponent$1 {
+	constructor() {
+		this.value = "";
+		this.placeholder = "Select time";
+		this.label = "";
+		this.hint = "";
+		this.error = "";
+		this.size = "md";
+		this.disabled = false;
+		this.required = false;
+		this.min = "";
+		this.max = "";
+		this.step = 15;
+		this.twelveHour = true;
+		this.isOpen = false;
+		this.editHour = 0;
+		this.editMinute = 0;
+		this.editSecond = 0;
+		this.editPeriod = "AM";
+		this._positioner = new OverlayPositioner(() => ({
+			placement: "bottom-start",
+			offset: 4
+		}));
+		this._draft = null;
+		this.togglePopover = () => {
+			if (this.disabled) return;
+			const popoverEl = this.getPopoverEl();
+			if (popoverEl) popoverEl.togglePopover();
+		};
+		this.incrementHour = () => {
+			this.commitDraft();
+			if (this.use12Hour) {
+				const base = this.editPeriod === "AM" ? 0 : 12;
+				this.editHour = base + (this.editHour - base + 1) % 12;
+			} else this.editHour = clamp(this.editHour + 1, 0, 23);
+		};
+		this.decrementHour = () => {
+			this.commitDraft();
+			if (this.use12Hour) {
+				const base = this.editPeriod === "AM" ? 0 : 12;
+				this.editHour = base + (this.editHour - base - 1 + 12) % 12;
+			} else this.editHour = clamp(this.editHour - 1, 0, 23);
+		};
+		this.incrementMinute = () => {
+			this.commitDraft();
+			this.editMinute = clamp(this.editMinute + 1, 0, 59);
+		};
+		this.decrementMinute = () => {
+			this.commitDraft();
+			this.editMinute = clamp(this.editMinute - 1, 0, 59);
+		};
+		this.incrementSecond = () => {
+			this.commitDraft();
+			this.editSecond = clamp(this.editSecond + 1, 0, 59);
+		};
+		this.decrementSecond = () => {
+			this.commitDraft();
+			this.editSecond = clamp(this.editSecond - 1, 0, 59);
+		};
+		this.togglePeriod = () => {
+			this.commitDraft();
+			this.editPeriod = this.editPeriod === "AM" ? "PM" : "AM";
+			const h12 = this.editHour % 12 || 12;
+			this.editHour = this.to24Hour(h12, this.editPeriod);
+		};
+		this.confirmSelection = () => {
+			this.commitDraft();
+			this.clampEditToRange();
+			let timeStr = `${pad(this.editHour)}:${pad(this.editMinute)}`;
+			if (this.showSeconds) timeStr += `:${pad(this.editSecond)}`;
+			this.commitValue(timeStr);
+			this.closePopover();
+		};
+		this.handleNowClick = () => {
+			this._draft = null;
+			const now = /* @__PURE__ */ new Date();
+			this.editHour = now.getHours();
+			this.editMinute = now.getMinutes();
+			this.editSecond = now.getSeconds();
+			this.editPeriod = this.editHour >= 12 ? "PM" : "AM";
+			this.clampEditToRange();
+		};
+		this.handleTimeInput = (event) => {
+			const input = event.target;
+			if (input.value && !this.isWithinRange(input.value)) return;
+			this.commitValue(input.value);
+		};
+		this.handleTimeBlur = (event) => {
+			const input = event.target;
+			if (input.value && !this.isWithinRange(input.value)) input.value = this.value;
+		};
+		this.handleInputClick = () => {
+			if (!this.isOpen) this.togglePopover();
+		};
+		this.handleKeyDown = (event) => {
+			if (event.key === "Escape" && this.isOpen) {
+				event.preventDefault();
+				this.closePopover();
+			}
+			if (event.key === " ") {
+				event.preventDefault();
+				if (!this.isOpen) this.togglePopover();
+			}
+			if (event.key === "F4" || event.altKey && event.key === "ArrowDown") {
+				event.preventDefault();
+				if (!this.isOpen) this.togglePopover();
+			}
+		};
+		this.handleHourInput = (event) => this.updateDraft("hour", event);
+		this.handleMinuteInput = (event) => this.updateDraft("minute", event);
+		this.handleSecondInput = (event) => this.updateDraft("second", event);
+		this.handleHourBlur = (event) => this.settleField(event);
+		this.handleMinuteBlur = (event) => this.settleField(event);
+		this.handleSecondBlur = (event) => this.settleField(event);
+		this.handleInputFocus = (event) => {
+			event.target.select();
+		};
+		this.handleSpinnerKeyDown = (event) => {
+			const target = event.target;
+			if (event.key === "ArrowUp") {
+				event.preventDefault();
+				const label = target.getAttribute("aria-label");
+				if (label === "Hour") this.incrementHour();
+				else if (label === "Minute") this.incrementMinute();
+				else if (label === "Second") this.incrementSecond();
+			} else if (event.key === "ArrowDown") {
+				event.preventDefault();
+				const label = target.getAttribute("aria-label");
+				if (label === "Hour") this.decrementHour();
+				else if (label === "Minute") this.decrementMinute();
+				else if (label === "Second") this.decrementSecond();
+			} else if (event.key === "Enter") {
+				event.preventDefault();
+				this.confirmSelection();
+			}
+		};
+		this._handleToggle = (event) => {
+			if (event.newState === "open") {
+				this.isOpen = true;
+				this.syncEditFromValue();
+				this.startPositioning();
+			} else {
+				this.isOpen = false;
+				this._positioner.stop();
+				this.returnFocus();
+			}
+		};
+	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	get use12Hour() {
+		return this.twelveHour;
+	}
+	get showSeconds() {
+		return Number(this.step) === 1;
+	}
+	get displayValue() {
+		return formatDisplay(this.value, this.use12Hour);
+	}
+	get displayHour() {
+		if (this._draft?.field === "hour") return this._draft.text;
+		if (this.use12Hour) {
+			let h = this.editHour;
+			if (h === 0) h = 12;
+			else if (h > 12) h -= 12;
+			return String(h);
+		}
+		return pad(this.editHour);
+	}
+	get displayMinute() {
+		if (this._draft?.field === "minute") return this._draft.text;
+		return pad(this.editMinute);
+	}
+	get displaySecond() {
+		if (this._draft?.field === "second") return this._draft.text;
+		return pad(this.editSecond);
+	}
+	onConnect() {
+		const popoverEl = this.getPopoverEl();
+		if (popoverEl) popoverEl.addEventListener("toggle", this._handleToggle);
+	}
+	onDisconnect() {
+		this.isOpen = false;
+		this._draft = null;
+		this._positioner.stop();
+		const popoverEl = this.getPopoverEl();
+		if (popoverEl) popoverEl.removeEventListener("toggle", this._handleToggle);
+	}
+	updateDraft(field, event) {
+		const input = event.target;
+		const text = input.value.replace(/\D/g, "").slice(0, 2);
+		if (input.value !== text) input.value = text;
+		this._draft = {
+			field,
+			text
+		};
+	}
+	commitDraft() {
+		const draft = this._draft;
+		this._draft = null;
+		if (!draft || draft.text === "") return;
+		const typed = Number.parseInt(draft.text, 10);
+		if (draft.field === "minute") this.editMinute = Math.min(typed, 59);
+		else if (draft.field === "second") this.editSecond = Math.min(typed, 59);
+		else if (this.use12Hour) this.editHour = this.to24Hour(Math.max(1, Math.min(typed, 12)), this.editPeriod);
+		else this.editHour = Math.min(typed, 23);
+	}
+	settleField(event) {
+		this.commitDraft();
+		const input = event?.target;
+		if (!input) return;
+		const label = input.getAttribute("aria-label");
+		input.value = label === "Hour" ? this.displayHour : label === "Minute" ? this.displayMinute : this.displaySecond;
+	}
+	to24Hour(h12, period) {
+		if (period === "AM") return h12 === 12 ? 0 : h12;
+		return h12 === 12 ? 12 : h12 + 12;
+	}
+	syncEditFromValue() {
+		this._draft = null;
+		if (this.value) {
+			const parts = this.value.split(":");
+			this.editHour = parseInt(parts[0], 10) || 0;
+			this.editMinute = parseInt(parts[1], 10) || 0;
+			this.editSecond = parts[2] ? parseInt(parts[2], 10) : 0;
+		} else {
+			const now = /* @__PURE__ */ new Date();
+			this.editHour = now.getHours();
+			this.editMinute = now.getMinutes();
+			this.editSecond = 0;
+		}
+		this.editPeriod = this.editHour >= 12 ? "PM" : "AM";
+	}
+	commitValue(timeStr) {
+		this.value = timeStr;
+		this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+			bubbles: true,
+			composed: true,
+			detail: { value: timeStr }
+		}));
+	}
+	closePopover() {
+		const popoverEl = this.getPopoverEl();
+		if (popoverEl && this.isOpen) popoverEl.hidePopover();
+	}
+	startPositioning() {
+		const triggerEl = this.getTriggerEl();
+		const popoverEl = this.getPopoverEl();
+		if (!triggerEl || !popoverEl) return;
+		this._positioner.start(triggerEl, popoverEl);
+	}
+	returnFocus() {
+		const active = getDeepActiveElement();
+		if (active !== null && active !== document.body && !this.elementRef.contains(active) && !this.elementRef.shadowRoot?.contains(active)) return;
+		this.getInputEl()?.focus();
+	}
+	toSeconds(time) {
+		const [hours, minutes, seconds = 0] = time.split(":").map((part) => Number.parseInt(part, 10));
+		return minutes === void 0 || [
+			hours,
+			minutes,
+			seconds
+		].some(Number.isNaN) ? null : hours * 3600 + minutes * 60 + seconds;
+	}
+	isWithinRange(time) {
+		const value = this.toSeconds(time);
+		const min = this.min ? this.toSeconds(this.min) : null;
+		const max = this.max ? this.toSeconds(this.max) : null;
+		if (value === null) return true;
+		if (min !== null && max !== null && min > max) return value >= min || value <= max;
+		return (min === null || value >= min) && (max === null || value <= max);
+	}
+	clampEditToRange() {
+		const current = `${pad(this.editHour)}:${pad(this.editMinute)}:${pad(this.showSeconds ? this.editSecond : 0)}`;
+		if (this.isWithinRange(current)) return;
+		const min = this.min ? this.toSeconds(this.min) : null;
+		const max = this.max ? this.toSeconds(this.max) : null;
+		const clamped = min !== null && this.toSeconds(current) < min ? min : max ?? min ?? 0;
+		this.editHour = Math.floor(clamped / 3600);
+		this.editMinute = Math.floor(clamped % 3600 / 60);
+		this.editSecond = clamped % 60;
+		this.editPeriod = this.editHour >= 12 ? "PM" : "AM";
+	}
+	getInputEl() {
+		return this.elementRef.shadowRoot?.querySelector(".ml-time-picker__input");
+	}
+	getTriggerEl() {
+		return this.elementRef.shadowRoot?.querySelector(".ml-time-picker__trigger");
+	}
+	getPopoverEl() {
+		return this.elementRef.shadowRoot?.querySelector(".ml-time-picker__popover");
+	}
+};
+TimePickerComponent = __decorate([MelodicComponent({
+	selector: "ml-time-picker",
+	template: timePickerTemplate,
+	styles: timePickerStyles,
+	attributes: [
+		"value",
+		"placeholder",
+		"label",
+		"hint",
+		"error",
+		"size",
+		"disabled",
+		"required",
+		"min",
+		"max",
+		"step",
+		"twelve-hour",
+		"aria-label"
+	]
+})], TimePickerComponent);
+function dateTimePickerTemplate(c) {
+	return html`
+		<div class=${classMap({
+		"ml-date-time-picker": true,
+		[`ml-date-time-picker--${c.size}`]: true,
+		"ml-date-time-picker--error": !!c.error,
+		"ml-date-time-picker--disabled": c.disabled
+	})}>
+			${when(!!c.label, () => html`
+				<label id="label" class="ml-date-time-picker__label">
+					${c.label}
+					${when(c.required, () => html`<span class="ml-date-time-picker__required">*</span>`)}
+				</label>
+			`)}
+
+			<div
+				class="ml-date-time-picker__row"
+				role="group"
+				aria-labelledby=${c.label ? "label" : void 0}
+				aria-label=${c.label ? void 0 : c.hostLabel}
+				aria-describedby=${c.error ? "error" : c.hint ? "hint" : void 0}
+			>
+				<ml-date-picker
+					.value=${c.dateValue}
+					size=${c.size}
+					?disabled=${c.disabled}
+					?required=${c.required}
+					min=${c.minDate}
+					max=${c.maxDate}
+					locale=${c.locale}
+					week-starts-on=${c.weekStartsOn}
+					aria-label="Date"
+					placeholder="Select date"
+				></ml-date-picker>
+
+				<span class="ml-date-time-picker__divider"></span>
+
+				<ml-time-picker
+					.value=${c.timeValue}
+					size=${c.size}
+					?disabled=${c.disabled}
+					min=${c.minTime}
+					max=${c.maxTime}
+					step=${c.step}
+					aria-label="Time"
+					.twelveHour=${c.use12Hour}
+					placeholder="Select time"
+				></ml-time-picker>
+
+				${when(!!c.tzLabelText, () => html`
+					<span class="ml-date-time-picker__tz-label" aria-label="Timezone">${c.tzLabelText}</span>
+				`)}
+			</div>
+
+			${when(c.showViewerHint, () => html`
+				<span class="ml-date-time-picker__viewer-hint">${c.viewerHintText}</span>
+			`)}
+
+			${when(!!c.error, () => html`<span id="error" class="ml-date-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`)}
+		</div>
+	`;
+}
+const dateTimePickerStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Label
+	 * --ml-date-time-picker-label-font-size: var(--ml-text-sm)
+	 * --ml-date-time-picker-label-font-weight: var(--ml-font-medium)
+	 * --ml-date-time-picker-label-color: var(--ml-color-text-secondary)
+	 * --ml-date-time-picker-label-line-height: var(--ml-leading-tight)
+	 * --ml-date-time-picker-label-margin-bottom: var(--ml-space-1-5)
+	 *
+	 * Required indicator
+	 * --ml-date-time-picker-required-color: var(--ml-color-danger)
+	 *
+	 * Row (unified input border)
+	 * --ml-date-time-picker-border-width: var(--ml-border)
+	 * --ml-date-time-picker-border-color: var(--ml-color-border)
+	 * --ml-date-time-picker-border-radius: var(--ml-radius-md)
+	 * --ml-date-time-picker-bg: var(--ml-color-input-bg)
+	 *
+	 * Focus
+	 * --ml-date-time-picker-focus-border-color: var(--ml-color-primary)
+	 * --ml-date-time-picker-focus-shadow: var(--ml-shadow-focus-ring)
+	 *
+	 * Error
+	 * --ml-date-time-picker-error-border-color: var(--ml-color-danger)
+	 * --ml-date-time-picker-error-focus-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15)
+	 * --ml-date-time-picker-error-color: var(--ml-color-danger)
+	 *
+	 * Disabled
+	 * --ml-date-time-picker-disabled-opacity: 0.5
+	 * --ml-date-time-picker-disabled-bg: var(--ml-color-surface-sunken)
+	 *
+	 * Divider
+	 * --ml-date-time-picker-divider-color: var(--ml-color-border)
+	 *
+	 * Hint
+	 * --ml-date-time-picker-hint-color: var(--ml-color-text-muted)
+	 * --ml-date-time-picker-hint-font-size: var(--ml-text-sm)
+	 *
+	 * Timezone label
+	 * --ml-date-time-picker-tz-label-color: var(--ml-color-text-muted)
+	 * --ml-date-time-picker-tz-label-font-size: var(--ml-text-sm)
+	 * --ml-date-time-picker-tz-label-font-weight: var(--ml-font-medium)
+	 * --ml-date-time-picker-tz-label-padding-x: var(--ml-space-2-5)
+	 *
+	 * Viewer hint (subdued line below input)
+	 * --ml-date-time-picker-viewer-hint-color: var(--ml-color-text-muted)
+	 * --ml-date-time-picker-viewer-hint-font-size: var(--ml-text-xs)
+	 * --ml-date-time-picker-viewer-hint-margin-top: var(--ml-space-1)
+	 *
+	 * Transition
+	 * --ml-date-time-picker-transition-duration: var(--ml-duration-150)
+	 * --ml-date-time-picker-transition-easing: var(--ml-ease-in-out)
+	 */
+
+	:host {
+		display: block;
+	}
+
+	/* Label */
+	.ml-date-time-picker__label {
+		display: block;
+		font-size: var(--ml-date-time-picker-label-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-date-time-picker-label-font-weight, var(--ml-font-medium));
+		color: var(--ml-date-time-picker-label-color, var(--ml-color-text-secondary));
+		margin-bottom: var(--ml-date-time-picker-label-margin-bottom, var(--ml-space-1-5));
+		line-height: var(--ml-date-time-picker-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-date-time-picker__required {
+		color: var(--ml-date-time-picker-required-color, var(--ml-color-danger));
+		margin-inline-start: var(--ml-space-0-5);
+	}
+
+	/* Unified row -- acts as the single input border */
+	.ml-date-time-picker__row {
+		display: flex;
+		align-items: stretch;
+		border: var(--ml-date-time-picker-border-width, var(--ml-border)) solid var(--ml-date-time-picker-border-color, var(--ml-color-border));
+		border-radius: var(--ml-date-time-picker-border-radius, var(--ml-radius-md));
+		background-color: var(--ml-date-time-picker-bg, var(--ml-color-input-bg));
+		transition:
+			border-color var(--ml-date-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-date-time-picker-transition-easing, var(--ml-ease-in-out)),
+			box-shadow var(--ml-date-time-picker-transition-duration, var(--ml-duration-150)) var(--ml-date-time-picker-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-date-time-picker__row:focus-within {
+		border-color: var(--ml-date-time-picker-focus-border-color, var(--ml-color-primary));
+		box-shadow: var(--ml-date-time-picker-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-date-time-picker--error .ml-date-time-picker__row {
+		border-color: var(--ml-date-time-picker-error-border-color, var(--ml-color-danger));
+	}
+
+	.ml-date-time-picker--error .ml-date-time-picker__row:focus-within {
+		box-shadow: var(--ml-date-time-picker-error-focus-shadow, 0 0 0 3px rgba(239, 68, 68, 0.15));
+	}
+
+	/* Child pickers -- strip their individual borders, hover borders & focus rings */
+	.ml-date-time-picker__row > ml-date-picker,
+	.ml-date-time-picker__row > ml-time-picker {
+		flex: 1;
+		min-width: 0;
+		--ml-color-border: transparent;
+		--ml-color-border-strong: transparent;
+		--ml-trigger-focus-border: transparent;
+		--ml-shadow-focus-ring: none;
+	}
+
+	/* Vertical divider between pickers */
+	.ml-date-time-picker__divider {
+		width: 1px;
+		align-self: stretch;
+		background-color: var(--ml-date-time-picker-divider-color, var(--ml-color-border));
+		margin: var(--ml-space-1-5) 0;
+		flex-shrink: 0;
+	}
+
+	/* Timezone label (e.g. EDT) trailing the inputs */
+	.ml-date-time-picker__tz-label {
+		display: inline-flex;
+		align-items: center;
+		padding: 0 var(--ml-date-time-picker-tz-label-padding-x, var(--ml-space-2-5));
+		font-size: var(--ml-date-time-picker-tz-label-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-date-time-picker-tz-label-font-weight, var(--ml-font-medium));
+		color: var(--ml-date-time-picker-tz-label-color, var(--ml-color-text-muted));
+		flex-shrink: 0;
+		user-select: none;
+	}
+
+	/* Viewer-hint line: shows the same instant in the viewer's local zone */
+	.ml-date-time-picker__viewer-hint {
+		display: block;
+		margin-top: var(--ml-date-time-picker-viewer-hint-margin-top, var(--ml-space-1));
+		font-size: var(--ml-date-time-picker-viewer-hint-font-size, var(--ml-text-xs));
+		color: var(--ml-date-time-picker-viewer-hint-color, var(--ml-color-text-muted));
+		line-height: var(--ml-date-time-picker-label-line-height, var(--ml-leading-tight));
+	}
+
+	/* Disabled */
+	.ml-date-time-picker--disabled .ml-date-time-picker__row {
+		opacity: var(--ml-date-time-picker-disabled-opacity, 0.5);
+		pointer-events: none;
+		background-color: var(--ml-date-time-picker-disabled-bg, var(--ml-color-surface-sunken));
+	}
+
+	/* Hint / Error */
+	.ml-date-time-picker__hint,
+	.ml-date-time-picker__error {
+		display: block;
+		margin-top: var(--ml-date-time-picker-label-margin-bottom, var(--ml-space-1-5));
+		font-size: var(--ml-date-time-picker-hint-font-size, var(--ml-text-sm));
+		line-height: var(--ml-date-time-picker-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-date-time-picker__hint {
+		color: var(--ml-date-time-picker-hint-color, var(--ml-color-text-muted));
+	}
+
+	.ml-date-time-picker__error {
+		color: var(--ml-date-time-picker-error-color, var(--ml-color-danger));
+	}
+
+	/*
+	 * Forced colors (Windows High Contrast): box-shadow rings and background
+	 * highlights are not painted there, so focus falls back to a real outline.
+	 */
+	@media (forced-colors: active) {
+		.ml-date-time-picker__row:focus-within {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+	}
+`;
+var DAY_MS = 1440 * 60 * 1e3;
+var UTC_RE = /(?:Z|[+-]\d{2}:?\d{2})$/;
+function isUtcIsoString(value) {
+	return !!value && UTC_RE.test(value);
+}
+function getZonedParts(date, timeZone) {
+	const fmt = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		hourCycle: "h23",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit"
+	});
+	const parts = {};
+	for (const p of fmt.formatToParts(date)) if (p.type !== "literal") parts[p.type] = p.value;
+	return {
+		year: Number(parts.year),
+		month: Number(parts.month),
+		day: Number(parts.day),
+		hour: Number(parts.hour) === 24 ? 0 : Number(parts.hour),
+		minute: Number(parts.minute),
+		second: Number(parts.second)
+	};
+}
+function getZoneOffsetMs(date, timeZone) {
+	const p = getZonedParts(date, timeZone);
+	return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - date.getTime();
+}
+function naiveToUtcIso(naive, timeZone) {
+	if (!naive) return "";
+	const padded = naive.length === 16 ? `${naive}:00` : naive;
+	const naiveAsUtc = /* @__PURE__ */ new Date(`${padded}Z`);
+	if (Number.isNaN(naiveAsUtc.getTime())) return "";
+	const naiveMs = naiveAsUtc.getTime();
+	const before = getZoneOffsetMs(new Date(naiveMs - DAY_MS), timeZone);
+	const after = getZoneOffsetMs(new Date(naiveMs + DAY_MS), timeZone);
+	const candidates = (before === after ? [before] : [before, after]).map((offset$1) => ({
+		offset: offset$1,
+		instant: naiveMs - offset$1
+	})).filter(({ offset: offset$1, instant }) => getZoneOffsetMs(new Date(instant), timeZone) === offset$1).map(({ instant }) => instant);
+	if (candidates.length > 0) return new Date(Math.min(...candidates)).toISOString();
+	return new Date(naiveMs - before).toISOString();
+}
+function utcToNaive(instant, timeZone) {
+	const date = typeof instant === "string" ? new Date(instant) : instant;
+	if (Number.isNaN(date.getTime())) return "";
+	const p = getZonedParts(date, timeZone);
+	const pad$1 = (n) => String(n).padStart(2, "0");
+	return `${p.year}-${pad$1(p.month)}-${pad$1(p.day)}T${pad$1(p.hour)}:${pad$1(p.minute)}`;
+}
+function formatTimezoneLabel(instant, timeZone, format) {
+	if (format === "none" || !timeZone) return "";
+	const timeZoneName = format === "long" ? "long" : format === "offset" ? "shortOffset" : "short";
+	try {
+		return new Intl.DateTimeFormat("en-US", {
+			timeZone,
+			timeZoneName
+		}).formatToParts(instant).find((p) => p.type === "timeZoneName")?.value ?? "";
+	} catch {
+		return "";
+	}
+}
+function getLocalTimeZone() {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+	} catch {
+		return "UTC";
+	}
+}
+function viewerOffsetDiffersAt(instant, timeZone) {
+	const local = getLocalTimeZone();
+	if (!timeZone || local === timeZone) return false;
+	return getZoneOffsetMs(instant, local) !== getZoneOffsetMs(instant, timeZone);
+}
+function formatViewerHint(instant, format = "short") {
+	const local = getLocalTimeZone();
+	const [, time] = utcToNaive(instant, local).split("T");
+	const [hStr, mStr] = (time ?? "").split(":");
+	const h24 = Number(hStr);
+	const period = h24 >= 12 ? "PM" : "AM";
+	let h12 = h24 % 12;
+	if (h12 === 0) h12 = 12;
+	return {
+		wallClock: `${h12}:${mStr} ${period}`,
+		label: formatTimezoneLabel(instant, local, format)
+	};
+}
+registerAdapter((el) => el.tagName === "ML-DATE-TIME-PICKER", {
+	inputEvent: "ml:change",
+	blurEvent: "focusout",
+	getValue: (el) => el.value ?? "",
+	setValue: (el, value) => {
+		el.value = value !== null && value !== void 0 ? String(value) : "";
+	},
+	setDisabled: (el, disabled) => {
+		el.disabled = disabled;
+	}
+});
+var MONTH_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+function formatDateTimeDisplay(value, use12Hour) {
+	if (!value) return "";
+	const [datePart, timePart] = value.split("T");
+	if (!datePart) return "";
+	const dateParts = datePart.split("-");
+	if (dateParts.length !== 3) return value;
+	const month = parseInt(dateParts[1], 10) - 1;
+	const day = parseInt(dateParts[2], 10);
+	const year = parseInt(dateParts[0], 10);
+	let display = `${MONTH_SHORT[month]} ${day}, ${year}`;
+	if (timePart) {
+		const timeParts = timePart.split(":");
+		let h = parseInt(timeParts[0], 10);
+		const m = timeParts[1];
+		if (use12Hour) {
+			const period = h >= 12 ? "PM" : "AM";
+			if (h === 0) h = 12;
+			else if (h > 12) h -= 12;
+			display += ` ${h}:${m} ${period}`;
+		} else display += ` ${String(h).padStart(2, "0")}:${m}`;
+	}
+	return display;
+}
+var DateTimePickerComponent = class DateTimePickerComponent$1 {
+	constructor() {
+		this.value = "";
+		this.placeholder = "Select date and time";
+		this.label = "";
+		this.hint = "";
+		this.error = "";
+		this.size = "md";
+		this.disabled = false;
+		this.required = false;
+		this.minDate = "";
+		this.maxDate = "";
+		this.minTime = "";
+		this.maxTime = "";
+		this.step = 15;
+		this.twelveHour = true;
+		this.timezone = "";
+		this.timezoneLabel = "short";
+		this.viewerHint = false;
+		this.locale = "";
+		this.weekStartsOn = 0;
+		this.dateValue = "";
+		this.timeValue = "";
+		this._listeners = [];
+		this._lastSyncedValue = "";
+	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	get use12Hour() {
+		return this.twelveHour;
+	}
+	get displayValue() {
+		return formatDateTimeDisplay(this.naiveValue, this.use12Hour);
+	}
+	get naiveValue() {
+		if (this.dateValue && this.timeValue) return `${this.dateValue}T${this.timeValue}`;
+		if (this.dateValue) return this.dateValue;
+		if (this.timeValue) return this.timeValue;
+		return "";
+	}
+	get valueUtc() {
+		if (!this.timezone) return "";
+		const naive = this.naiveValue;
+		if (!naive || !naive.includes("T")) return "";
+		return naiveToUtcIso(naive, this.timezone);
+	}
+	get tzLabelText() {
+		if (!this.timezone || this.timezoneLabel === "none") return "";
+		return formatTimezoneLabel(this.currentInstant() ?? /* @__PURE__ */ new Date(), this.timezone, this.timezoneLabel);
+	}
+	get showViewerHint() {
+		if (!this.viewerHint || !this.timezone) return false;
+		const instant = this.currentInstant();
+		if (!instant) return false;
+		return viewerOffsetDiffersAt(instant, this.timezone);
+	}
+	get viewerHintText() {
+		const instant = this.currentInstant();
+		if (!instant) return "";
+		const { wallClock, label } = formatViewerHint(instant, "short");
+		return label ? `(${wallClock} ${label} your time)` : `(${wallClock} your time)`;
+	}
+	onCreate() {
+		this.syncFromValue();
+	}
+	onConnect() {
+		this.attachChildListeners();
+	}
+	onDisconnect() {
+		for (const cleanup of this._listeners) cleanup();
+		this._listeners = [];
+	}
+	onPropertyChange(name, _oldVal, _newVal) {
+		if (name === "timezone") {
+			this._lastSyncedValue = "";
+			queueMicrotask(() => this.syncFromValue());
+			return;
+		}
+		if (name === "value") queueMicrotask(() => this.syncFromValue());
+	}
+	currentInstant() {
+		if (!this.timezone) return null;
+		const utcIso = this.valueUtc;
+		if (!utcIso) return null;
+		const d = new Date(utcIso);
+		return Number.isNaN(d.getTime()) ? null : d;
+	}
+	syncFromValue() {
+		const incoming = this.value ?? "";
+		if (incoming === this._lastSyncedValue) return;
+		this._lastSyncedValue = incoming;
+		if (!incoming) {
+			this.dateValue = "";
+			this.timeValue = "";
+			return;
+		}
+		if (this.timezone && isUtcIsoString(incoming)) {
+			const [datePart$1, timePart$1] = utcToNaive(incoming, this.timezone).split("T");
+			if (datePart$1) this.dateValue = datePart$1;
+			if (timePart$1) this.timeValue = timePart$1;
+			return;
+		}
+		const [datePart, timePart = ""] = !incoming.includes("T") && /^\d{1,2}:\d{2}/.test(incoming) ? ["", incoming] : incoming.split("T");
+		this.dateValue = datePart;
+		this.timeValue = timePart;
+		if (this.timezone && datePart && timePart) this.emitChange();
+	}
+	attachChildListeners() {
+		const shadow = this.elementRef.shadowRoot;
+		if (!shadow) return;
+		const datePicker = shadow.querySelector("ml-date-picker");
+		const timePicker = shadow.querySelector("ml-time-picker");
+		if (datePicker) {
+			const handler = (e) => {
+				e.stopPropagation();
+				this.dateValue = e.detail.value;
+				this.emitChange();
+			};
+			datePicker.addEventListener("ml:change", handler);
+			this._listeners.push(() => datePicker.removeEventListener("ml:change", handler));
+		}
+		if (timePicker) {
+			const handler = (e) => {
+				e.stopPropagation();
+				this.timeValue = e.detail.value;
+				this.emitChange();
+			};
+			timePicker.addEventListener("ml:change", handler);
+			this._listeners.push(() => timePicker.removeEventListener("ml:change", handler));
+		}
+		if (datePicker && timePicker) {
+			const dateInput = datePicker.shadowRoot?.querySelector("input");
+			const timeInput = timePicker.shadowRoot?.querySelector("input");
+			if (dateInput && timeInput) {
+				let tabForward = false;
+				let tabBackward = false;
+				const dateKeydown = (e) => {
+					if (e.key === "Tab" && !e.shiftKey) {
+						tabForward = true;
+						requestAnimationFrame(() => {
+							tabForward = false;
+						});
+					}
+				};
+				const dateFocusOut = () => {
+					if (tabForward) {
+						tabForward = false;
+						timeInput.focus();
+					}
+				};
+				dateInput.addEventListener("keydown", dateKeydown);
+				dateInput.addEventListener("focusout", dateFocusOut);
+				this._listeners.push(() => {
+					dateInput.removeEventListener("keydown", dateKeydown);
+					dateInput.removeEventListener("focusout", dateFocusOut);
+				});
+				const timeKeydown = (e) => {
+					if (e.key === "Tab" && e.shiftKey) {
+						tabBackward = true;
+						requestAnimationFrame(() => {
+							tabBackward = false;
+						});
+					}
+				};
+				const timeFocusOut = () => {
+					if (tabBackward) {
+						tabBackward = false;
+						dateInput.focus();
+					}
+				};
+				timeInput.addEventListener("keydown", timeKeydown);
+				timeInput.addEventListener("focusout", timeFocusOut);
+				this._listeners.push(() => {
+					timeInput.removeEventListener("keydown", timeKeydown);
+					timeInput.removeEventListener("focusout", timeFocusOut);
+				});
+			}
+		}
+	}
+	emitChange() {
+		this.value = this.naiveValue;
+		this._lastSyncedValue = this.value;
+		const detail = {
+			value: this.value,
+			date: this.dateValue,
+			time: this.timeValue
+		};
+		if (this.timezone) {
+			detail.timezone = this.timezone;
+			const utc = this.valueUtc;
+			if (utc) detail.valueUtc = utc;
+		}
+		this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+			bubbles: true,
+			composed: true,
+			detail
+		}));
+	}
+};
+DateTimePickerComponent = __decorate([MelodicComponent({
+	selector: "ml-date-time-picker",
+	template: dateTimePickerTemplate,
+	styles: dateTimePickerStyles,
+	attributes: [
+		"value",
+		"placeholder",
+		"label",
+		"hint",
+		"error",
+		"size",
+		"disabled",
+		"required",
+		"min-date",
+		"max-date",
+		"min-time",
+		"max-time",
+		"step",
+		"twelve-hour",
+		"timezone",
+		"timezone-label",
+		"viewer-hint",
+		"locale",
+		"week-starts-on",
+		"aria-label"
+	]
+})], DateTimePickerComponent);
+function autocompleteTemplate(c) {
+	return html`
+		<div
+			class=${classMap({
+		"ml-autocomplete": true,
+		[`ml-autocomplete--${c.size}`]: true,
+		"ml-autocomplete--open": c.isOpen,
+		"ml-autocomplete--disabled": c.disabled,
+		"ml-autocomplete--error": !!c.error,
+		"ml-autocomplete--has-value": c.hasValue,
+		"ml-autocomplete--multiple": c.multiple
+	})}
+		>
+			${when(!!c.label, () => html`
+					<label class="ml-autocomplete__label">
+						${c.label}
+						${when(c.required, () => html`<span class="ml-autocomplete__required">*</span>`)}
+					</label>
+				`)}
+
+			<div class="ml-autocomplete__control">
+				<div
+					class="ml-autocomplete__trigger"
+					@click=${c.handleInputClick}
+				>
+					${when(c.multiple, () => renderMultiValue(c), () => renderSingleValue(c))}
+				</div>
+
+				<div
+					id=${c.listboxId}
+					class="ml-autocomplete__dropdown"
+					role="listbox"
+					popover="manual"
+				>
+					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption(c, option, index)) : c.loading ? html`<div class="ml-autocomplete__loading">
+								<ml-spinner size="sm"></ml-spinner>
+								<span>Searching...</span>
+							</div>` : html`<div class="ml-autocomplete__empty">No results found</div>`}
+				</div>
+			</div>
+
+			${when(!!c.error, () => html`<span id=${c.errorId} class="ml-autocomplete__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id=${c.hintId} class="ml-autocomplete__hint">${c.hint}</span>`)}`)}
+		</div>
+	`;
+}
+function renderSingleValue(c) {
+	const showClear = !c.multiple && c.hasValue && !c.disabled;
+	return html`
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		<input
+			class="ml-autocomplete__input"
+			type="text"
+			role="combobox"
+			aria-expanded=${c.isOpen}
+			aria-controls=${c.listboxId}
+			aria-autocomplete="list"
+			aria-haspopup="listbox"
+			aria-activedescendant=${c.activeDescendant}
+			aria-describedby=${c.describedBy}
+			aria-invalid=${c.error ? "true" : void 0}
+			aria-required=${c.required ? "true" : void 0}
+			placeholder=${c.hasValue ? c.displayText : c.placeholder}
+			aria-label=${c.label || c.hostLabel || c.placeholder || "Search"}
+			.value=${c.hasValue && !c.search ? c.displayText : c.search}
+			@input=${c.handleInput}
+			@focus=${c.handleFocus}
+			@click=${c.handleInputClick}
+			?disabled=${c.disabled}
+			autocomplete="off"
+		/>
+		${when(showClear, () => html`
+				<button type="button" class="ml-autocomplete__clear" aria-label="Clear selection" @click=${c.handleClear}>
+					<ml-icon icon="x" size="sm" format="bold"></ml-icon>
+				</button>
+			`)}
+	`;
+}
+function renderMultiValue(c) {
+	return html`
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		<span class="ml-autocomplete__tags">
+			${repeat(c.selectedOptions, (option) => option.value, (option) => html`
+					<span class="ml-autocomplete__tag">
+						${option.avatarUrl ? html`<img class="ml-autocomplete__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />` : html``}
+						<span class="ml-autocomplete__tag-label">${option.label}</span>
+						<button type="button" class="ml-autocomplete__tag-remove" aria-label="Remove ${option.label}" @click=${(event) => c.handleTagRemove(event, option.value)}>
+							<ml-icon icon="x" size="sm" format="bold"></ml-icon>
+						</button>
+					</span>
+				`)}
+		</span>
+		<input
+			class="ml-autocomplete__input"
+			type="text"
+			role="combobox"
+			aria-expanded=${c.isOpen}
+			aria-controls=${c.listboxId}
+			aria-autocomplete="list"
+			aria-haspopup="listbox"
+			aria-activedescendant=${c.activeDescendant}
+			aria-describedby=${c.describedBy}
+			aria-invalid=${c.error ? "true" : void 0}
+			aria-required=${c.required ? "true" : void 0}
+			placeholder=${c.values.length ? "" : c.placeholder}
+			aria-label=${c.label || c.hostLabel || c.placeholder || "Search"}
+			.value=${c.search}
+			@input=${c.handleInput}
+			@focus=${c.handleFocus}
+			@click=${c.handleInputClick}
+			?disabled=${c.disabled}
+			autocomplete="off"
+		/>
+	`;
+}
+function renderOption(c, option, index) {
+	const isSelected = c.multiple ? c.values.includes(option.value) : c.value === option.value;
+	const isFocused = c.focusedIndex === index;
+	return html`
+		<div
+			id=${c.optionId(index)}
+			class=${classMap({
+		"ml-autocomplete__option": true,
+		"ml-autocomplete__option--selected": isSelected,
+		"ml-autocomplete__option--focused": isFocused,
+		"ml-autocomplete__option--disabled": !!option.disabled
+	})}
+			role="option"
+			aria-selected=${isSelected}
+			aria-disabled=${option.disabled || false}
+			@click=${(e) => c.handleOptionClick(e, option)}
+		>
+			${when(!!option.avatarUrl, () => html`<img class="ml-autocomplete__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
+			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" class="ml-autocomplete__option-icon"></ml-icon>`)}
+			<span class="ml-autocomplete__option-content">
+				<span class="ml-autocomplete__option-label">${option.label}</span>
+				${when(!!option.subtitle, () => html`<span class="ml-autocomplete__option-subtitle">${option.subtitle}</span>`)}
+			</span>
+			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" class="ml-autocomplete__option-check"></ml-icon>`)}
+		</div>
+	`;
+}
+const autocompleteStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Label
+	 * --ml-autocomplete-label-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-label-font-weight: var(--ml-font-medium)
+	 * --ml-autocomplete-label-color: var(--ml-color-text-secondary)
+	 * --ml-autocomplete-label-line-height: var(--ml-leading-tight)
+	 *
+	 * Required indicator
+	 * --ml-autocomplete-required-color: var(--ml-color-danger)
+	 *
+	 * Trigger
+	 * --ml-autocomplete-bg: var(--ml-color-input-bg)
+	 * --ml-autocomplete-border-width: var(--ml-border)
+	 * --ml-autocomplete-border-color: var(--ml-color-border)
+	 * --ml-autocomplete-border-radius: var(--ml-radius)
+	 * --ml-autocomplete-color: var(--ml-color-text)
+	 * --ml-autocomplete-font-family: var(--ml-font-sans)
+	 * --ml-autocomplete-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-autocomplete-gap: var(--ml-space-2)
+	 * --ml-autocomplete-hover-border-color: var(--ml-color-border-strong)
+	 *
+	 * Focus
+	 * --ml-autocomplete-focus-border-color: var(--ml-color-primary)
+	 * --ml-autocomplete-focus-shadow: var(--ml-shadow-focus-ring)
+	 *
+	 * Error
+	 * --ml-autocomplete-error-border-color: var(--ml-color-danger)
+	 * --ml-autocomplete-error-focus-shadow: var(--ml-shadow-ring-error)
+	 * --ml-autocomplete-error-color: var(--ml-color-danger)
+	 *
+	 * Disabled
+	 * --ml-autocomplete-disabled-bg: var(--ml-color-input-disabled-bg)
+	 * --ml-autocomplete-disabled-color: var(--ml-color-text-muted)
+	 *
+	 * Placeholder
+	 * --ml-autocomplete-placeholder-color: var(--ml-color-text-muted)
+	 *
+	 * Icons
+	 * --ml-autocomplete-icon-color: var(--ml-color-text-muted)
+	 *
+	 * Clear button
+	 * --ml-autocomplete-clear-color: var(--ml-color-text-muted)
+	 * --ml-autocomplete-clear-hover-color: var(--ml-color-text)
+	 * --ml-autocomplete-clear-hover-bg: var(--ml-color-surface-raised)
+	 *
+	 * Dropdown
+	 * --ml-autocomplete-dropdown-bg: var(--ml-color-surface)
+	 * --ml-autocomplete-dropdown-border-color: var(--ml-color-border)
+	 * --ml-autocomplete-dropdown-border-radius: var(--ml-radius)
+	 * --ml-autocomplete-dropdown-shadow: var(--ml-shadow-lg)
+	 * --ml-autocomplete-dropdown-max-height: 280px
+	 * --ml-autocomplete-dropdown-padding: var(--ml-space-1-5)
+	 *
+	 * Option
+	 * --ml-autocomplete-option-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-autocomplete-option-border-radius: var(--ml-radius-sm)
+	 * --ml-autocomplete-option-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-option-font-weight: var(--ml-font-medium)
+	 * --ml-autocomplete-option-color: var(--ml-color-text)
+	 * --ml-autocomplete-option-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-autocomplete-option-selected-bg: var(--ml-color-primary-subtle)
+	 * --ml-autocomplete-option-disabled-color: var(--ml-color-text-muted)
+	 * --ml-autocomplete-option-check-color: var(--ml-color-primary)
+	 * --ml-autocomplete-option-subtitle-font-size: var(--ml-text-xs)
+	 * --ml-autocomplete-option-subtitle-color: var(--ml-color-text-muted)
+	 *
+	 * Tag (multi-select)
+	 * --ml-autocomplete-tag-height: 20px
+	 * --ml-autocomplete-tag-border-radius: var(--ml-radius-full)
+	 * --ml-autocomplete-tag-border-color: var(--ml-color-border)
+	 * --ml-autocomplete-tag-bg: var(--ml-color-surface)
+	 * --ml-autocomplete-tag-font-size: var(--ml-text-xs)
+	 * --ml-autocomplete-tag-font-weight: var(--ml-font-medium)
+	 * --ml-autocomplete-tag-color: var(--ml-color-text)
+	 * --ml-autocomplete-tag-remove-color: var(--ml-color-text-secondary)
+	 * --ml-autocomplete-tag-remove-hover-color: var(--ml-color-text)
+	 * --ml-autocomplete-tag-remove-hover-bg: var(--ml-color-surface-raised)
+	 *
+	 * Hint
+	 * --ml-autocomplete-hint-color: var(--ml-color-text-muted)
+	 * --ml-autocomplete-hint-font-size: var(--ml-text-sm)
+	 *
+	 * Transition
+	 * --ml-autocomplete-transition-duration: var(--ml-duration-150)
+	 * --ml-autocomplete-transition-easing: var(--ml-ease-in-out)
+	 */
+
+	:host {
+		display: block;
+		width: 100%;
+		min-width: 0;
+		box-sizing: border-box;
+	}
+
+	*,
+	*::before,
+	*::after {
+		box-sizing: border-box;
+	}
+
+	.ml-autocomplete {
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-1-5);
+		max-width: 100%;
+	}
+
+	.ml-autocomplete__control {
+		position: relative;
+		max-width: 100%;
+	}
+
+	.ml-autocomplete__label {
+		font-size: var(--ml-autocomplete-label-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-autocomplete-label-font-weight, var(--ml-font-medium));
+		color: var(--ml-autocomplete-label-color, var(--ml-color-text-secondary));
+		line-height: var(--ml-autocomplete-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-autocomplete__required {
+		color: var(--ml-autocomplete-required-color, var(--ml-color-danger));
+		margin-inline-start: var(--ml-space-0-5);
+	}
+
+	.ml-autocomplete__trigger {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-autocomplete-gap, var(--ml-space-2));
+		width: 100%;
+		max-width: 100%;
+		overflow: hidden;
+		padding: var(--ml-autocomplete-padding, var(--ml-space-2-5) var(--ml-space-3-5));
+		background-color: var(--ml-autocomplete-bg, var(--ml-color-input-bg));
+		border: var(--ml-autocomplete-border-width, var(--ml-border)) solid var(--ml-autocomplete-border-color, var(--ml-color-border));
+		border-radius: var(--ml-autocomplete-border-radius, var(--ml-radius));
+		box-shadow: none;
+		color: var(--ml-autocomplete-color, var(--ml-color-text));
+		font-family: var(--ml-autocomplete-font-family, var(--ml-font-sans));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-text-sm));
+		cursor: text;
+		text-align: start;
+		transition:
+			border-color var(--ml-autocomplete-transition-duration, var(--ml-duration-150)) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out)),
+			box-shadow var(--ml-autocomplete-transition-duration, var(--ml-duration-150)) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-autocomplete:not(.ml-autocomplete--disabled) .ml-autocomplete__trigger:hover {
+		border-color: var(--ml-autocomplete-hover-border-color, var(--ml-color-border-strong));
+	}
+
+	.ml-autocomplete__trigger:focus-within {
+		outline: none;
+		border-color: var(--ml-autocomplete-focus-border-color, var(--ml-color-primary));
+		box-shadow: var(--ml-autocomplete-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-autocomplete--disabled .ml-autocomplete__trigger {
+		background-color: var(--ml-autocomplete-disabled-bg, var(--ml-color-input-disabled-bg));
+		cursor: not-allowed;
+		color: var(--ml-autocomplete-disabled-color, var(--ml-color-text-muted));
+	}
+
+	.ml-autocomplete__search-icon {
+		color: var(--ml-autocomplete-icon-color, var(--ml-color-text-muted));
+		flex-shrink: 0;
+		height: 20px;
+		display: flex;
+		align-items: center;
+	}
+
+	.ml-autocomplete__input {
+		flex: 1 1 20px;
+		min-width: 20px;
+		height: 20px;
+		border: none;
+		outline: none;
+		background: transparent;
+		font: inherit;
+		color: var(--ml-autocomplete-color, var(--ml-color-text));
+		padding: 0;
+		line-height: 20px;
+	}
+
+	.ml-autocomplete__input::placeholder {
+		color: var(--ml-autocomplete-placeholder-color, var(--ml-color-text-muted));
+	}
+
+	.ml-autocomplete__input:disabled {
+		color: var(--ml-autocomplete-disabled-color, var(--ml-color-text-muted));
+		cursor: not-allowed;
+	}
+
+	.ml-autocomplete__clear {
+		border: none;
+		background: transparent;
+		padding: 2px;
+		color: var(--ml-autocomplete-clear-color, var(--ml-color-text-muted));
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		border-radius: var(--ml-radius-full);
+		transition: color var(--ml-duration-100) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out)),
+			background-color var(--ml-duration-100) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-autocomplete__clear:hover {
+		color: var(--ml-autocomplete-clear-hover-color, var(--ml-color-text));
+		background-color: var(--ml-autocomplete-clear-hover-bg, var(--ml-color-surface-raised));
+	}
+
+	/* Multi-mode styles */
+	.ml-autocomplete--multiple .ml-autocomplete__trigger {
+		flex-wrap: wrap;
+		padding-top: var(--ml-space-2);
+		padding-bottom: var(--ml-space-2);
+	}
+
+	.ml-autocomplete__tags {
+		display: contents;
+	}
+
+	.ml-autocomplete__tag {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--ml-space-1);
+		padding: 0 var(--ml-space-1-5);
+		height: var(--ml-autocomplete-tag-height, 20px);
+		border-radius: var(--ml-autocomplete-tag-border-radius, var(--ml-radius-full));
+		border: var(--ml-autocomplete-border-width, var(--ml-border)) solid var(--ml-autocomplete-tag-border-color, var(--ml-color-border));
+		background-color: var(--ml-autocomplete-tag-bg, var(--ml-color-surface));
+		font-size: var(--ml-autocomplete-tag-font-size, var(--ml-text-xs));
+		font-weight: var(--ml-autocomplete-tag-font-weight, var(--ml-font-medium));
+		color: var(--ml-autocomplete-tag-color, var(--ml-color-text));
+		line-height: 1;
+		white-space: nowrap;
+		max-width: 100%;
+		overflow: hidden;
+		box-sizing: border-box;
+	}
+
+	.ml-autocomplete__tag-label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		line-height: inherit;
+	}
+
+	.ml-autocomplete__tag-avatar {
+		width: 14px;
+		height: 14px;
+		border-radius: var(--ml-autocomplete-tag-border-radius, var(--ml-radius-full));
+		object-fit: cover;
+		margin-inline-start: -2px;
+	}
+
+	.ml-autocomplete__tag-remove {
+		border: none;
+		background: transparent;
+		padding: 2px;
+		margin-inline-start: var(--ml-space-0-5);
+		margin-inline-end: -4px;
+		color: var(--ml-autocomplete-tag-remove-color, var(--ml-color-text-secondary));
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		border-radius: var(--ml-autocomplete-tag-border-radius, var(--ml-radius-full));
+		transition: color var(--ml-duration-100) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out)),
+			background-color var(--ml-duration-100) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-autocomplete__tag-remove:hover {
+		color: var(--ml-autocomplete-tag-remove-hover-color, var(--ml-color-text));
+		background-color: var(--ml-autocomplete-tag-remove-hover-bg, var(--ml-color-surface-raised));
+	}
+
+	/* Dropdown */
+	.ml-autocomplete__dropdown {
+		position: fixed;
+		inset: unset;
+		margin: 0;
+		z-index: 50;
+		background-color: var(--ml-autocomplete-dropdown-bg, var(--ml-color-surface));
+		border: var(--ml-autocomplete-border-width, var(--ml-border)) solid var(--ml-autocomplete-dropdown-border-color, var(--ml-color-border));
+		border-radius: var(--ml-autocomplete-dropdown-border-radius, var(--ml-radius));
+		box-shadow: var(--ml-autocomplete-dropdown-shadow, var(--ml-shadow-lg));
+		max-height: var(--ml-autocomplete-dropdown-max-height, 280px);
+		overflow-y: auto;
+		padding: var(--ml-autocomplete-dropdown-padding, var(--ml-space-1-5));
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-1);
+	}
+
+	.ml-autocomplete__dropdown:not(:popover-open) {
+		display: none;
+	}
+
+	.ml-autocomplete__empty {
+		padding: var(--ml-autocomplete-option-padding, var(--ml-space-2) var(--ml-space-3));
+		font-size: var(--ml-autocomplete-option-font-size, var(--ml-text-sm));
+		color: var(--ml-autocomplete-placeholder-color, var(--ml-color-text-muted));
+	}
+
+	.ml-autocomplete__loading {
+		padding: var(--ml-space-3) var(--ml-space-3);
+		font-size: var(--ml-autocomplete-option-font-size, var(--ml-text-sm));
+		color: var(--ml-autocomplete-placeholder-color, var(--ml-color-text-muted));
+		display: flex;
+		align-items: center;
+		gap: var(--ml-autocomplete-gap, var(--ml-space-2));
+		justify-content: center;
+	}
+
+	/* Options */
+	.ml-autocomplete__option {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-autocomplete-gap, var(--ml-space-2));
+		padding: var(--ml-autocomplete-option-padding, var(--ml-space-2) var(--ml-space-3));
+		border-radius: var(--ml-autocomplete-option-border-radius, var(--ml-radius-sm));
+		cursor: pointer;
+		font-size: var(--ml-autocomplete-option-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-autocomplete-option-font-weight, var(--ml-font-medium));
+		color: var(--ml-autocomplete-option-color, var(--ml-color-text));
+		transition: background-color var(--ml-duration-100) var(--ml-autocomplete-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-autocomplete__option:hover:not(.ml-autocomplete__option--disabled) {
+		background-color: var(--ml-autocomplete-option-hover-bg, var(--ml-color-surface-raised));
+	}
+
+	.ml-autocomplete__option--focused {
+		background-color: var(--ml-autocomplete-option-hover-bg, var(--ml-color-surface-raised));
+	}
+
+	.ml-autocomplete__option--selected {
+		background-color: var(--ml-autocomplete-option-selected-bg, var(--ml-color-primary-subtle));
+	}
+
+	.ml-autocomplete__option--selected:hover:not(.ml-autocomplete__option--disabled) {
+		background-color: var(--ml-autocomplete-option-selected-bg, var(--ml-color-primary-subtle));
+	}
+
+	.ml-autocomplete__option--disabled {
+		color: var(--ml-autocomplete-option-disabled-color, var(--ml-color-text-muted));
+		cursor: not-allowed;
+	}
+
+	.ml-autocomplete__option-icon {
+		flex-shrink: 0;
+		color: var(--ml-autocomplete-icon-color, var(--ml-color-text-muted));
+	}
+
+	.ml-autocomplete__option-avatar {
+		width: 24px;
+		height: 24px;
+		border-radius: var(--ml-radius-full);
+		object-fit: cover;
+		flex-shrink: 0;
+	}
+
+	.ml-autocomplete__option--selected .ml-autocomplete__option-icon {
+		color: var(--ml-autocomplete-option-check-color, var(--ml-color-primary));
+	}
+
+	.ml-autocomplete__option-content {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	.ml-autocomplete__option-label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.ml-autocomplete__option-subtitle {
+		font-size: var(--ml-autocomplete-option-subtitle-font-size, var(--ml-text-xs));
+		font-weight: var(--ml-font-normal);
+		color: var(--ml-autocomplete-option-subtitle-color, var(--ml-color-text-muted));
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.ml-autocomplete__option-check {
+		flex-shrink: 0;
+		color: var(--ml-autocomplete-option-check-color, var(--ml-color-primary));
+		margin-inline-start: auto;
+	}
+
+	/* Hint / Error */
+	.ml-autocomplete__hint,
+	.ml-autocomplete__error {
+		font-size: var(--ml-autocomplete-hint-font-size, var(--ml-text-sm));
+		line-height: var(--ml-autocomplete-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-autocomplete__hint {
+		color: var(--ml-autocomplete-hint-color, var(--ml-color-text-muted));
+	}
+
+	.ml-autocomplete__error {
+		color: var(--ml-autocomplete-error-color, var(--ml-color-danger));
+	}
+
+	.ml-autocomplete--error .ml-autocomplete__trigger {
+		border-color: var(--ml-autocomplete-error-border-color, var(--ml-color-danger));
+	}
+
+	.ml-autocomplete--error .ml-autocomplete__trigger:focus-within {
+		box-shadow: var(--ml-autocomplete-error-focus-shadow, var(--ml-shadow-ring-error));
+	}
+
+	/* Size variants */
+	.ml-autocomplete--sm .ml-autocomplete__trigger {
+		padding: var(--ml-space-2) var(--ml-space-3);
+		font-size: var(--ml-text-sm);
+	}
+
+	.ml-autocomplete--md .ml-autocomplete__trigger {
+		padding: var(--ml-space-2-5) var(--ml-space-3-5);
+		font-size: var(--ml-text-sm);
+	}
+
+	.ml-autocomplete--lg .ml-autocomplete__trigger {
+		padding: var(--ml-space-3) var(--ml-space-3-5);
+		font-size: var(--ml-text-base);
+	}
+
+	/* Disabled state */
+	.ml-autocomplete--disabled {
+		pointer-events: none;
+	}
+
+	/*
+	 * Forced colors (Windows High Contrast): box-shadow rings and background
+	 * highlights are not painted there, so focus falls back to a real outline.
+	 */
+	@media (forced-colors: active) {
+		.ml-autocomplete__trigger:focus-within {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+
+		.ml-autocomplete__option--focused {
+			outline: 2px solid Highlight;
+			outline-offset: -2px;
+		}
+	}
+`;
+registerListboxAdapter("ML-AUTOCOMPLETE");
+var AutocompleteComponent = class AutocompleteComponent$1 {
+	constructor() {
+		this.label = "";
+		this.placeholder = "Search";
+		this.hint = "";
+		this.error = "";
+		this.size = "md";
+		this.disabled = false;
+		this.required = false;
+		this.multiple = false;
+		this.value = "";
+		this.values = [];
+		this.options = [];
+		this.searchFn = null;
+		this.debounce = 300;
+		this.minChars = 0;
+		this.openOnFocus = true;
+		this.showIcon = true;
+		this.search = "";
+		this.isOpen = false;
+		this.focusedIndex = -1;
+		this.optionsRendered = false;
+		this.loading = false;
+		this.asyncOptions = [];
+		this.initialOption = null;
+		this.initialOptions = [];
+		this._handleKeyDown = this.onKeyDown.bind(this);
+		this._handleDocumentClick = this.onDocumentClick.bind(this);
+		this._uid = newID();
+		this._positioner = new OverlayPositioner(() => ({
+			placement: "bottom-start",
+			offset: 4,
+			matchTriggerWidth: true
+		}));
+		this._debounceTimer = null;
+		this._searchGeneration = 0;
+		this._typing = false;
+		this._selectedCache = /* @__PURE__ */ new Map();
+		this._valueSync = new ListboxValueSync(this);
+		this.optionId = (index) => {
+			return `${this.listboxId}-option-${index}`;
+		};
+		this.handlePopoverToggle = (event) => {
+			if (event.newState === "closed" && this.isOpen) this.resetOpenState();
+		};
+		this.open = () => {
+			if (this.disabled || this.isOpen) return;
+			if (this.minChars > 0 && this.search.length < this.minChars) return;
+			const dropdownEl = this.getDropdownEl();
+			if (!dropdownEl) return;
+			this.optionsRendered = true;
+			dropdownEl.addEventListener("toggle", this.handlePopoverToggle);
+			dropdownEl.showPopover();
+			this.isOpen = true;
+			this.focusedIndex = this.findFirstEnabledIndex();
+			this.startPositioning();
+			this.addDocumentClickListener();
+			this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
+				bubbles: true,
+				composed: true
+			}));
+		};
+		this.close = () => {
+			if (!this.isOpen) return;
+			this.getDropdownEl()?.hidePopover();
+			this.resetOpenState();
+			this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
+				bubbles: true,
+				composed: true
+			}));
+		};
+		this.selectOption = (option) => {
+			if (option.disabled) return;
+			if (this.multiple) {
+				this.toggleOption(option);
+				return;
+			}
+			this._selectedCache.set(option.value, option);
+			this.value = option.value;
+			this.search = "";
+			this.close();
+			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					value: this.value,
+					option
+				}
+			}));
+		};
+		this.handleOptionClick = (event, option) => {
+			event.stopPropagation();
+			if (this.disabled) return;
+			this.selectOption(option);
+		};
+		this.handleInput = (event) => {
+			if (this.disabled) return;
+			this.search = event.target.value;
+			if (!this.multiple && this.value) {
+				this._typing = true;
+				this.value = "";
+				this._typing = false;
+				this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+					bubbles: true,
+					composed: true,
+					detail: {
+						value: "",
+						option: null
+					}
+				}));
+			}
+			this.elementRef.dispatchEvent(new CustomEvent("ml:search", {
+				bubbles: true,
+				composed: true,
+				detail: { query: this.search }
+			}));
+			if (this.minChars > 0 && this.search.length < this.minChars) {
+				this.close();
+				return;
+			}
+			this.focusedIndex = this.findFirstEnabledIndex();
+			if (!this.isOpen) this.open();
+			if (this.searchFn) this.debouncedSearch(this.search);
+		};
+		this.handleFocus = () => {
+			if (this.disabled) return;
+			if (!this.openOnFocus) return;
+			if (this.minChars === 0) {
+				if (this.searchFn && this.asyncOptions.length === 0) this.debouncedSearch("");
+				if (!this.isOpen) this.open();
+			}
+		};
+		this.handleInputClick = (event) => {
+			event.stopPropagation();
+			if (this.disabled) return;
+			if (!this.isOpen && this.minChars === 0) {
+				if (this.searchFn && this.asyncOptions.length === 0) this.debouncedSearch("");
+				this.open();
+			}
+		};
+		this.handleTagRemove = (event, value) => {
+			event.stopPropagation();
+			if (this.disabled) return;
+			this.values = this.values.filter((item) => item !== value);
+			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					values: [...this.values],
+					options: this.selectedOptions
+				}
+			}));
+		};
+		this.handleClear = (event) => {
+			event.stopPropagation();
+			if (this.disabled) return;
+			this.value = "";
+			this.search = "";
+			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					value: "",
+					option: null
+				}
+			}));
+			(this.elementRef.shadowRoot?.querySelector(".ml-autocomplete__input"))?.focus();
+		};
+	}
+	onConnect() {
+		this.elementRef.addEventListener("keydown", this._handleKeyDown);
+	}
+	onDisconnect() {
+		this.elementRef.removeEventListener("keydown", this._handleKeyDown);
+		this.getDropdownEl()?.removeEventListener("toggle", this.handlePopoverToggle);
+		this.resetOpenState();
+	}
+	onDestroy() {
+		if (this._debounceTimer) clearTimeout(this._debounceTimer);
+	}
+	onPropertyChange(name, _, newValue) {
+		if (name === "disabled" && newValue && this.isOpen) this.close();
+		if (name === "value" && !this.multiple && !this._typing) this.search = "";
+		this._valueSync.handlePropertyChange(name, newValue);
+	}
+	get hostLabel() {
+		return getHostLabel(this.elementRef);
+	}
+	get selectedOption() {
+		return this.allOptions.find((opt) => opt.value === this.value) ?? this.options.find((opt) => opt.value === this.value) ?? (this.initialOption?.value === this.value ? this.initialOption : void 0) ?? this._selectedCache.get(this.value);
+	}
+	get selectedOptions() {
+		if (!this.multiple) return this.selectedOption ? [this.selectedOption] : [];
+		const found = this.allOptions.filter((opt) => this.values.includes(opt.value));
+		const foundValues = new Set(found.map((opt) => opt.value));
+		const staticFallback = this.options.filter((opt) => this.values.includes(opt.value) && !foundValues.has(opt.value));
+		staticFallback.forEach((opt) => foundValues.add(opt.value));
+		const initialFallback = this.initialOptions.filter((opt) => this.values.includes(opt.value) && !foundValues.has(opt.value));
+		initialFallback.forEach((opt) => foundValues.add(opt.value));
+		const cached$1 = this.values.filter((value) => !foundValues.has(value)).map((value) => this._selectedCache.get(value)).filter((opt) => opt !== void 0);
+		const selected = [
+			...found,
+			...staticFallback,
+			...initialFallback,
+			...cached$1
+		];
+		return this.searchFn ? selected.sort((a, b) => this.values.indexOf(a.value) - this.values.indexOf(b.value)) : selected;
+	}
+	get allOptions() {
+		return this.searchFn ? this.asyncOptions : this.options;
+	}
+	get filteredOptions() {
+		if (this.searchFn) return this.asyncOptions;
+		const query = this.search.trim().toLowerCase();
+		if (!query) return this.options;
+		return this.options.filter((option) => {
+			const labelMatch = option.label.toLowerCase().includes(query);
+			const valueMatch = option.value.toLowerCase().includes(query);
+			const subtitleMatch = option.subtitle?.toLowerCase().includes(query) ?? false;
+			return labelMatch || valueMatch || subtitleMatch;
+		});
+	}
+	get hasValue() {
+		return this.multiple ? this.values.length > 0 : !!this.value;
+	}
+	get errorId() {
+		return `ml-autocomplete-error-${this._uid}`;
+	}
+	get hintId() {
+		return `ml-autocomplete-hint-${this._uid}`;
+	}
+	get describedBy() {
+		if (this.error) return this.errorId;
+		if (this.hint) return this.hintId;
+	}
+	get listboxId() {
+		return `ml-autocomplete-listbox-${this._uid}`;
+	}
+	get activeDescendant() {
+		return this.isOpen && this.focusedIndex >= 0 ? this.optionId(this.focusedIndex) : void 0;
+	}
+	get displayText() {
+		if (this.multiple) return "";
+		return this.selectedOption?.label || "";
+	}
+	toggleOption(option) {
+		const exists = this.values.includes(option.value);
+		this._selectedCache.set(option.value, option);
+		this.values = exists ? this.values.filter((v) => v !== option.value) : [...this.values, option.value];
+		this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+			bubbles: true,
+			composed: true,
+			detail: {
+				values: [...this.values],
+				options: this.selectedOptions,
+				option
+			}
+		}));
+		this.search = "";
+		(this.elementRef.shadowRoot?.querySelector(".ml-autocomplete__input"))?.focus();
+	}
+	debouncedSearch(query) {
+		if (this._debounceTimer) clearTimeout(this._debounceTimer);
+		this._debounceTimer = setTimeout(() => {
+			this.executeSearch(query);
+		}, this.debounce);
+	}
+	async executeSearch(query) {
+		if (!this.searchFn) return;
+		const generation = ++this._searchGeneration;
+		this.loading = true;
+		try {
+			const results = await this.searchFn(query);
+			if (generation !== this._searchGeneration) return;
+			this.rememberSelectedOptions();
+			this.asyncOptions = results;
+			this.focusedIndex = this.findFirstEnabledIndex();
+		} catch (error) {
+			if (generation === this._searchGeneration) {
+				this.rememberSelectedOptions();
+				this.asyncOptions = [];
+				this.focusedIndex = -1;
+				this.elementRef.dispatchEvent(new CustomEvent("ml:search-error", {
+					bubbles: true,
+					composed: true,
+					detail: {
+						query,
+						error
+					}
+				}));
+			}
+			console.error(`[Melodic] ml-autocomplete search failed for '${query}':`, error);
+		} finally {
+			if (generation === this._searchGeneration) this.loading = false;
+		}
+	}
+	rememberSelectedOptions() {
+		for (const option of this.selectedOptions) this._selectedCache.set(option.value, option);
+	}
+	resetOpenState() {
+		this.isOpen = false;
+		this.focusedIndex = -1;
+		this.stopPositioning();
+		this.removeDocumentClickListener();
+	}
+	onDocumentClick(event) {
+		if (!event.composedPath().includes(this.elementRef)) this.close();
+	}
+	addDocumentClickListener() {
+		document.addEventListener("click", this._handleDocumentClick, true);
+	}
+	removeDocumentClickListener() {
+		document.removeEventListener("click", this._handleDocumentClick, true);
+	}
+	startPositioning() {
+		const triggerEl = this.elementRef.shadowRoot?.querySelector(".ml-autocomplete__trigger");
+		const dropdownEl = this.getDropdownEl();
+		if (!triggerEl || !dropdownEl) return;
+		this._positioner.start(triggerEl, dropdownEl);
+	}
+	stopPositioning() {
+		this._positioner.stop();
+	}
+	getDropdownEl() {
+		return this.elementRef.shadowRoot?.querySelector(".ml-autocomplete__dropdown");
+	}
+	onKeyDown(event) {
+		if (this.disabled) return;
+		switch (event.key) {
+			case "Enter":
+				if (this.isOpen && this.focusedIndex >= 0) {
+					event.preventDefault();
+					const option = this.filteredOptions[this.focusedIndex];
+					if (option && !option.disabled) this.selectOption(option);
+				}
+				break;
+			case "Escape":
+				if (!this.isOpen) return;
+				event.preventDefault();
+				this.close();
+				break;
+			case "ArrowDown":
+				event.preventDefault();
+				if (!this.isOpen) this.open();
+				else this.focusNextOption();
+				break;
+			case "ArrowUp":
+				event.preventDefault();
+				if (this.isOpen) this.focusPreviousOption();
+				break;
+			case "Backspace":
+				if (this.multiple && this.search === "" && this.values.length > 0) {
+					const lastValue = this.selectedOptions.at(-1)?.value ?? this.values[this.values.length - 1];
+					this.values = this.values.filter((value) => value !== lastValue);
+					this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+						bubbles: true,
+						composed: true,
+						detail: {
+							values: [...this.values],
+							options: this.selectedOptions,
+							removedValue: lastValue
+						}
+					}));
+				}
+				break;
+			case "Tab":
+				this.close();
+				break;
+			default: break;
+		}
+	}
+	scrollFocusedOptionIntoView() {
+		if (this.focusedIndex < 0) return;
+		scrollOptionIntoView(this.elementRef.shadowRoot, this.optionId(this.focusedIndex));
+	}
+	focusNextOption() {
+		const index = findNextEnabledIndex(this.filteredOptions, this.focusedIndex);
+		if (index >= 0) {
+			this.focusedIndex = index;
+			this.scrollFocusedOptionIntoView();
+		}
+	}
+	focusPreviousOption() {
+		const index = findPreviousEnabledIndex(this.filteredOptions, this.focusedIndex);
+		if (index >= 0) {
+			this.focusedIndex = index;
+			this.scrollFocusedOptionIntoView();
+		}
+	}
+	findFirstEnabledIndex() {
+		return findFirstEnabledIndex(this.filteredOptions);
+	}
+};
+AutocompleteComponent = __decorate([MelodicComponent({
+	selector: "ml-autocomplete",
+	template: autocompleteTemplate,
+	styles: autocompleteStyles,
+	attributes: [
+		"label",
+		"placeholder",
+		"hint",
+		"error",
+		"size",
+		"disabled",
+		"required",
+		"value",
+		"multiple",
+		"open-on-focus",
+		"aria-label"
+	]
+})], AutocompleteComponent);
+var extensionColorMap = {
+	pdf: "red",
+	doc: "blue",
+	docx: "blue",
+	xls: "green",
+	xlsx: "green",
+	csv: "green",
+	ppt: "amber",
+	pptx: "amber",
+	jpg: "green",
+	jpeg: "green",
+	png: "green",
+	gif: "green",
+	svg: "green",
+	webp: "green",
+	mp4: "blue",
+	mov: "blue",
+	avi: "blue",
+	webm: "blue",
+	mp3: "purple",
+	wav: "purple",
+	flac: "purple",
+	ogg: "purple",
+	zip: "amber",
+	rar: "amber",
+	"7z": "amber",
+	tar: "amber",
+	gz: "amber",
+	js: "amber",
+	ts: "blue",
+	html: "red",
+	css: "blue",
+	json: "amber",
+	xml: "red",
+	txt: "gray",
+	md: "gray"
+};
+function getColorForExtension(ext) {
+	return extensionColorMap[ext.toLowerCase()] ?? "gray";
+}
+function fileIconTemplate(c) {
+	return html`
+		<div class=${classMap({
+		"ml-file-icon": true,
+		[`ml-file-icon--${c.size}`]: true,
+		[`ml-file-icon--${c.resolvedColor}`]: true
+	})}>
+			<svg viewBox="0 0 40 48" fill="none" class="ml-file-icon__svg">
+				<!-- Document body -->
+				<path d="M0 4C0 1.79 1.79 0 4 0H24L40 16V44C40 46.21 38.21 48 36 48H4C1.79 48 0 46.21 0 44V4Z" class="ml-file-icon__body" />
+				<!-- Folded corner -->
+				<path d="M24 0L40 16H28C25.79 16 24 14.21 24 12V0Z" class="ml-file-icon__fold" />
+			</svg>
+			${when(!!c.extension, () => html`<span class="ml-file-icon__badge">${c.displayExtension}</span>`)}
+		</div>
+	`;
+}
+const fileIconStyles = () => css`
+	:host {
+		display: inline-flex;
+	}
+
+	.ml-file-icon {
+		position: relative;
+		display: inline-flex;
+		flex-shrink: 0;
+	}
+
+	.ml-file-icon__svg {
+		display: block;
+	}
+
+	.ml-file-icon__body {
+		fill: var(--ml-color-surface);
+		stroke: var(--ml-color-border);
+		stroke-width: 1;
+	}
+
+	.ml-file-icon__fold {
+		fill: var(--ml-color-border);
+		opacity: 0.6;
+	}
+
+	.ml-file-icon__badge {
+		position: absolute;
+		bottom: 4px;
+		left: 50%;
+		transform: translateX(-50%);
+		font-size: 8px;
+		font-weight: var(--ml-font-bold, 700);
+		font-family: var(--ml-font-sans);
+		letter-spacing: 0.02em;
+		line-height: 1;
+		padding: 2px 4px;
+		border-radius: var(--ml-radius-xs);
+		color: white;
+		white-space: nowrap;
+	}
+
+	/* Sizes */
+	.ml-file-icon--sm .ml-file-icon__svg {
+		width: 24px;
+		height: 28px;
+	}
+
+	.ml-file-icon--sm .ml-file-icon__badge {
+		font-size: 6px;
+		padding: 1px 3px;
+		bottom: 2px;
+	}
+
+	.ml-file-icon--md .ml-file-icon__svg {
+		width: 32px;
+		height: 38px;
+	}
+
+	.ml-file-icon--md .ml-file-icon__badge {
+		font-size: 7px;
+		padding: 2px 4px;
+		bottom: 3px;
+	}
+
+	.ml-file-icon--lg .ml-file-icon__svg {
+		width: 40px;
+		height: 48px;
+	}
+
+	.ml-file-icon--lg .ml-file-icon__badge {
+		font-size: 8px;
+		padding: 2px 5px;
+		bottom: 4px;
+	}
+
+	.ml-file-icon--xs .ml-file-icon__svg {
+		width: 20px;
+		height: 24px;
+	}
+
+	.ml-file-icon--xs .ml-file-icon__badge {
+		font-size: 5px;
+		padding: 1px 2px;
+		bottom: 2px;
+	}
+
+	.ml-file-icon--xl .ml-file-icon__svg {
+		width: 48px;
+		height: 58px;
+	}
+
+	.ml-file-icon--xl .ml-file-icon__badge {
+		font-size: 10px;
+		padding: 2px 6px;
+		bottom: 6px;
+	}
+
+	/* Color variants */
+	.ml-file-icon--red .ml-file-icon__badge {
+		background-color: var(--ml-color-danger);
+	}
+
+	.ml-file-icon--green .ml-file-icon__badge {
+		background-color: var(--ml-color-success);
+	}
+
+	.ml-file-icon--blue .ml-file-icon__badge {
+		background-color: var(--ml-color-primary);
+	}
+
+	.ml-file-icon--purple .ml-file-icon__badge {
+		background-color: var(--ml-purple-600, #7c3aed);
+	}
+
+	.ml-file-icon--amber .ml-file-icon__badge {
+		background-color: var(--ml-color-warning);
+	}
+
+	.ml-file-icon--gray .ml-file-icon__badge {
+		background-color: var(--ml-color-text-muted);
+	}
+`;
+var FileIconComponent = class FileIconComponent$1 {
+	constructor() {
+		this.extension = "";
+		this.color = "";
+		this.size = "md";
+	}
+	get resolvedColor() {
+		if (this.color) return this.color;
+		return this.extension ? getColorForExtension(this.extension) : "gray";
+	}
+	get displayExtension() {
+		return this.extension.toUpperCase();
+	}
+};
+FileIconComponent = __decorate([MelodicComponent({
+	selector: "ml-file-icon",
+	template: fileIconTemplate,
+	styles: fileIconStyles,
+	attributes: [
+		"extension",
+		"color",
+		"size"
+	]
+})], FileIconComponent);
+function fileUploadTemplate(c) {
+	return html`
+		<div class=${classMap({
+		"ml-file-upload": true,
+		"ml-file-upload--disabled": c.disabled,
+		"ml-file-upload--error": !!c.error,
+		"ml-file-upload--drag-over": c.dragOver
+	})}>
+			<div
+				class="ml-file-upload__dropzone"
+				role="button"
+				tabindex=${c.disabled ? "-1" : "0"}
+				aria-label="Upload file"
+				aria-disabled=${c.disabled ? "true" : "false"}
+				@click=${c.handleClick}
+				@keydown=${(e) => {
+		if (e.key === "Enter" || e.key === " ") {
+			e.preventDefault();
+			c.handleClick();
+		}
+	}}
+				@dragenter=${c.handleDragEnter}
+				@dragover=${c.handleDragOver}
+				@dragleave=${c.handleDragLeave}
+				@drop=${c.handleDrop}
+			>
+				<div class="ml-file-upload__icon">
+					<ml-icon icon=${c.icon} size="lg"></ml-icon>
+				</div>
+				<div class="ml-file-upload__text">
+					<span class="ml-file-upload__label">${c.label}</span>
+					${when(!!c.sublabel, () => html`
+						<span class="ml-file-upload__sublabel">${c.sublabel}</span>
+					`)}
+				</div>
+			</div>
+
+			<input
+				type="file"
+				class="ml-file-upload__input"
+				accept=${c.accept}
+				?multiple=${c.multiple}
+				?disabled=${c.disabled}
+				@change=${c.handleFileInput}
+				tabindex="-1"
+				aria-hidden="true"
+			/>
+
+			${when(!!c.error, () => html`<span class="ml-file-upload__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-file-upload__hint">${c.hint}</span>`)}`)}
+		</div>
+	`;
+}
+const fileUploadStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Dropzone
+	 * --ml-file-upload-dropzone-padding: var(--ml-space-6)
+	 * --ml-file-upload-dropzone-border-width: 2px
+	 * --ml-file-upload-dropzone-border-color: var(--ml-color-border)
+	 * --ml-file-upload-dropzone-border-radius: var(--ml-radius-md)
+	 * --ml-file-upload-dropzone-bg: var(--ml-color-surface)
+	 * --ml-file-upload-dropzone-gap: var(--ml-space-3)
+	 * --ml-file-upload-dropzone-hover-border-color: var(--ml-color-primary)
+	 * --ml-file-upload-dropzone-hover-bg: var(--ml-color-surface-sunken)
+	 *
+	 * Focus
+	 * --ml-file-upload-focus-border-color: var(--ml-color-primary)
+	 * --ml-file-upload-focus-shadow: var(--ml-shadow-focus-ring)
+	 *
+	 * Icon
+	 * --ml-file-upload-icon-size: 40px
+	 * --ml-file-upload-icon-border-radius: var(--ml-radius-full)
+	 * --ml-file-upload-icon-bg: var(--ml-color-surface-sunken)
+	 * --ml-file-upload-icon-color: var(--ml-color-text-muted)
+	 *
+	 * Label
+	 * --ml-file-upload-label-font-size: var(--ml-text-sm)
+	 * --ml-file-upload-label-font-weight: var(--ml-font-semibold)
+	 * --ml-file-upload-label-color: var(--ml-color-primary)
+	 * --ml-file-upload-label-line-height: var(--ml-leading-tight)
+	 *
+	 * Sublabel
+	 * --ml-file-upload-sublabel-font-size: var(--ml-text-sm)
+	 * --ml-file-upload-sublabel-color: var(--ml-color-text-muted)
+	 * --ml-file-upload-sublabel-line-height: var(--ml-leading-tight)
+	 *
+	 * Hint
+	 * --ml-file-upload-hint-font-size: var(--ml-text-sm)
+	 * --ml-file-upload-hint-color: var(--ml-color-text-muted)
+	 *
+	 * Error
+	 * --ml-file-upload-error-font-size: var(--ml-text-sm)
+	 * --ml-file-upload-error-color: var(--ml-color-danger)
+	 * --ml-file-upload-error-border-color: var(--ml-color-danger)
+	 *
+	 * Drag over
+	 * --ml-file-upload-drag-icon-color: var(--ml-color-primary)
+	 * --ml-file-upload-drag-icon-bg: var(--ml-color-primary-subtle, rgba(59, 130, 246, 0.1))
+	 *
+	 * Disabled
+	 * --ml-file-upload-disabled-bg: var(--ml-color-input-disabled-bg)
+	 * --ml-file-upload-disabled-border-color: var(--ml-color-border)
+	 * --ml-file-upload-disabled-opacity: 0.6
+	 *
+	 * Transition
+	 * --ml-file-upload-transition-duration: var(--ml-duration-150)
+	 * --ml-file-upload-transition-easing: var(--ml-ease-in-out)
+	 */
+
+	:host {
+		display: block;
+		width: 100%;
+	}
+
+	.ml-file-upload {
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-1-5);
+	}
+
+	.ml-file-upload__dropzone {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: var(--ml-file-upload-dropzone-gap, var(--ml-space-3));
+		padding: var(--ml-file-upload-dropzone-padding, var(--ml-space-6));
+		border: var(--ml-file-upload-dropzone-border-width, 2px) dashed var(--ml-file-upload-dropzone-border-color, var(--ml-color-border));
+		border-radius: var(--ml-file-upload-dropzone-border-radius, var(--ml-radius-md));
+		background-color: var(--ml-file-upload-dropzone-bg, var(--ml-color-surface));
+		cursor: pointer;
+		transition:
+			border-color var(--ml-file-upload-transition-duration, var(--ml-duration-150)) var(--ml-file-upload-transition-easing, var(--ml-ease-in-out)),
+			background-color var(--ml-file-upload-transition-duration, var(--ml-duration-150)) var(--ml-file-upload-transition-easing, var(--ml-ease-in-out));
+	}
+
+	.ml-file-upload__dropzone:hover {
+		border-color: var(--ml-file-upload-dropzone-hover-border-color, var(--ml-color-primary));
+		background-color: var(--ml-file-upload-dropzone-hover-bg, var(--ml-color-surface-sunken));
+	}
+
+	.ml-file-upload__dropzone:focus-visible {
+		outline: none;
+		border-color: var(--ml-file-upload-focus-border-color, var(--ml-color-primary));
+		box-shadow: var(--ml-file-upload-focus-shadow, var(--ml-shadow-focus-ring));
+	}
+
+	.ml-file-upload__icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--ml-file-upload-icon-size, 40px);
+		height: var(--ml-file-upload-icon-size, 40px);
+		border-radius: var(--ml-file-upload-icon-border-radius, var(--ml-radius-full));
+		background-color: var(--ml-file-upload-icon-bg, var(--ml-color-surface-sunken));
+		color: var(--ml-file-upload-icon-color, var(--ml-color-text-muted));
+	}
+
+	.ml-file-upload__text {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--ml-space-1);
+		text-align: center;
+	}
+
+	.ml-file-upload__label {
+		font-size: var(--ml-file-upload-label-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-file-upload-label-font-weight, var(--ml-font-semibold));
+		color: var(--ml-file-upload-label-color, var(--ml-color-primary));
+		line-height: var(--ml-file-upload-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-file-upload__sublabel {
+		font-size: var(--ml-file-upload-sublabel-font-size, var(--ml-text-sm));
+		color: var(--ml-file-upload-sublabel-color, var(--ml-color-text-muted));
+		line-height: var(--ml-file-upload-sublabel-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-file-upload__input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	.ml-file-upload__hint {
+		font-size: var(--ml-file-upload-hint-font-size, var(--ml-text-sm));
+		color: var(--ml-file-upload-hint-color, var(--ml-color-text-muted));
+		line-height: var(--ml-file-upload-label-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-file-upload__error {
+		font-size: var(--ml-file-upload-error-font-size, var(--ml-text-sm));
+		color: var(--ml-file-upload-error-color, var(--ml-color-danger));
+		line-height: var(--ml-file-upload-label-line-height, var(--ml-leading-tight));
+	}
+
+	/* Drag over state */
+	.ml-file-upload--drag-over .ml-file-upload__dropzone {
+		border-color: var(--ml-file-upload-dropzone-hover-border-color, var(--ml-color-primary));
+		background-color: var(--ml-file-upload-dropzone-hover-bg, var(--ml-color-surface-sunken));
+	}
+
+	.ml-file-upload--drag-over .ml-file-upload__icon {
+		color: var(--ml-file-upload-drag-icon-color, var(--ml-color-primary));
+		background-color: var(--ml-file-upload-drag-icon-bg, var(--ml-color-primary-subtle, rgba(59, 130, 246, 0.1)));
+	}
+
+	/* Error state */
+	.ml-file-upload--error .ml-file-upload__dropzone {
+		border-color: var(--ml-file-upload-error-border-color, var(--ml-color-danger));
+	}
+
+	/* Disabled state */
+	.ml-file-upload--disabled .ml-file-upload__dropzone {
+		background-color: var(--ml-file-upload-disabled-bg, var(--ml-color-input-disabled-bg));
+		border-color: var(--ml-file-upload-disabled-border-color, var(--ml-color-border));
+		cursor: not-allowed;
+		opacity: var(--ml-file-upload-disabled-opacity, 0.6);
+	}
+
+	.ml-file-upload--disabled .ml-file-upload__dropzone:hover {
+		border-color: var(--ml-file-upload-disabled-border-color, var(--ml-color-border));
+		background-color: var(--ml-file-upload-disabled-bg, var(--ml-color-input-disabled-bg));
+	}
+
+	/*
+	 * Forced colors (Windows High Contrast): box-shadow rings and background
+	 * highlights are not painted there, so focus falls back to a real outline.
+	 */
+	@media (forced-colors: active) {
+		.ml-file-upload__dropzone:focus-visible {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+	}
+`;
+registerAdapter((el) => el.tagName === "ML-FILE-UPLOAD", {
+	inputEvent: "ml:change",
+	blurEvent: "focusout",
+	getValue: (el) => {
+		const e = el;
+		return e.multiple ? e.files : e.files[0] ?? null;
+	},
+	setValue: (el, value) => {
+		const e = el;
+		if (value === null || value === void 0) {
+			if (e.files.length > 0) e.files = [];
+		} else if (Array.isArray(value)) e.files = value;
+		else e.files = [value];
+	},
+	setDisabled: (el, disabled) => {
+		el.disabled = disabled;
+	}
+});
+var FileUploadComponent = class FileUploadComponent$1 {
+	constructor() {
+		this.accept = "";
+		this.multiple = false;
+		this.maxSize = 0;
+		this.maxFiles = 0;
+		this.disabled = false;
+		this.label = "Click to upload";
+		this.sublabel = "or drag and drop";
+		this.hint = "";
+		this.error = "";
+		this.icon = "cloud-arrow-up";
+		this.dragOver = false;
+		this._dragCounter = 0;
+		this.files = [];
+		this.removeFile = (file) => {
+			if (!this.files.includes(file)) return;
+			this.files = this.files.filter((f) => f !== file);
+			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					files: this.files,
+					removed: [file]
+				}
+			}));
+		};
+		this.handleClick = () => {
+			if (this.disabled) return;
+			(this.elementRef.shadowRoot?.querySelector("input[type=\"file\"]"))?.click();
+		};
+		this.handleFileInput = (event) => {
+			const input = event.target;
+			if (!input.files?.length) return;
+			this.processFiles(Array.from(input.files));
+			input.value = "";
+		};
+		this.handleDragEnter = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			if (this.disabled) return;
+			this._dragCounter++;
+			if (this._dragCounter === 1) this.dragOver = true;
+		};
+		this.handleDragOver = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		this.handleDragLeave = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			if (this._dragCounter === 0) return;
+			this._dragCounter--;
+			if (this._dragCounter === 0) this.dragOver = false;
+		};
+		this.handleDrop = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this._dragCounter = 0;
+			this.dragOver = false;
+			if (this.disabled) return;
+			const files = event.dataTransfer?.files;
+			if (!files?.length) return;
+			this.processFiles(Array.from(files));
+		};
+	}
+	processFiles(files) {
+		const errors = [];
+		let validFiles = files;
+		if (this.accept) {
+			const acceptedTypes = this.accept.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+			validFiles = validFiles.filter((file) => {
+				const name = file.name.toLowerCase();
+				const mime = file.type.toLowerCase();
+				const matches = acceptedTypes.length === 0 || acceptedTypes.some((type) => {
+					if (type.startsWith(".")) return name.endsWith(type);
+					if (type.endsWith("/*")) return mime.startsWith(type.replace("/*", "/"));
+					return mime === type;
+				});
+				if (!matches) errors.push({
+					type: "accept",
+					file,
+					message: `${file.name} is not an accepted file type`
+				});
+				return matches;
+			});
+		}
+		if (this.maxSize > 0) validFiles = validFiles.filter((file) => {
+			if (file.size > this.maxSize) {
+				errors.push({
+					type: "max-size",
+					file,
+					message: `${file.name} exceeds maximum size`
+				});
+				return false;
+			}
+			return true;
+		});
+		if (this.maxFiles > 0) {
+			const alreadySelected = this.multiple ? this.files.length : 0;
+			const remaining = Math.max(0, this.maxFiles - alreadySelected);
+			if (validFiles.length > remaining) {
+				errors.push({
+					type: "max-files",
+					message: `Maximum ${this.maxFiles} files allowed`
+				});
+				validFiles = validFiles.slice(0, remaining);
+			}
+		}
+		if (errors.length > 0) this.elementRef.dispatchEvent(new CustomEvent("ml:error", {
+			bubbles: true,
+			composed: true,
+			detail: { errors }
+		}));
+		if (validFiles.length > 0) {
+			const added = this.multiple ? validFiles : validFiles.slice(0, 1);
+			this.files = this.multiple ? [...this.files, ...added] : added;
+			this.elementRef.dispatchEvent(new CustomEvent("ml:change", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					files: this.files,
+					added
+				}
+			}));
+		}
+	}
+};
+FileUploadComponent = __decorate([MelodicComponent({
+	selector: "ml-file-upload",
+	template: fileUploadTemplate,
+	styles: fileUploadStyles,
+	attributes: [
+		"accept",
+		"multiple",
+		"max-size",
+		"max-files",
+		"disabled",
+		"label",
+		"sublabel",
+		"hint",
+		"error",
+		"icon"
+	]
+})], FileUploadComponent);
+function fileUploadItemTemplate(c) {
+	return html`
+		<div class=${classMap({
+		"ml-file-item": true,
+		[`ml-file-item--${c.status}`]: true
+	})}>
+			<div class="ml-file-item__icon">
+				<ml-file-icon extension=${c.extension} size="md"></ml-file-icon>
+			</div>
+
+			<div class="ml-file-item__content">
+				<div class="ml-file-item__header">
+					<div class="ml-file-item__info">
+						<span class="ml-file-item__name">${c.name}</span>
+						${when(!!c.size, () => html`
+							<span class="ml-file-item__size">${c.size}</span>
+						`)}
+					</div>
+					<button
+						class="ml-file-item__remove"
+						type="button"
+						aria-label="Remove file"
+						@click=${c.handleRemove}
+					>
+						<ml-icon icon="trash" size="sm"></ml-icon>
+					</button>
+				</div>
+
+				${when(c.status === "uploading", () => html`
+					<div class="ml-file-item__progress">
+						<div class="ml-file-item__progress-track">
+							<div class="ml-file-item__progress-fill" style=${styleMap({ width: `${c.progressWidth}%` })}></div>
+						</div>
+						<span class="ml-file-item__progress-text">${c.displayProgress}</span>
+					</div>
+				`)}
+
+				${when(c.status === "complete", () => html`
+					<div class="ml-file-item__status-row">
+						<ml-icon icon="check-circle" size="sm"></ml-icon>
+						<span>Complete</span>
+					</div>
+				`)}
+
+				${when(c.status === "error", () => html`
+					<div class="ml-file-item__status-row ml-file-item__status-row--error">
+						<span class="ml-file-item__error-text">${c.error || "Upload failed"}</span>
+						<button class="ml-file-item__retry" type="button" @click=${c.handleRetry}>Try again</button>
+					</div>
+				`)}
+			</div>
+		</div>
+	`;
+}
+const fileUploadItemStyles = () => css`
+	:host {
+		display: block;
+		width: 100%;
+	}
+
+	.ml-file-item {
+		display: flex;
+		gap: var(--ml-space-3);
+		padding: var(--ml-space-4);
+		border: var(--ml-border) solid var(--ml-color-border);
+		border-radius: var(--ml-radius-md);
+		background-color: var(--ml-color-surface);
+		transition: border-color var(--ml-duration-150) var(--ml-ease-in-out);
+	}
+
+	.ml-file-item__icon {
+		flex-shrink: 0;
+		display: flex;
+		align-items: flex-start;
+		padding-top: var(--ml-space-0-5);
+	}
+
+	.ml-file-item__content {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-2);
+	}
+
+	.ml-file-item__header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--ml-space-2);
+	}
+
+	.ml-file-item__info {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-0-5);
+	}
+
+	.ml-file-item__name {
+		font-size: var(--ml-text-sm);
+		font-weight: var(--ml-font-medium);
+		color: var(--ml-color-text);
+		line-height: var(--ml-leading-tight);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.ml-file-item__size {
+		font-size: var(--ml-text-sm);
+		color: var(--ml-color-text-muted);
+		line-height: var(--ml-leading-tight);
+	}
+
+	.ml-file-item__remove {
+		flex-shrink: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		border: none;
+		border-radius: var(--ml-radius);
+		background: transparent;
+		color: var(--ml-color-text-muted);
+		cursor: pointer;
+		transition:
+			color var(--ml-duration-150) var(--ml-ease-in-out),
+			background-color var(--ml-duration-150) var(--ml-ease-in-out);
+	}
+
+	.ml-file-item__remove:hover {
+		color: var(--ml-color-danger);
+		background-color: var(--ml-color-surface-sunken);
+	}
+
+	.ml-file-item__remove:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-shadow-focus-ring);
+	}
+
+	/* Progress */
+	.ml-file-item__progress {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-space-3);
+	}
+
+	.ml-file-item__progress-track {
+		flex: 1;
+		height: 6px;
+		background-color: var(--ml-color-surface-sunken);
+		border-radius: var(--ml-radius-full);
+		overflow: hidden;
+	}
+
+	.ml-file-item__progress-fill {
+		height: 100%;
+		background-color: var(--ml-color-primary);
+		border-radius: var(--ml-radius-full);
+		transition: width var(--ml-duration-300) var(--ml-ease-out);
+	}
+
+	.ml-file-item__progress-text {
+		flex-shrink: 0;
+		font-size: var(--ml-text-sm);
+		font-weight: var(--ml-font-medium);
+		color: var(--ml-color-text-secondary);
+		min-width: 32px;
+		text-align: end;
+	}
+
+	/* Status row */
+	.ml-file-item__status-row {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-space-1-5);
+		font-size: var(--ml-text-sm);
+		color: var(--ml-color-success);
+		line-height: var(--ml-leading-tight);
+	}
+
+	.ml-file-item__status-row--error {
+		color: var(--ml-color-danger);
+	}
+
+	.ml-file-item__error-text {
+		font-size: var(--ml-text-sm);
+		color: var(--ml-color-danger);
+	}
+
+	.ml-file-item__retry {
+		padding: 0;
+		border: none;
+		background: transparent;
+		font-size: var(--ml-text-sm);
+		font-weight: var(--ml-font-medium);
+		color: var(--ml-color-primary);
+		cursor: pointer;
+		text-decoration: underline;
+		font-family: var(--ml-font-sans);
+	}
+
+	.ml-file-item__retry:hover {
+		color: var(--ml-color-primary-hover);
+	}
+
+	.ml-file-item__retry:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-shadow-focus-ring);
+		border-radius: var(--ml-radius-xs);
+	}
+
+	/* Error state */
+	.ml-file-item--error {
+		border-color: var(--ml-color-danger);
+	}
+
+	/* Complete state */
+	.ml-file-item--complete {
+		border-color: var(--ml-color-success);
+	}
+
+	/*
+	 * Forced colors (Windows High Contrast): box-shadow rings and background
+	 * highlights are not painted there, so focus falls back to a real outline.
+	 */
+	@media (forced-colors: active) {
+		.ml-file-item__remove:focus-visible,
+		.ml-file-item__retry:focus-visible {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+	}
+`;
+var FileUploadItemComponent = class FileUploadItemComponent$1 {
+	constructor() {
+		this.name = "";
+		this.size = "";
+		this.status = "idle";
+		this.progress = 0;
+		this.error = "";
+		this.file = null;
+		this.handleRemove = () => {
+			this.elementRef.dispatchEvent(new CustomEvent("ml:dismiss", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					name: this.name,
+					file: this.file
+				}
+			}));
+			this.elementRef.dispatchEvent(new CustomEvent("ml:remove", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					name: this.name,
+					file: this.file
+				}
+			}));
+		};
+		this.handleRetry = () => {
+			this.elementRef.dispatchEvent(new CustomEvent("ml:retry", {
+				bubbles: true,
+				composed: true,
+				detail: {
+					name: this.name,
+					file: this.file
+				}
+			}));
+		};
+	}
+	get extension() {
+		const parts = this.name.split(".");
+		return parts.length > 1 ? parts.pop() : "";
+	}
+	get displayProgress() {
+		return `${Math.round(Math.min(Math.max(this.progress, 0), 100))}%`;
+	}
+	get progressWidth() {
+		return Math.min(Math.max(this.progress, 0), 100);
+	}
+};
+FileUploadItemComponent = __decorate([MelodicComponent({
+	selector: "ml-file-upload-item",
+	template: fileUploadItemTemplate,
+	styles: fileUploadItemStyles,
+	attributes: [
+		"name",
+		"size",
+		"status",
+		"progress",
+		"error"
+	]
+})], FileUploadItemComponent);
 function alertTemplate(c) {
 	return html`
 		<div
@@ -15329,9 +19551,7 @@ var ToastComponent = class ToastComponent$1 {
 		this.handleHoldStart = (event) => {
 			if (event.type === "mouseenter") this._hovered = true;
 			else this._focused = true;
-			if (!this._timer) return;
-			this.clearTimer();
-			this._remaining = Math.max(0, this._remaining - (Date.now() - this._startedAt));
+			this.pauseTimer();
 		};
 		this.handleHoldEnd = (event) => {
 			if (event.type === "mouseleave") this._hovered = false;
@@ -15364,16 +19584,17 @@ var ToastComponent = class ToastComponent$1 {
 		warnDeprecatedTitleOnce("ml-toast", "toast-title");
 		this.toastTitle = value;
 	}
-	onCreate() {
+	onConnect() {
 		this.elementRef.addEventListener("mouseenter", this.handleHoldStart);
 		this.elementRef.addEventListener("mouseleave", this.handleHoldEnd);
 		this.elementRef.addEventListener("focusin", this.handleHoldStart);
 		this.elementRef.addEventListener("focusout", this.handleHoldEnd);
-		if (this.duration > 0) this.startTimer(this.duration);
+		if (this.duration > 0) this.startTimer(this._remaining > 0 ? this._remaining : this.duration);
 	}
-	onDestroy() {
-		this.clearTimer();
-		this._remaining = 0;
+	onDisconnect() {
+		this.pauseTimer();
+		this._hovered = false;
+		this._focused = false;
 		this.elementRef.removeEventListener("mouseenter", this.handleHoldStart);
 		this.elementRef.removeEventListener("mouseleave", this.handleHoldEnd);
 		this.elementRef.removeEventListener("focusin", this.handleHoldStart);
@@ -15394,6 +19615,11 @@ var ToastComponent = class ToastComponent$1 {
 			clearTimeout(this._timer);
 			this._timer = null;
 		}
+	}
+	pauseTimer() {
+		if (!this._timer) return;
+		this.clearTimer();
+		this._remaining = Math.max(0, this._remaining - (Date.now() - this._startedAt));
 	}
 };
 ToastComponent = __decorate([MelodicComponent({
@@ -16104,7 +20330,10 @@ function cardTemplate(c) {
 		"ml-card--hoverable": c.hoverable,
 		"ml-card--clickable": c.clickable
 	})}
+			role=${c.clickable ? "button" : void 0}
+			tabindex=${c.clickable ? "0" : void 0}
 			@click=${c.handleClick}
+			@keydown=${c.handleKeyDown}
 		>
 			<div class=${classMap({
 		"ml-card__header": true,
@@ -16254,6 +20483,13 @@ var CardComponent = class CardComponent$1 {
 		this.clickable = false;
 		this.hasHeader = false;
 		this.hasFooter = false;
+		this.handleKeyDown = (event) => {
+			if (!this.clickable || event.repeat || event.target !== event.currentTarget) return;
+			if (event.key === "Enter" || event.key === " ") {
+				event.preventDefault();
+				event.currentTarget.click();
+			}
+		};
 		this.handleClick = (event) => {
 			if (this.clickable) this.elementRef.dispatchEvent(new CustomEvent("ml:click", {
 				bubbles: true,
@@ -16516,6 +20752,7 @@ const containerStyles = () => css`
 	}
 
 	.ml-container {
+		box-sizing: border-box;
 		width: 100%;
 		max-width: var(--ml-container-max-width, 1024px);
 		padding-inline-start: var(--ml-container-padding-x, var(--ml-space-4));
@@ -17116,6 +21353,7 @@ function tagTemplate(c) {
 	})}
 					type="button"
 					role="checkbox"
+					aria-labelledby="content"
 					aria-checked=${c.checked ? "true" : "false"}
 					.disabled=${c.disabled}
 					@click=${c.handleCheck}
@@ -17133,7 +21371,7 @@ function tagTemplate(c) {
 		"ml-tag__dot": true,
 		[`ml-tag__dot--${dotColor}`]: true
 	})}></span>` : ""}
-			<span class="ml-tag__content"><slot></slot></span>
+			<span class="ml-tag__content" id="content"><slot></slot></span>
 			${c.count ? html`<span class="ml-tag__count">${c.count}</span>` : ""}
 			${c.closable ? html`
 				<button
@@ -17515,6 +21753,13 @@ ListComponent = __decorate([MelodicComponent({
 	styles: listStyles,
 	attributes: ["variant", "size"]
 })], ListComponent);
+var watched = /* @__PURE__ */ new WeakSet();
+function watchSlots(shadow, onChange) {
+	const marker = shadow?.querySelector("slot");
+	if (!shadow || !marker || watched.has(marker)) return;
+	watched.add(marker);
+	watchSlotPresence(shadow, onChange);
+}
 function listItemTemplate(c) {
 	return html`
 		<div class="ml-li">
@@ -17657,9 +21902,9 @@ var ListItemComponent = class ListItemComponent$1 {
 			this.elementRef.click();
 		};
 	}
-	onCreate() {
+	onConnect() {
 		const shadow = this.elementRef.shadowRoot;
-		if (shadow) watchSlotPresence(shadow, (name, hasContent) => {
+		if (shadow) watchSlots(shadow, (name, hasContent) => {
 			if (name === "leading") this.hasLeadingSlot = hasContent;
 			else if (name === "trailing") this.hasTrailingSlot = hasContent;
 		});
@@ -18009,10 +22254,10 @@ var ActivityFeedItemComponent = class ActivityFeedItemComponent$1 {
 	get isPresetColor() {
 		return INDICATOR_PRESETS.has(this.indicatorColor);
 	}
-	onCreate() {
+	onConnect() {
 		const shadow = this.elementRef.shadowRoot;
 		if (!shadow) return;
-		watchSlotPresence(shadow, (name, hasContent) => {
+		watchSlots(shadow, (name, hasContent) => {
 			if (name === "avatar") this.hasAvatarSlot = hasContent;
 			else if (name === "content") this.hasContentSlot = hasContent;
 		});
@@ -18039,10 +22284,29 @@ defineLegacyAliases(ActivityFeedItemComponent.prototype, "ml-activity-feed-item"
 	"avatar-size": "avatarSize",
 	"indicator-color": "indicatorColor"
 });
+function memoOn() {
+	let lastDeps = null;
+	let lastValue;
+	return (deps, compute) => {
+		if (lastDeps !== null && lastDeps.length === deps.length && lastDeps.every((dep, i) => Object.is(dep, deps[i]))) return lastValue;
+		lastDeps = deps;
+		lastValue = compute();
+		return lastValue;
+	};
+}
 function resolveRowKey(rowKey, row, index) {
 	if (typeof rowKey === "function") return rowKey(row, index) ?? index;
 	if (typeof rowKey === "string" && rowKey) return row[rowKey] ?? index;
 	return index;
+}
+function isRowKey(rowKey) {
+	return typeof rowKey === "function" || typeof rowKey === "string" && rowKey !== "";
+}
+function selectionKeyOf(rowKey, row, index) {
+	return (typeof rowKey === "function" ? rowKey(row, index) : row[rowKey]) ?? row;
+}
+function isUnsortable(value) {
+	return value === null || value === void 0 || typeof value === "number" && Number.isNaN(value) || value instanceof Date && Number.isNaN(value.getTime());
 }
 var naturalCollator = new Intl.Collator(void 0, { numeric: true });
 function compareValues(aVal, bVal) {
@@ -18059,6 +22323,11 @@ var TableCore = class {
 	constructor(host, options) {
 		this._scroller = new VirtualScroller();
 		this._viewport = null;
+		this._rowsByKey = /* @__PURE__ */ new Map();
+		this._syncingIndices = false;
+		this._keySetMemo = memoOn();
+		this._displayIndicesMemo = memoOn();
+		this._presentCountMemo = memoOn();
 		this._host = host;
 		this._options = options;
 	}
@@ -18069,20 +22338,21 @@ var TableCore = class {
 		return [...rows].sort((a, b) => {
 			const aVal = a[key];
 			const bVal = b[key];
-			if (aVal == null) return bVal == null ? 0 : 1;
-			if (bVal == null) return -1;
+			if (isUnsortable(aVal)) return isUnsortable(bVal) ? 0 : 1;
+			if (isUnsortable(bVal)) return -1;
 			return compareValues(aVal, bVal) * dir;
 		});
 	}
 	handleSortClick(column, beforeDispatch) {
 		if (!column.sortable) return;
-		if (this._host.sortKey === column.key) this._host.sortDirection = this._host.sortDirection === "asc" ? "desc" : "asc";
-		else {
-			this._host.sortKey = column.key;
-			this._host.sortDirection = "asc";
-		}
-		beforeDispatch?.();
-		const hadSelection = this.clearSelection();
+		const hadSelection = this.changeDisplay(() => {
+			if (this._host.sortKey === column.key) this._host.sortDirection = this._host.sortDirection === "asc" ? "desc" : "asc";
+			else {
+				this._host.sortKey = column.key;
+				this._host.sortDirection = "asc";
+			}
+			beforeDispatch?.();
+		});
 		this._scroller.invalidate();
 		this._host.elementRef.dispatchEvent(new CustomEvent("ml:sort", {
 			bubbles: true,
@@ -18094,31 +22364,171 @@ var TableCore = class {
 		}));
 		if (hadSelection) this.emitSelect();
 	}
+	get isKeyed() {
+		return isRowKey(this._host.rowKey);
+	}
+	get _keySet() {
+		const keys = this._host.selectedKeys ?? [];
+		return this._keySetMemo([keys], () => new Set(keys));
+	}
+	keyOf(row, index) {
+		return selectionKeyOf(this._host.rowKey, row, index);
+	}
+	get _selectedDisplayIndices() {
+		const display = this._options.displayRows();
+		return this._displayIndicesMemo([
+			display,
+			this._keySet,
+			this._host.rowKey
+		], () => {
+			const result = [];
+			if (this._keySet.size > 0) display.forEach((row, i) => {
+				if (this._keySet.has(this.keyOf(row, i))) result.push(i);
+			});
+			return result;
+		});
+	}
+	get selectedCount() {
+		if (!this.isKeyed) return this._host.selectedIndices.length;
+		if (!this._options.hasAllRows?.()) return this._keySet.size;
+		return this._presentCountMemo([
+			this._host.rows,
+			this._keySet,
+			this._host.rowKey
+		], () => {
+			if (this._keySet.size === 0) return 0;
+			const present = /* @__PURE__ */ new Set();
+			this._host.rows.forEach((row, i) => {
+				const key = this.keyOf(row, i);
+				if (this._keySet.has(key)) present.add(key);
+			});
+			return present.size;
+		});
+	}
 	get allSelected() {
+		if (this.isKeyed) {
+			const count = this._options.displayRows().length;
+			return count > 0 && this._selectedDisplayIndices.length === count;
+		}
 		const total = this._options.displayRows().length;
 		return total > 0 && this._host.selectedIndices.length === total;
 	}
 	get someSelected() {
-		return this._host.selectedIndices.length > 0 && !this.allSelected;
+		return (this.isKeyed ? this._selectedDisplayIndices : this._host.selectedIndices).length > 0 && !this.allSelected;
 	}
 	isRowSelected(index) {
+		if (this.isKeyed) {
+			const row = this._options.displayRows()[index];
+			return row !== void 0 && this._keySet.has(this.keyOf(row, index));
+		}
 		return this._host.selectedIndices.includes(index);
 	}
 	toggleSelectAll() {
+		if (this.isKeyed) {
+			const select = !this.allSelected;
+			const keys = new Set(this._keySet);
+			this._options.displayRows().forEach((row, i) => {
+				const key = this.keyOf(row, i);
+				if (select) {
+					keys.add(key);
+					this._rowsByKey.set(key, row);
+				} else keys.delete(key);
+			});
+			this._host.selectedKeys = [...keys];
+			this.emitSelect();
+			return;
+		}
 		this._host.selectedIndices = this.allSelected ? [] : this._options.displayRows().map((_, i) => i);
 		this.emitSelect();
 	}
 	toggleSelectRow(index, event) {
 		event.stopPropagation();
+		if (this.isKeyed) {
+			const row = this._options.displayRows()[index];
+			if (row === void 0) return;
+			const key = this.keyOf(row, index);
+			const keys = new Set(this._keySet);
+			if (!keys.delete(key)) {
+				keys.add(key);
+				this._rowsByKey.set(key, row);
+			}
+			this._host.selectedKeys = [...keys];
+			this.emitSelect();
+			return;
+		}
 		this._host.selectedIndices = this._host.selectedIndices.includes(index) ? this._host.selectedIndices.filter((i) => i !== index) : [...this._host.selectedIndices, index];
 		this.emitSelect();
 	}
 	clearSelection() {
+		if (this.isKeyed) return false;
 		const hadSelection = this._host.selectedIndices.length > 0;
 		this._host.selectedIndices = [];
 		return hadSelection;
 	}
+	changeDisplay(change) {
+		const hadSelection = !this.isKeyed && this._host.selectedIndices.length > 0;
+		change();
+		this.clearSelection();
+		return hadSelection;
+	}
+	handleIndicesWrite(indices) {
+		if (this._syncingIndices || !this.isKeyed || !Array.isArray(indices)) return;
+		const display = this._options.displayRows();
+		this._host.selectedKeys = this.keysAt(display, indices, this._host.rowKey);
+	}
+	handleRowKeyChange(next) {
+		const current = this._host.rowKey;
+		if (!isRowKey(next)) this._host.selectedKeys = [];
+		else if (!isRowKey(current)) {
+			if (this._host.selectedIndices.length > 0) this._host.selectedKeys = this.keysAt(this._options.displayRows(), this._host.selectedIndices, next);
+		} else if (typeof current === "string" && typeof next === "string") this._host.selectedKeys = [];
+	}
+	keysAt(display, indices, rowKey) {
+		const keys = /* @__PURE__ */ new Set();
+		for (const i of indices) {
+			const row = display[i];
+			if (row === void 0) continue;
+			const key = selectionKeyOf(rowKey, row, i);
+			keys.add(key);
+			this._rowsByKey.set(key, row);
+		}
+		return [...keys];
+	}
+	selectedInRows() {
+		const found = /* @__PURE__ */ new Map();
+		if (this._keySet.size === 0) return found;
+		this._host.rows.forEach((row, index) => {
+			const key = this.keyOf(row, index);
+			if (this._keySet.has(key) && !found.has(key)) found.set(key, {
+				row,
+				index
+			});
+		});
+		return found;
+	}
+	emitKeyedSelect() {
+		const found = this.selectedInRows();
+		for (const [key, { row }] of found) this._rowsByKey.set(key, row);
+		for (const key of this._rowsByKey.keys()) if (!this._keySet.has(key)) this._rowsByKey.delete(key);
+		const selectedKeys = this._options.hasAllRows?.() ? [...this._keySet].filter((key) => found.has(key)) : [...this._keySet];
+		const selectedRows = selectedKeys.map((key) => this._rowsByKey.get(key)).filter((row) => row !== void 0);
+		const selectedIndices = selectedKeys.map((key) => found.get(key)?.index).filter((i) => i !== void 0);
+		this._host.elementRef.dispatchEvent(new CustomEvent("ml:select", {
+			bubbles: true,
+			composed: true,
+			detail: {
+				selectedRows,
+				selectedIndices,
+				allSelected: this.allSelected,
+				selectedKeys
+			}
+		}));
+	}
 	emitSelect() {
+		if (this.isKeyed) {
+			this.emitKeyedSelect();
+			return;
+		}
 		const display = this._options.displayRows();
 		const selectedRows = this._host.selectedIndices.map((i) => display[i]).filter((row) => row !== void 0);
 		const indexByRow = /* @__PURE__ */ new Map();
@@ -18173,7 +22583,15 @@ var TableCore = class {
 		if (this._viewport) this._viewport.scrollTop = 0;
 	}
 	handleRowsChange(afterCommit) {
-		this._host.selectedIndices = [];
+		if (this.isKeyed) for (const [key, { row }] of this.selectedInRows()) this._rowsByKey.set(key, row);
+		else this._host.selectedIndices = [];
+		this.recomputeAfterCommit(afterCommit);
+	}
+	handleDisplayChange(afterCommit) {
+		if (this._host.elementRef.isConnected) this.clearSelection();
+		this.recomputeAfterCommit(afterCommit);
+	}
+	recomputeAfterCommit(afterCommit) {
 		queueMicrotask(() => {
 			afterCommit?.();
 			this._scroller.invalidate();
@@ -18181,6 +22599,7 @@ var TableCore = class {
 	}
 	syncRenderWindow() {
 		this.attachScroller();
+		this.syncSelectedIndices();
 		const total = this._options.displayRows().length;
 		if (this._host.virtual) {
 			if (this._viewport && this._viewport.clientHeight === 0 && total > 0) {
@@ -18188,6 +22607,18 @@ var TableCore = class {
 				if (approxEnd !== this._host.endIndex) this._host.endIndex = approxEnd;
 			}
 		} else if (this._host.endIndex !== total) this._host.endIndex = total;
+	}
+	syncSelectedIndices() {
+		if (!this.isKeyed) return;
+		const next = this._selectedDisplayIndices;
+		const current = this._host.selectedIndices;
+		if (next === current || next.length === current.length && next.every((value, i) => value === current[i])) return;
+		this._syncingIndices = true;
+		try {
+			this._host.selectedIndices = next;
+		} finally {
+			this._syncingIndices = false;
+		}
 	}
 	get visibleRows() {
 		const display = this._options.displayRows();
@@ -18202,16 +22633,6 @@ var TableCore = class {
 		return Math.max(0, (this._options.displayRows().length - this._host.endIndex) * this._host.rowHeight);
 	}
 };
-function memoOn() {
-	let lastDeps = null;
-	let lastValue;
-	return (deps, compute) => {
-		if (lastDeps !== null && lastDeps.length === deps.length && lastDeps.every((dep, i) => Object.is(dep, deps[i]))) return lastValue;
-		lastDeps = deps;
-		lastValue = compute();
-		return lastValue;
-	};
-}
 function tableTemplate(c) {
 	return html`
 		<div class=${classMap({
@@ -18221,7 +22642,8 @@ function tableTemplate(c) {
 		"ml-table--hoverable": c.hoverable,
 		"ml-table--row-clickable": c.clickableRows,
 		"ml-table--sticky-header": c.stickyHeader,
-		"ml-table--virtual": c.virtual
+		"ml-table--virtual": c.virtual,
+		"ml-table--loading": c.loading
 	})}>
 			${when(!!c.tableTitle || !!c.description, () => html`
 				<div class="ml-table__header">
@@ -18234,9 +22656,9 @@ function tableTemplate(c) {
 			`)}
 
 			<div class="ml-table__wrapper">
-				<table>
+				<table aria-rowcount=${c.virtual ? c.sortedRows.length + 1 : void 0} aria-busy=${c.loading ? "true" : void 0}>
 					<thead>
-						<tr>
+						<tr aria-rowindex=${c.virtual ? 1 : void 0}>
 							${when(c.selectable, () => html`
 								<th class="ml-table__check-cell">
 									<input
@@ -18292,6 +22714,7 @@ function tableTemplate(c) {
 			"ml-table__row": true,
 			"ml-table__row--selected": c.isRowSelected(absoluteIndex)
 		})}
+									aria-rowindex=${c.virtual ? absoluteIndex + 2 : void 0}
 									tabindex=${c.clickableRows ? "0" : void 0}
 									@click=${() => c.handleRowClick(row, absoluteIndex)}
 									@keydown=${(e) => c.handleRowKeyDown(row, absoluteIndex, e)}
@@ -18329,6 +22752,17 @@ function tableTemplate(c) {
 						`)}
 					</tbody>
 				</table>
+				<div class="ml-table__state" role="status">
+					<div class=${classMap({
+		"ml-table__loading": true,
+		"ml-table__state--hidden": !c.loading,
+		"ml-table__state--sr-only": c.loading && c.sortedRows.length > 0
+	})}><slot name="loading">${c.loadingText}</slot></div>
+					<div class=${classMap({
+		"ml-table__empty": true,
+		"ml-table__state--hidden": !c.showEmpty
+	})}><slot name="empty">${c.emptyText}</slot></div>
+				</div>
 			</div>
 
 			<div class=${classMap({
@@ -18403,6 +22837,13 @@ const tableStyles = () => css`
 	 *
 	 * Table: checkbox
 	 * --ml-table-checkbox-accent: var(--ml-color-primary)
+	 *
+	 * Table: loading / empty state
+	 * --ml-table-empty-color: var(--ml-color-text-muted)
+	 * --ml-table-empty-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-table-loading-color: var(--ml-color-text-muted)
+	 * --ml-table-loading-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-table-loading-opacity: 0.5
 	 */
 
 	:host {
@@ -18643,6 +23084,49 @@ const tableStyles = () => css`
 		border: none;
 	}
 
+	/* ── Loading / empty state ── */
+	/* Always rendered, and empty until used: a live region has to exist before
+	   its content changes for the change to be announced. */
+	.ml-table__state {
+		position: sticky;
+		left: 0;
+	}
+
+	.ml-table__empty,
+	.ml-table__loading {
+		font-size: var(--ml-text-sm);
+		text-align: center;
+	}
+
+	.ml-table__empty {
+		padding: var(--ml-table-empty-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-table-empty-color, var(--ml-color-text-muted));
+	}
+
+	.ml-table__loading {
+		padding: var(--ml-table-loading-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-table-loading-color, var(--ml-color-text-muted));
+	}
+
+	.ml-table__state--hidden {
+		display: none;
+	}
+
+	/* Rows already on screen stay, dimmed; the text is for screen readers. */
+	.ml-table__state--sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.ml-table--loading .ml-table__row {
+		opacity: var(--ml-table-loading-opacity, 0.5);
+	}
+
 	/* ── Footer ── */
 	.ml-table__footer {
 		display: none;
@@ -18680,6 +23164,11 @@ var TableComponent = class TableComponent$1 {
 		this.sortKey = "";
 		this.sortDirection = "asc";
 		this.selectedIndices = [];
+		this.selectedKeys = [];
+		this.loading = false;
+		this.loadingText = "Loading…";
+		this.emptyText = "";
+		this.hasEmptySlot = false;
 		this.startIndex = 0;
 		this.endIndex = 50;
 		this._core = new TableCore(this, {
@@ -18720,23 +23209,27 @@ var TableComponent = class TableComponent$1 {
 	get rowHeight() {
 		return this.size === "sm" ? 36 : 44;
 	}
-	onPropertyChange(name, _oldVal, _newVal) {
+	onPropertyChange(name, _oldVal, newVal) {
 		if (name === "columns") this._core.invalidateScroller();
 		if (name === "rows") this._core.handleRowsChange();
+		if (name === "manualSort" || (name === "sortKey" || name === "sortDirection") && !this.manualSort) this._core.handleDisplayChange();
+		if (name === "virtual" || name === "size") this._core.recomputeAfterCommit();
+		if (name === "selectedIndices") this._core.handleIndicesWrite(newVal);
+		if (name === "rowKey") this._core.handleRowKeyChange(newVal);
 	}
-	onCreate() {
-		const shadow = this.elementRef.shadowRoot;
-		if (!shadow) return;
-		watchSlotPresence(shadow, (name, hasContent) => {
+	onConnect() {
+		watchSlots(this.elementRef.shadowRoot, (name, hasContent) => {
 			if (name === "footer") this.hasFooter = hasContent;
 			else if (name === "header-actions") this.hasHeaderActions = hasContent;
+			else if (name === "empty") this.hasEmptySlot = hasContent;
 		});
 		this._core.attachScroller();
 	}
 	onRender() {
+		if (this.elementRef.hasAttribute("virtual") !== this.virtual) this.elementRef.toggleAttribute("virtual", this.virtual);
 		this._core.syncRenderWindow();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this._core.detach();
 	}
 	get sortedRows() {
@@ -18758,6 +23251,9 @@ var TableComponent = class TableComponent$1 {
 	}
 	get colCount() {
 		return this.columns.length + (this.selectable ? 1 : 0);
+	}
+	get showEmpty() {
+		return !this.loading && this.sortedRows.length === 0 && (!!this.emptyText || this.hasEmptySlot);
 	}
 	get allSelected() {
 		return this._core.allSelected;
@@ -18781,17 +23277,18 @@ TableComponent = __decorate([MelodicComponent({
 		"virtual",
 		"manual-sort",
 		"clickable-rows",
-		"row-key"
+		"row-key",
+		"loading",
+		"loading-text",
+		"empty-text"
 	]
 })], TableComponent);
-function pinStyle(c, col) {
-	if (col.pinned === "left") return `left: ${c.getPinnedLeftOffset(col.key)}px`;
-	if (col.pinned === "right") return `right: ${c.getPinnedRightOffset(col.key)}px`;
-	return "";
-}
 function dataGridTemplate(c) {
-	const gtc = c.gridTemplateColumns;
-	const totalW = c.totalGridWidth;
+	const layout = c.getColumnLayout();
+	const gtc = layout.gridTemplateColumns;
+	const totalW = layout.totalWidth;
+	const lastPage = c.totalPages;
+	const pinStyle = (col) => layout.pinStyles.get(col.key) ?? "";
 	return html`
 		<div class=${classMap({
 		"ml-data-grid": true,
@@ -18799,7 +23296,8 @@ function dataGridTemplate(c) {
 		"ml-data-grid--striped": c.striped,
 		"ml-data-grid--hoverable": c.hoverable,
 		"ml-data-grid--selectable": c.selectable,
-		"ml-data-grid--virtual": c.virtual
+		"ml-data-grid--virtual": c.virtual,
+		"ml-data-grid--loading": c.loading
 	})}>
 
 			${when(!!c.gridTitle || !!c.description, () => html`
@@ -18813,7 +23311,7 @@ function dataGridTemplate(c) {
 			`)}
 
 			<div class="ml-data-grid__viewport">
-				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1}>
+				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? "true" : void 0}>
 
 					<!-- Header row -->
 					<div class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
@@ -18829,7 +23327,7 @@ function dataGridTemplate(c) {
 								/>
 							</div>
 						`)}
-						${repeat(c.orderedColumns, (col) => col.key, (col) => html`
+						${repeat(layout.columns, (col) => col.key, (col) => html`
 							<div
 								class=${classMap({
 		"ml-data-grid__th": true,
@@ -18838,13 +23336,14 @@ function dataGridTemplate(c) {
 		"ml-data-grid__th--sorted": c.sortKey === col.key,
 		"ml-data-grid__th--pinned-left": col.pinned === "left",
 		"ml-data-grid__th--pinned-right": col.pinned === "right",
-		"ml-data-grid__th--pinned-left-edge": col.key === c.lastLeftPinnedKey,
-		"ml-data-grid__th--pinned-right-edge": col.key === c.firstRightPinnedKey,
+		"ml-data-grid__th--pinned-left-edge": col.key === layout.lastLeftPinnedKey,
+		"ml-data-grid__th--pinned-right-edge": col.key === layout.firstRightPinnedKey,
 		"ml-data-grid__th--drag-over": c.dragOverKey === col.key,
 		"ml-data-grid__th--dragging": c.draggingKey === col.key,
 		"ml-data-grid__th--resizing": c.resizingKey === col.key
 	})}
-								style=${pinStyle(c, col)}
+								style=${pinStyle(col)}
+								data-column-key=${col.key}
 								draggable=${col.reorderable !== false ? "true" : "false"}
 								@dragstart=${(e) => c.handleDragStart(col.key, e)}
 								@dragover=${(e) => c.handleDragOver(col.key, e)}
@@ -18885,14 +23384,14 @@ function dataGridTemplate(c) {
 							${when(c.selectable, () => html`
 								<div class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
 							`)}
-							${repeat(c.orderedColumns, (col) => col.key, (col) => html`
+							${repeat(layout.columns, (col) => col.key, (col) => html`
 								<div
 									class=${classMap({
 		"ml-data-grid__filter-cell": true,
 		"ml-data-grid__filter-cell--pinned-left": col.pinned === "left",
 		"ml-data-grid__filter-cell--pinned-right": col.pinned === "right"
 	})}
-									style=${pinStyle(c, col)}
+									style=${pinStyle(col)}
 									role="cell"
 								>
 									${when(!!col.filterable, () => html`
@@ -18942,17 +23441,17 @@ function dataGridTemplate(c) {
 										/>
 									</div>
 								`)}
-								${repeat(c.orderedColumns, (col) => col.key, (col) => html`
+								${repeat(layout.columns, (col) => col.key, (col) => html`
 									<div
 										class=${classMap({
 		"ml-data-grid__td": true,
 		[`ml-data-grid__td--${col.align ?? "left"}`]: true,
 		"ml-data-grid__td--pinned-left": col.pinned === "left",
 		"ml-data-grid__td--pinned-right": col.pinned === "right",
-		"ml-data-grid__td--pinned-left-edge": col.key === c.lastLeftPinnedKey,
-		"ml-data-grid__td--pinned-right-edge": col.key === c.firstRightPinnedKey
+		"ml-data-grid__td--pinned-left-edge": col.key === layout.lastLeftPinnedKey,
+		"ml-data-grid__td--pinned-right-edge": col.key === layout.firstRightPinnedKey
 	})}
-										style=${pinStyle(c, col)}
+										style=${pinStyle(col)}
 										role="cell"
 									>
 										${renderCell(col, row, c.startIndex + i)}
@@ -18967,16 +23466,28 @@ function dataGridTemplate(c) {
 					`)}
 
 				</div>
+
+				<div class="ml-data-grid__state" role="status">
+					<div class=${classMap({
+		"ml-data-grid__loading": true,
+		"ml-data-grid__state--hidden": !c.loading,
+		"ml-data-grid__state--sr-only": c.loading && c.processedRows.length > 0
+	})}><slot name="loading">${c.loadingText}</slot></div>
+					<div class=${classMap({
+		"ml-data-grid__empty": true,
+		"ml-data-grid__state--hidden": !c.showEmpty
+	})}><slot name="empty">${c.emptyText}</slot></div>
+				</div>
 			</div>
 
 			<!-- Footer / Pagination -->
 			<div class="ml-data-grid__footer">
 				<span class="ml-data-grid__footer-count">
-					${when(c.selectable && c.selectedIndices.length > 0, () => html`${c.selectedIndices.length} of ${c.totalRows} rows selected`, () => html`${c.totalRows} rows`)}
+					${when(c.selectable && c.selectedCount > 0, () => html`${c.selectedCount} of ${c.totalRows} rows selected`, () => html`${c.totalRows} rows`)}
 				</span>
 				<div class="ml-data-grid__footer-pagination">
-					${when(c.totalPages > 1, () => html`
-						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${c.totalPages}</span>
+					${when(lastPage > 1, () => html`
+						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
 						<div class="ml-data-grid__page-controls">
 							<button
 								class="ml-data-grid__page-btn"
@@ -18987,19 +23498,19 @@ function dataGridTemplate(c) {
 							<button
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
-								@click=${() => c.goToPage(c.currentPage - 1)}
+								@click=${() => c.goToPage(Math.min(c.currentPage - 1, lastPage))}
 								aria-label="Previous page"
 							><ml-icon icon="caret-left" size="xs"></ml-icon></button>
 							<button
 								class="ml-data-grid__page-btn"
-								.disabled=${c.currentPage === c.totalPages}
+								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(c.currentPage + 1)}
 								aria-label="Next page"
 							><ml-icon icon="caret-right" size="xs"></ml-icon></button>
 							<button
 								class="ml-data-grid__page-btn"
-								.disabled=${c.currentPage === c.totalPages}
-								@click=${() => c.goToPage(c.totalPages)}
+								.disabled=${c.currentPage >= lastPage}
+								@click=${() => c.goToPage(lastPage)}
 								aria-label="Last page"
 							><ml-icon icon="caret-double-right" size="xs"></ml-icon></button>
 						</div>
@@ -19073,6 +23584,13 @@ const dataGridStyles = () => css`
 	 * --ml-data-grid-page-btn-hover-bg: var(--ml-color-surface-sunken)
 	 * --ml-data-grid-page-btn-hover-color: var(--ml-color-text)
 	 * --ml-data-grid-page-btn-hover-border: var(--ml-color-border-strong)
+	 *
+	 * Data Grid: loading / empty state
+	 * --ml-data-grid-empty-color: var(--ml-color-text-muted)
+	 * --ml-data-grid-empty-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-data-grid-loading-color: var(--ml-color-text-muted)
+	 * --ml-data-grid-loading-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-data-grid-loading-opacity: 0.5
 	 */
 
 	:host {
@@ -19348,6 +23866,49 @@ const dataGridStyles = () => css`
 		background-color: var(--ml-data-grid-row-striped-hover-bg, var(--ml-color-surface-raised));
 	}
 
+	/* ── Loading / empty state ── */
+	/* Always rendered, and empty until used: a live region has to exist before
+	   its content changes for the change to be announced. */
+	.ml-data-grid__state {
+		position: sticky;
+		left: 0;
+	}
+
+	.ml-data-grid__empty,
+	.ml-data-grid__loading {
+		font-size: var(--ml-text-sm);
+		text-align: center;
+	}
+
+	.ml-data-grid__empty {
+		padding: var(--ml-data-grid-empty-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-data-grid-empty-color, var(--ml-color-text-muted));
+	}
+
+	.ml-data-grid__loading {
+		padding: var(--ml-data-grid-loading-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-data-grid-loading-color, var(--ml-color-text-muted));
+	}
+
+	.ml-data-grid__state--hidden {
+		display: none;
+	}
+
+	/* Rows already on screen stay, dimmed; the text is for screen readers. */
+	.ml-data-grid__state--sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.ml-data-grid--loading .ml-data-grid__row {
+		opacity: var(--ml-data-grid-loading-opacity, 0.5);
+	}
+
 	/* ── Data cells ── */
 	.ml-data-grid__td {
 		padding: var(--ml-space-3) var(--ml-space-4);
@@ -19592,6 +24153,10 @@ var DataGridComponent = class DataGridComponent$1 {
 		this.gridTitle = "";
 		this.description = "";
 		this.serverSide = false;
+		this.loading = false;
+		this.loadingText = "Loading…";
+		this.emptyText = "";
+		this.hasEmptySlot = false;
 		this.pageSize = 50;
 		this.virtual = true;
 		this.showFilterRow = false;
@@ -19603,6 +24168,7 @@ var DataGridComponent = class DataGridComponent$1 {
 		this.sortDirection = "asc";
 		this.filters = {};
 		this.selectedIndices = [];
+		this.selectedKeys = [];
 		this.currentPage = 1;
 		this.startIndex = 0;
 		this.endIndex = 50;
@@ -19613,8 +24179,12 @@ var DataGridComponent = class DataGridComponent$1 {
 		this.dragOverKey = null;
 		this._core = new TableCore(this, {
 			viewportSelector: ".ml-data-grid__viewport",
-			displayRows: () => this.processedRows
+			displayRows: () => this.processedRows,
+			hasAllRows: () => !this.serverSide
 		});
+		this._syncedColumns = [];
+		this._suppliedTotal = null;
+		this._refocusHeaderKey = null;
 		this._resizeStartX = 0;
 		this._resizeStartWidth = 0;
 		this._headerHeight = 0;
@@ -19623,7 +24193,7 @@ var DataGridComponent = class DataGridComponent$1 {
 		this._pagedRowsMemo = memoOn();
 		this.isRowSelected = (index) => this._core.isRowSelected(index);
 		this.rowAriaIndex = (pageIndex) => {
-			return (this.serverSide ? 0 : (this.currentPage - 1) * this.pageSize) + pageIndex + 2;
+			return (this.serverSide && this._suppliedTotal === null ? 0 : (this.currentPage - 1) * this.pageSize) + pageIndex + 2;
 		};
 		this.getRowKey = (row, index) => resolveRowKey(this.rowKey, row, index);
 		this.handleSort = (col) => {
@@ -19633,12 +24203,14 @@ var DataGridComponent = class DataGridComponent$1 {
 		};
 		this.handleFilterInput = (key, e) => {
 			const val = e.target.value;
-			this.filters = {
-				...this.filters,
-				[key]: val
-			};
-			this.currentPage = 1;
-			const hadSelection = this._core.clearSelection();
+			const hadSelection = this._core.changeDisplay(() => {
+				this.filters = {
+					...this.filters,
+					[key]: val
+				};
+				this.currentPage = 1;
+			});
+			this._core.scrollViewportToTop();
 			this._core.invalidateScroller();
 			this.elementRef.dispatchEvent(new CustomEvent("ml:filter", {
 				bubbles: true,
@@ -19734,6 +24306,7 @@ var DataGridComponent = class DataGridComponent$1 {
 			if ((event.ctrlKey || event.metaKey) && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
 				if (col.reorderable === false) return;
 				event.preventDefault();
+				this._refocusHeaderKey = col.key;
 				this.moveColumn(col.key, event.key === "ArrowLeft" ? -1 : 1);
 				return;
 			}
@@ -19792,8 +24365,9 @@ var DataGridComponent = class DataGridComponent$1 {
 		};
 		this.goToPage = (page) => {
 			if (page < 1 || page > this.totalPages) return;
-			this.currentPage = page;
-			const hadSelection = this._core.clearSelection();
+			const hadSelection = this._core.changeDisplay(() => {
+				this.currentPage = page;
+			});
 			this._core.scrollViewportToTop();
 			this._core.invalidateScroller();
 			this.elementRef.dispatchEvent(new CustomEvent("ml:page-change", {
@@ -19813,16 +24387,35 @@ var DataGridComponent = class DataGridComponent$1 {
 	onPropertyChange(name, _oldVal, newVal) {
 		if (name === "columns" && Array.isArray(newVal)) this._syncColumnState(newVal);
 		if (name === "rows") this._core.handleRowsChange(() => {
-			if (this.currentPage > this.totalPages) this.currentPage = this.totalPages;
+			if (!this.serverSide) this._clampPage();
 		});
+		if (name === "serverSide") this._core.handleDisplayChange();
+		if (!this.serverSide) {
+			if (name === "sortKey" || name === "sortDirection" || name === "currentPage") this._core.handleDisplayChange();
+			else if (name === "filters" || name === "pageSize") this._core.handleDisplayChange(() => {
+				if (this.rows.length > 0) this._clampPage();
+			});
+		}
+		if (name === "virtual" || name === "size") this._core.recomputeAfterCommit();
+		if (name === "selectedIndices") this._core.handleIndicesWrite(newVal);
+		if (name === "rowKey") this._core.handleRowKeyChange(newVal);
+	}
+	onAttributeChange(name, _oldVal, newVal) {
+		if (name === "total-rows") this._supplyTotal(newVal);
 	}
 	onCreate() {
 		this._syncColumnState(this.columns);
+	}
+	onConnect() {
+		watchSlots(this.elementRef.shadowRoot, (name, hasContent) => {
+			if (name === "empty") this.hasEmptySlot = hasContent;
+		});
 		this._core.attachScroller();
 	}
 	onRender() {
 		this.syncHeaderHeight();
 		this._core.syncRenderWindow();
+		this._restoreHeaderFocus();
 	}
 	syncHeaderHeight() {
 		if (this.resizingKey) return;
@@ -19834,14 +24427,56 @@ var DataGridComponent = class DataGridComponent$1 {
 			this.elementRef.style.setProperty("--ml-grid-header-h", `${height}px`);
 		}
 	}
-	onDestroy() {
+	onDisconnect() {
 		this._core.detach();
 	}
+	_clampPage() {
+		if (this.currentPage > this.totalPages) this.currentPage = this.totalPages;
+	}
+	_supplyTotal(value) {
+		const total = value === null || value === void 0 || value === "" ? NaN : Number(value);
+		const supplied = Number.isFinite(total) && total >= 0 ? Math.floor(total) : null;
+		if (supplied === this._suppliedTotal) return;
+		this._suppliedTotal = supplied;
+		this.elementRef.requestRender?.();
+	}
 	_syncColumnState(cols) {
-		this.colOrder = cols.map((c) => c.key);
+		const previous = this._syncedColumns;
+		this._syncedColumns = cols;
+		const previousByKey = new Map(previous.map((col) => [col.key, col]));
+		const order = this._mergeColumnOrder(previous.map((col) => col.key), cols.map((col) => col.key));
+		if (order.length !== this.colOrder.length || order.some((key, i) => key !== this.colOrder[i])) this.colOrder = order;
 		const newWidths = {};
-		for (const col of cols) newWidths[col.key] = this.colWidths[col.key] ?? col.width ?? 150;
+		for (const col of cols) {
+			const before = previousByKey.get(col.key);
+			const widthChanged = before !== void 0 && before.width !== col.width;
+			newWidths[col.key] = (widthChanged ? void 0 : this.colWidths[col.key]) ?? col.width ?? 150;
+		}
 		this.colWidths = newWidths;
+		const keys = new Set(cols.map((col) => col.key));
+		const orphaned = Object.keys(this.filters).filter((key) => previousByKey.has(key) && !keys.has(key));
+		if (orphaned.length > 0) this.filters = Object.fromEntries(Object.entries(this.filters).filter(([key]) => !orphaned.includes(key)));
+	}
+	_mergeColumnOrder(previous, next) {
+		const nextKeys = new Set(next);
+		const previousKeys = new Set(previous);
+		const kept = this.colOrder.filter((key) => nextKeys.has(key));
+		const shared = next.filter((key) => previousKeys.has(key));
+		if (previous.filter((key) => nextKeys.has(key)).some((key, i) => key !== shared[i])) return next;
+		const order = [...kept];
+		next.forEach((key, i) => {
+			if (order.includes(key)) return;
+			order.splice(i === 0 ? 0 : order.indexOf(next[i - 1]) + 1, 0, key);
+		});
+		return order;
+	}
+	_restoreHeaderFocus() {
+		const key = this._refocusHeaderKey;
+		if (key === null) return;
+		this._refocusHeaderKey = null;
+		const shadow = this.elementRef.shadowRoot;
+		const header = Array.from(shadow?.querySelectorAll(".ml-data-grid__th[data-column-key]") ?? []).find((el) => el.dataset.columnKey === key);
+		if (header && shadow?.activeElement !== header) header.focus();
 	}
 	get _filterKey() {
 		return JSON.stringify(this.filters);
@@ -19886,7 +24521,15 @@ var DataGridComponent = class DataGridComponent$1 {
 		return this._core.visibleRows;
 	}
 	get totalRows() {
-		return this.serverSide ? this.rows.length : this.filteredRows.length;
+		if (this._core === void 0) return 0;
+		if (!this.serverSide) return this.filteredRows.length;
+		return this._suppliedTotal ?? this.rows.length;
+	}
+	set totalRows(value) {
+		this._supplyTotal(value);
+	}
+	get showEmpty() {
+		return !this.loading && this.processedRows.length === 0 && (!!this.emptyText || this.hasEmptySlot);
 	}
 	get totalPages() {
 		return Math.max(1, Math.ceil(this.totalRows / this.pageSize));
@@ -19901,12 +24544,47 @@ var DataGridComponent = class DataGridComponent$1 {
 		for (const col of this.columns) result[col.key] = this.colWidths[col.key] ?? col.width ?? 150;
 		return result;
 	}
+	getColumnLayout() {
+		const columns = this.orderedColumns;
+		const widths = this.columnWidths;
+		const pinStyles = /* @__PURE__ */ new Map();
+		const tracks = this.selectable ? ["44px"] : [];
+		let totalWidth = this.selectable ? 44 : 0;
+		let left = totalWidth;
+		let lastLeftPinnedKey = null;
+		let firstRightPinnedKey = null;
+		for (const col of columns) {
+			const width = widths[col.key] ?? 150;
+			tracks.push(`var(${columnWidthVar(col.key)}, ${width}px)`);
+			totalWidth += width;
+			if (col.pinned === "left") {
+				pinStyles.set(col.key, `left: ${left}px`);
+				left += width;
+				lastLeftPinnedKey = col.key;
+			} else if (col.pinned === "right") firstRightPinnedKey ??= col.key;
+		}
+		let right = 0;
+		for (let i = columns.length - 1; i >= 0; i--) {
+			const col = columns[i];
+			if (col.pinned !== "right") continue;
+			pinStyles.set(col.key, `right: ${right}px`);
+			right += widths[col.key] ?? 150;
+		}
+		return {
+			columns,
+			widths,
+			gridTemplateColumns: tracks.join(" "),
+			totalWidth,
+			pinStyles,
+			lastLeftPinnedKey,
+			firstRightPinnedKey
+		};
+	}
 	get totalGridWidth() {
-		return this.orderedColumns.reduce((sum, col) => sum + (this.columnWidths[col.key] ?? 150), 0) + (this.selectable ? 44 : 0);
+		return this.getColumnLayout().totalWidth;
 	}
 	get gridTemplateColumns() {
-		const cols = this.orderedColumns.map((col) => `var(${columnWidthVar(col.key)}, ${this.columnWidths[col.key] ?? 150}px)`).join(" ");
-		return this.selectable ? `44px ${cols}` : cols;
+		return this.getColumnLayout().gridTemplateColumns;
 	}
 	getPinnedLeftOffset(key) {
 		let offset$1 = this.selectable ? 44 : 0;
@@ -19943,6 +24621,9 @@ var DataGridComponent = class DataGridComponent$1 {
 	get allSelected() {
 		return this._core.allSelected;
 	}
+	get selectedCount() {
+		return this._core.selectedCount;
+	}
 	get someSelected() {
 		return this._core.someSelected;
 	}
@@ -19959,18 +24640,20 @@ DataGridComponent = __decorate([MelodicComponent({
 		"grid-title",
 		"description",
 		"server-side",
+		"total-rows",
 		"page-size",
 		"virtual",
 		"show-filter-row",
 		"clickable-rows",
-		"row-key"
+		"row-key",
+		"loading",
+		"loading-text",
+		"empty-text"
 	]
 })], DataGridComponent);
 var activeLocale;
-function setCalendarLocale(locale) {
-	activeLocale = locale || void 0;
-}
-function resolvedLocale() {
+function resolveCalendarLocale(locale) {
+	if (locale) return locale;
 	if (activeLocale) return activeLocale;
 	if (typeof document !== "undefined") {
 		const lang = document.documentElement.lang?.trim();
@@ -19978,26 +24661,27 @@ function resolvedLocale() {
 	}
 }
 var nameCache = /* @__PURE__ */ new Map();
-function names(kind, width) {
-	const key = `${resolvedLocale() ?? "default"}:${kind}:${width}`;
+function names(kind, width, requested) {
+	const locale = resolveCalendarLocale(requested);
+	const key = `${locale ?? "default"}:${kind}:${width}`;
 	const cached$1 = nameCache.get(key);
 	if (cached$1) return cached$1;
-	const formatter = new Intl.DateTimeFormat(resolvedLocale(), kind === "month" ? { month: width } : { weekday: width });
+	const formatter = new Intl.DateTimeFormat(locale, kind === "month" ? { month: width } : { weekday: width });
 	const values = kind === "month" ? Array.from({ length: 12 }, (_, i) => formatter.format(new Date(2021, i, 1))) : Array.from({ length: 7 }, (_, i) => formatter.format(new Date(2021, 0, 3 + i)));
 	nameCache.set(key, values);
 	return values;
 }
-function monthNames() {
-	return names("month", "long");
+function monthNames(locale) {
+	return names("month", "long", locale);
 }
-function monthAbbrevs() {
-	return names("month", "short");
+function monthAbbrevs(locale) {
+	return names("month", "short", locale);
 }
-function dayNames() {
-	return names("weekday", "long");
+function dayNames(locale) {
+	return names("weekday", "long", locale);
 }
-function dayAbbrevs() {
-	return names("weekday", "short");
+function dayAbbrevs(locale) {
+	return names("weekday", "short", locale);
 }
 function toIsoDate(year, month, day) {
 	return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -20025,7 +24709,9 @@ function addDays(date, days) {
 }
 function addMonths(date, months) {
 	const result = new Date(date);
+	result.setDate(1);
 	result.setMonth(result.getMonth() + months);
+	result.setDate(Math.min(date.getDate(), endOfMonth(result).getDate()));
 	return result;
 }
 function startOfWeek(date, weekStartsOn = 0) {
@@ -20033,6 +24719,9 @@ function startOfWeek(date, weekStartsOn = 0) {
 	const diff = (d.getDay() - weekStartsOn + 7) % 7;
 	d.setDate(d.getDate() - diff);
 	return d;
+}
+function endOfMonth(date) {
+	return new Date(date.getFullYear(), date.getMonth() + 1, 0);
 }
 function getISOWeekNumber(date) {
 	const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -20048,12 +24737,12 @@ function formatTime(iso) {
 	const hour = h % 12 || 12;
 	return m === 0 ? `${hour} ${ampm}` : `${hour}:${String(m).padStart(2, "0")} ${ampm}`;
 }
-function formatMonthYear(date) {
-	return `${monthNames()[date.getMonth()]} ${date.getFullYear()}`;
+function formatMonthYear(date, locale) {
+	return `${monthNames(locale)[date.getMonth()]} ${date.getFullYear()}`;
 }
-function formatDateRange(start, end) {
-	const sMonth = monthAbbrevs()[start.getMonth()];
-	const eMonth = monthAbbrevs()[end.getMonth()];
+function formatDateRange(start, end, locale) {
+	const sMonth = monthAbbrevs(locale)[start.getMonth()];
+	const eMonth = monthAbbrevs(locale)[end.getMonth()];
 	if (start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear()) return `${sMonth} ${start.getDate()} – ${end.getDate()}, ${start.getFullYear()}`;
 	if (start.getFullYear() === end.getFullYear()) return `${sMonth} ${start.getDate()} – ${eMonth} ${end.getDate()}, ${start.getFullYear()}`;
 	return `${sMonth} ${start.getDate()}, ${start.getFullYear()} – ${eMonth} ${end.getDate()}, ${end.getFullYear()}`;
@@ -20114,103 +24803,115 @@ function getWeekDays(date, weekStartsOn = 0) {
 	const start = startOfWeek(date, weekStartsOn);
 	return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 }
-function getWeekdayHeaders(weekStartsOn = 0) {
+function getWeekdayHeaders(weekStartsOn = 0, locale) {
 	return Array.from({ length: 7 }, (_, i) => {
 		const idx = (weekStartsOn + i) % 7;
 		return {
-			short: dayAbbrevs()[idx],
-			full: dayNames()[idx]
+			short: dayAbbrevs(locale)[idx],
+			full: dayNames(locale)[idx]
 		};
 	});
 }
-function getEventsForDate(events, iso) {
-	return events.filter((e) => toLocalIsoDate(parseEventDate(e.start)) === iso);
-}
-function getMonthAbbrev(date) {
-	return monthAbbrevs()[date.getMonth()];
-}
-function getDayName(date) {
-	return dayNames()[date.getDay()];
-}
-function minutesToGridRow(minutes) {
-	return Math.floor(minutes / 30) + 1;
-}
-function getEventSpan(event) {
-	const startDate = parseEventDate(event.start);
-	const endDate = parseEventDate(event.end);
-	const start = startDate.getHours() * 60 + startDate.getMinutes();
-	let end = endDate.getHours() * 60 + endDate.getMinutes();
-	if (!isSameDay(startDate, endDate)) end = 1440;
+function getEventDays(event) {
+	const start = parseEventDate(event.start);
+	const first = toLocalIsoDate(start);
+	if (!event.end) return {
+		first,
+		last: first
+	};
+	let end = parseEventDate(event.end);
+	if (event.end.includes("T") && end.getTime() > start.getTime()) end = /* @__PURE__ */ new Date(end.getTime() - 1);
 	return {
-		start,
-		end: Math.max(end, start + 1)
+		first,
+		last: end.getTime() > start.getTime() ? toLocalIsoDate(end) : first
 	};
 }
-function layoutOverlappingEvents(events) {
+function bucketEventsByDate(events, from, to) {
+	const buckets = /* @__PURE__ */ new Map();
+	for (const event of events) {
+		const { first, last } = getEventDays(event);
+		if (first > to || last < from) continue;
+		const until = last < to ? last : to;
+		for (let iso = first > from ? first : from; iso <= until; iso = toLocalIsoDate(addDays(parseDate(iso), 1))) {
+			const bucket = buckets.get(iso);
+			if (bucket) bucket.push(event);
+			else buckets.set(iso, [event]);
+		}
+	}
+	return buckets;
+}
+function getEventsForDate(events, iso) {
+	return events.filter((event) => {
+		const { first, last } = getEventDays(event);
+		return first <= iso && iso <= last;
+	});
+}
+function getMonthAbbrev(date, locale) {
+	return monthAbbrevs(locale)[date.getMonth()];
+}
+function getDayName(date, locale) {
+	return dayNames(locale)[date.getDay()];
+}
+function getEventSpan(event, iso) {
+	const { first, last } = getEventDays(event);
+	const day = iso ?? first;
+	const startDate = parseEventDate(event.start);
+	const endDate = parseEventDate(event.end);
+	const exactStart = day > first ? 0 : startDate.getHours() * 60 + startDate.getMinutes();
+	let end = endDate.getHours() * 60 + endDate.getMinutes();
+	if (day < last || !isSameDay(parseDate(day), endDate) || first !== last && !event.end.includes("T")) end = endDate.getTime() > startDate.getTime() ? 1440 : exactStart;
+	const start = Math.floor(exactStart / 30) * 30;
+	return {
+		exactStart,
+		start,
+		end: Math.max(Math.ceil(end / 30) * 30, start + 30)
+	};
+}
+function layoutOverlappingEvents(events, iso) {
 	if (events.length === 0) return [];
 	const spans = /* @__PURE__ */ new Map();
-	for (const event of events) spans.set(event.id, getEventSpan(event));
-	const spanOf = (event) => spans.get(event.id);
-	const sorted = [...events].sort((a, b) => {
+	for (const event of events) spans.set(event, getEventSpan(event, iso));
+	const spanOf = (event) => spans.get(event);
+	const sorted = [...spans.keys()].sort((a, b) => {
 		const aSpan = spanOf(a);
 		const bSpan = spanOf(b);
-		if (aSpan.start !== bSpan.start) return aSpan.start - bSpan.start;
+		if (aSpan.exactStart !== bSpan.exactStart) return aSpan.exactStart - bSpan.exactStart;
 		return bSpan.end - bSpan.start - (aSpan.end - aSpan.start);
 	});
-	const columns = [];
+	const columnEnds = [];
 	const eventColumns = /* @__PURE__ */ new Map();
-	for (const event of sorted) {
-		const { start, end } = spanOf(event);
-		let placed = false;
-		for (let col = 0; col < columns.length; col++) if (columns[col][columns[col].length - 1].end <= start) {
-			columns[col].push({ end });
-			eventColumns.set(event.id, col);
-			placed = true;
-			break;
-		}
-		if (!placed) {
-			columns.push([{ end }]);
-			eventColumns.set(event.id, columns.length - 1);
-		}
-	}
-	const groups = [];
-	const visited = /* @__PURE__ */ new Set();
-	for (const event of sorted) {
-		if (visited.has(event.id)) continue;
-		const group = [event];
-		visited.add(event.id);
-		let groupEnd = spanOf(event).end;
-		let maxCol = eventColumns.get(event.id) + 1;
-		for (const other of sorted) {
-			if (visited.has(other.id)) continue;
-			const otherSpan = spanOf(other);
-			if (otherSpan.start < groupEnd) {
-				group.push(other);
-				visited.add(other.id);
-				groupEnd = Math.max(groupEnd, otherSpan.end);
-				maxCol = Math.max(maxCol, eventColumns.get(other.id) + 1);
-			}
-		}
-		groups.push({
-			events: group,
-			totalColumns: maxCol
-		});
-	}
 	const result = [];
-	for (const group of groups) for (const event of group.events) {
+	let group = [];
+	let groupEnd = 0;
+	const closeGroup = () => {
+		const total = columnEnds.length;
+		for (const event of group) {
+			const { start, end } = spanOf(event);
+			result.push({
+				event,
+				gridRowStart: start / 30 + 1,
+				gridRowEnd: end / 30 + 1,
+				left: eventColumns.get(event) / total,
+				width: 1 / total
+			});
+		}
+		group = [];
+		columnEnds.length = 0;
+	};
+	for (const event of sorted) {
 		const { start, end } = spanOf(event);
-		const col = eventColumns.get(event.id);
-		const total = group.totalColumns;
-		const gridRowStart = minutesToGridRow(start);
-		const gridRowEnd = Math.max(minutesToGridRow(end), gridRowStart + 1);
-		result.push({
-			event,
-			gridRowStart,
-			gridRowEnd,
-			left: col / total,
-			width: 1 / total
-		});
+		if (group.length > 0 && start >= groupEnd) {
+			closeGroup();
+			groupEnd = 0;
+		}
+		const free = columnEnds.findIndex((columnEnd) => columnEnd <= start);
+		const column = free === -1 ? columnEnds.length : free;
+		columnEnds[column] = end;
+		eventColumns.set(event, column);
+		group.push(event);
+		groupEnd = Math.max(groupEnd, end);
 	}
+	closeGroup();
 	return result;
 }
 function getTimeSlots() {
@@ -20227,38 +24928,28 @@ function getTimeSlots() {
 	}
 	return slots;
 }
-function getWeekColumns(date, weekStartsOn, events) {
-	return getWeekDays(date, weekStartsOn).map((d) => {
-		const iso = toIsoDate(d.getFullYear(), d.getMonth(), d.getDate());
-		const dayEvents = getEventsForDate(events, iso).filter((e) => !e.allDay);
-		return {
-			date: iso,
-			dayLabel: dayAbbrevs()[d.getDay()],
-			dayNumber: d.getDate(),
-			isToday: isToday(d),
-			events: layoutOverlappingEvents(dayEvents)
-		};
-	});
+function getWeekColumns(date, weekStartsOn, events, locale) {
+	const days = getWeekDays(date, weekStartsOn);
+	const buckets = bucketEventsByDate(events, toLocalIsoDate(days[0]), toLocalIsoDate(days[6]));
+	return days.map((day) => toTimeColumn(day, buckets.get(toLocalIsoDate(day)) ?? [], locale));
 }
-function getDayColumn(date, events) {
-	const iso = toIsoDate(date.getFullYear(), date.getMonth(), date.getDate());
-	const dayEvents = getEventsForDate(events, iso).filter((e) => !e.allDay);
+function getDayColumn(date, events, locale) {
+	return toTimeColumn(date, getEventsForDate(events, toLocalIsoDate(date)), locale);
+}
+function toTimeColumn(date, events, locale) {
+	const iso = toLocalIsoDate(date);
 	return {
 		date: iso,
-		dayLabel: dayAbbrevs()[date.getDay()],
+		dayLabel: dayAbbrevs(locale)[date.getDay()],
 		dayNumber: date.getDate(),
 		isToday: isToday(date),
-		events: layoutOverlappingEvents(dayEvents)
+		events: layoutOverlappingEvents(events.filter((event) => !event.allDay), iso),
+		allDayEvents: events.filter((event) => event.allDay)
 	};
 }
 function getMiniCalendarDots(year, month, events) {
-	const dots = /* @__PURE__ */ new Set();
 	const daysInMonth = new Date(year, month + 1, 0).getDate();
-	for (let d = 1; d <= daysInMonth; d++) {
-		const iso = toIsoDate(year, month, d);
-		if (events.some((e) => toLocalIsoDate(parseEventDate(e.start)) === iso)) dots.add(iso);
-	}
-	return dots;
+	return new Set(bucketEventsByDate(events, toIsoDate(year, month, 1), toIsoDate(year, month, daysInMonth)).keys());
 }
 var VIEW_LABELS = {
 	month: "Month view",
@@ -20366,7 +25057,7 @@ function renderHeader(c) {
 		</div>
 	`;
 }
-function renderEventPill(c, event) {
+function renderEventPill(c, event, iso) {
 	const color = event.color || "blue";
 	return html`
 		<div
@@ -20381,14 +25072,9 @@ function renderEventPill(c, event) {
 		e.stopPropagation();
 		c.handleEventClick(event);
 	}}
-			@keydown=${(e) => {
-		if (e.key !== "Enter" && e.key !== " ") return;
-		e.preventDefault();
-		e.stopPropagation();
-		c.handleEventClick(event);
-	}}
+			@keydown=${(e) => c.handleEventKeyDown(event, e)}
 		>
-			${when(!event.allDay, () => html`
+			${when(!event.allDay && getEventDays(event).first === iso, () => html`
 				<span class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
 			`)}
 			<span class="ml-cv__event-pill-title">${event.title}</span>
@@ -20398,24 +25084,27 @@ function renderEventPill(c, event) {
 function renderMonthView(c) {
 	const headers = c.weekdayHeaders;
 	const grid = c.monthGrid;
+	const tabStop = c.dayTabStopIn(grid);
+	const weeks = Array.from({ length: grid.length / 7 }, (_, i) => grid.slice(i * 7, i * 7 + 7));
 	const todayDayIndex = (/* @__PURE__ */ new Date()).getDay();
 	const weekStartsOn = c.weekStartsOn;
 	return html`
-		<div class="ml-cv__month">
-			<div class="ml-cv__weekday-header">
+		<div class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
+			<div class="ml-cv__weekday-header" role="row">
 				${repeat(headers, (h) => h.short, (h, i) => {
 		const dayIndex = (weekStartsOn + i) % 7;
 		return html`
 						<div class=${classMap({
 			"ml-cv__weekday": true,
 			"ml-cv__weekday--today": dayIndex === todayDayIndex
-		})}>${h.short}</div>
+		})} role="columnheader" aria-label=${h.full}>${h.short}</div>
 					`;
 	})}
 			</div>
 
-			<div class="ml-cv__month-grid">
-				${repeat(grid, (day) => day.iso, (day) => {
+			<div class="ml-cv__month-grid" role="rowgroup">
+				${repeat(weeks, (week) => week[0].iso, (week) => html`<div class="ml-cv__week-row" role="row">
+				${repeat(week, (day) => day.iso, (day) => {
 		const visible = day.events.slice(0, c.maxVisibleEvents);
 		const overflow = day.events.length - c.maxVisibleEvents;
 		return html`
@@ -20425,7 +25114,7 @@ function renderMonthView(c) {
 			"ml-cv__day-cell--other-month": !day.isCurrentMonth
 		})}
 							role="gridcell"
-							tabindex=${day.iso === c.dayTabStop ? "0" : "-1"}
+							tabindex=${day.iso === tabStop ? "0" : "-1"}
 							data-key=${day.iso}
 							aria-label=${day.iso}
 							@click=${() => c.handleDateClick(day.iso)}
@@ -20437,7 +25126,7 @@ function renderMonthView(c) {
 		})}>${day.date}</div>
 
 							<div class="ml-cv__day-events">
-								${repeat(visible, (e) => e.id, (e) => renderEventPill(c, e))}
+								${repeat(visible, (e) => e.id, (e) => renderEventPill(c, e, day.iso))}
 								${when(overflow > 0, () => html`
 									<button
 										type="button"
@@ -20462,6 +25151,7 @@ function renderMonthView(c) {
 						</div>
 					`;
 	})}
+				</div>`)}
 			</div>
 		</div>
 	`;
@@ -20475,10 +25165,13 @@ function renderTimeEvent$1(c, pe, colIndex) {
 		[`ml-cv__time-event--${color}`]: true
 	})}
 			style="grid-row: ${pe.gridRowStart} / ${pe.gridRowEnd}; grid-column: ${colIndex + 2}; margin-left: ${pe.left * 100}%; width: ${pe.width * 100}%;"
+			role="button"
+			tabindex="0"
 			@click=${(e) => {
 		e.stopPropagation();
 		c.handleEventClick(pe.event);
 	}}
+			@keydown=${(e) => c.handleEventKeyDown(pe.event, e)}
 		>
 			<div class="ml-cv__time-event-title">${pe.event.title}</div>
 			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
@@ -20502,6 +25195,17 @@ function renderWeekView(c) {
 					</div>
 				`)}
 			</div>
+
+			${when(columns.some((col) => (col.allDayEvents ?? []).length > 0), () => html`
+				<div class="ml-cv__all-day">
+					<div class="ml-cv__all-day-label">All day</div>
+					${repeat(columns, (col) => col.date, (col) => html`
+						<div class="ml-cv__all-day-cell">
+							${repeat(col.allDayEvents ?? [], (event) => event.id, (event) => renderEventPill(c, event, col.date))}
+						</div>
+					`)}
+				</div>
+			`)}
 
 			<div class="ml-cv__time-scroll">
 				<div class="ml-cv__time-body ml-cv__time-body--week" style="--cv-rows: ${48};">
@@ -20532,8 +25236,9 @@ function renderWeekView(c) {
 					<!-- Events placed on the grid -->
 					${repeat(columns.flatMap((col, colIdx) => col.events.map((pe) => ({
 		pe,
-		colIdx
-	}))), (entry) => entry.pe.event.id, (entry) => renderTimeEvent$1(c, entry.pe, entry.colIdx))}
+		colIdx,
+		date: col.date
+	}))), (entry) => `${entry.date}:${entry.pe.event.id}`, (entry) => renderTimeEvent$1(c, entry.pe, entry.colIdx))}
 				</div>
 			</div>
 		</div>
@@ -20548,10 +25253,13 @@ function renderTimeEvent(c, pe) {
 		[`ml-cv__time-event--${color}`]: true
 	})}
 			style="grid-row: ${pe.gridRowStart} / ${pe.gridRowEnd}; grid-column: 2; margin-left: ${pe.left * 100}%; width: ${pe.width * 100}%;"
+			role="button"
+			tabindex="0"
 			@click=${(e) => {
 		e.stopPropagation();
 		c.handleEventClick(pe.event);
 	}}
+			@keydown=${(e) => c.handleEventKeyDown(pe.event, e)}
 		>
 			<div class="ml-cv__time-event-title">${pe.event.title}</div>
 			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
@@ -20578,7 +25286,7 @@ function renderMiniCalendar(c) {
 			</div>
 
 			<div class="ml-cv__mini-cal-weekdays">
-				${repeat(miniHeaders, (h) => h, (h) => html`
+				${repeat(miniHeaders, (_h, i) => i, (h) => html`
 					<div class="ml-cv__mini-cal-weekday">${h}</div>
 				`)}
 			</div>
@@ -20614,7 +25322,13 @@ function renderSidebarEvents(c) {
 			<div class="ml-cv__sidebar-events">
 				${repeat(events, (e) => e.id, (e) => {
 		return html`
-						<div class="ml-cv__sidebar-event" @click=${() => c.handleEventClick(e)}>
+						<div
+							class="ml-cv__sidebar-event"
+							role="button"
+							tabindex="0"
+							@click=${() => c.handleEventClick(e)}
+							@keydown=${(event) => c.handleEventKeyDown(e, event)}
+						>
 							<div class=${`ml-cv__sidebar-event-bar ml-cv__sidebar-event-bar--${e.color || "blue"}`}></div>
 							<div class="ml-cv__sidebar-event-content">
 								<div class="ml-cv__sidebar-event-title">${e.title}</div>
@@ -21058,6 +25772,11 @@ const calendarViewStyles = () => css`
 		grid-template-columns: repeat(7, minmax(0, 1fr));
 	}
 
+	/* Rows exist for assistive tech; the cells stay items of the month grid. */
+	.ml-cv__week-row {
+		display: contents;
+	}
+
 	.ml-cv__day-cell {
 		position: relative;
 		min-height: var(--ml-calendar-view-cell-min-height, 120px);
@@ -21180,7 +25899,8 @@ const calendarViewStyles = () => css`
 		line-height: 1;
 	}
 
-	.ml-cv__day-cell:hover .ml-cv__day-add {
+	.ml-cv__day-cell:hover .ml-cv__day-add,
+	.ml-cv__day-cell:focus-within .ml-cv__day-add {
 		display: flex;
 	}
 
@@ -21246,6 +25966,33 @@ const calendarViewStyles = () => css`
 		border-radius: var(--ml-radius-full);
 	}
 
+	/* All-day events of the week, above the time grid (only when there are any) */
+	.ml-cv__all-day {
+		display: grid;
+		grid-template-columns: 60px repeat(7, minmax(0, 1fr));
+		border-bottom: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-label {
+		padding: var(--ml-space-1) var(--ml-space-2);
+		font-size: 0.625rem;
+		text-align: right;
+		color: var(--ml-calendar-view-weekday-color, var(--ml-color-text-muted));
+		border-right: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-cell {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		padding: var(--ml-space-0-5);
+		border-right: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-cell:last-child {
+		border-right: none;
+	}
+
 	.ml-cv__time-scroll {
 		overflow-y: auto;
 		max-height: 720px;
@@ -21306,6 +26053,12 @@ const calendarViewStyles = () => css`
 		cursor: pointer;
 		z-index: 1;
 		transition: opacity var(--ml-duration-150) var(--ml-ease-in-out);
+	}
+
+	.ml-cv__time-event:focus-visible,
+	.ml-cv__sidebar-event:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-calendar-view-focus-ring, var(--ml-shadow-focus-ring));
 	}
 
 	.ml-cv__time-event:hover {
@@ -21558,7 +26311,11 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		this.miniCalYear = 0;
 		this.miniCalMonth = 0;
 		this._hasScrolledToTime = false;
-		this._boundCloseDropdown = null;
+		this._closeDropdown = (e) => {
+			if (!this.isViewDropdownOpen) return;
+			const dropdown = this.elementRef.shadowRoot?.querySelector(".ml-cv__view-dropdown");
+			if (dropdown && !e.composedPath().includes(dropdown)) this.isViewDropdownOpen = false;
+		};
 		this.navigatePrev = () => {
 			const d = this._currentDate;
 			let next;
@@ -21601,6 +26358,7 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		this.rovingDay = "";
 		this.handleDayKeyDown = (iso, event) => {
 			if (event.key === "Enter" || event.key === " ") {
+				if (event.target !== event.currentTarget) return;
 				event.preventDefault();
 				this.handleDateClick(iso);
 				return;
@@ -21619,6 +26377,12 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 			event.preventDefault();
 			this.rovingDay = next.iso;
 			(this.elementRef.shadowRoot?.querySelector(`.ml-cv__day-cell[data-key="${next.iso}"]`))?.focus();
+		};
+		this.handleEventKeyDown = (event, keyboardEvent) => {
+			if (keyboardEvent.key !== "Enter" && keyboardEvent.key !== " ") return;
+			keyboardEvent.preventDefault();
+			keyboardEvent.stopPropagation();
+			this.handleEventClick(event);
 		};
 		this.handleDateClick = (iso) => {
 			this.elementRef.dispatchEvent(new CustomEvent("ml:date-click", {
@@ -21672,7 +26436,6 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		return /* @__PURE__ */ new Date();
 	}
 	onCreate() {
-		setCalendarLocale(this.locale);
 		if (!this.date) {
 			const now = /* @__PURE__ */ new Date();
 			this.date = toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
@@ -21680,21 +26443,14 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		const d = this._currentDate;
 		this.miniCalYear = d.getFullYear();
 		this.miniCalMonth = d.getMonth();
-		this._boundCloseDropdown = (e) => {
-			if (!this.isViewDropdownOpen) return;
-			const path = e.composedPath();
-			const shadow = this.elementRef.shadowRoot;
-			if (!shadow) return;
-			const dropdown = shadow.querySelector(".ml-cv__view-dropdown");
-			if (dropdown && !path.includes(dropdown)) this.isViewDropdownOpen = false;
-		};
-		document.addEventListener("click", this._boundCloseDropdown, true);
 	}
-	onDestroy() {
-		if (this._boundCloseDropdown) document.removeEventListener("click", this._boundCloseDropdown, true);
+	onConnect() {
+		document.addEventListener("click", this._closeDropdown, true);
+	}
+	onDisconnect() {
+		document.removeEventListener("click", this._closeDropdown, true);
 	}
 	onRender() {
-		setCalendarLocale(this.locale);
 		if ((this.view === "week" || this.view === "day") && !this._hasScrolledToTime) {
 			const shadow = this.elementRef.shadowRoot;
 			if (!shadow) return;
@@ -21706,13 +26462,13 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		}
 	}
 	get todayMonthAbbrev() {
-		return getMonthAbbrev(/* @__PURE__ */ new Date());
+		return getMonthAbbrev(/* @__PURE__ */ new Date(), this.locale);
 	}
 	get todayDayNumber() {
 		return (/* @__PURE__ */ new Date()).getDate();
 	}
 	get headerTitle() {
-		return formatMonthYear(this._currentDate);
+		return formatMonthYear(this._currentDate, this.locale);
 	}
 	get weekNumber() {
 		return getISOWeekNumber(this._currentDate);
@@ -21721,47 +26477,48 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		if (this.view === "month") return `Week ${this.weekNumber}`;
 		if (this.view === "week") {
 			const start = startOfWeek(this._currentDate, this.weekStartsOn);
-			return formatDateRange(start, addDays(start, 6));
+			return formatDateRange(start, addDays(start, 6), this.locale);
 		}
-		return getDayName(this._currentDate);
+		return getDayName(this._currentDate, this.locale);
 	}
 	get currentIsoDate() {
 		const d = this._currentDate;
 		return toIsoDate(d.getFullYear(), d.getMonth(), d.getDate());
 	}
 	get weekdayHeaders() {
-		return getWeekdayHeaders(this.weekStartsOn);
+		return getWeekdayHeaders(this.weekStartsOn, this.locale);
 	}
 	get monthGrid() {
 		const d = this._currentDate;
 		const grid = getMonthGrid(d.getFullYear(), d.getMonth(), this.weekStartsOn);
-		for (const cell of grid) cell.events = getEventsForDate(this.events, cell.iso);
+		const buckets = bucketEventsByDate(this.events, grid[0].iso, grid[grid.length - 1].iso);
+		for (const cell of grid) cell.events = buckets.get(cell.iso) ?? [];
 		return grid;
 	}
 	get weekColumns() {
-		return getWeekColumns(this._currentDate, this.weekStartsOn, this.events);
+		return getWeekColumns(this._currentDate, this.weekStartsOn, this.events, this.locale);
 	}
 	get timeSlots() {
 		return getTimeSlots();
 	}
 	get dayColumn() {
-		return getDayColumn(this._currentDate, this.events);
+		return getDayColumn(this._currentDate, this.events, this.locale);
 	}
 	get dayEvents() {
 		return getEventsForDate(this.events, this.currentIsoDate);
 	}
 	get dayViewDateLabel() {
-		return this._currentDate.toLocaleDateString(this.locale || void 0, {
+		return this._currentDate.toLocaleDateString(resolveCalendarLocale(this.locale), {
 			weekday: "long",
 			month: "long",
 			day: "numeric"
 		});
 	}
 	get miniCalendarTitle() {
-		return formatMonthYear(new Date(this.miniCalYear, this.miniCalMonth, 1));
+		return formatMonthYear(new Date(this.miniCalYear, this.miniCalMonth, 1), this.locale);
 	}
 	get miniCalendarWeekdays() {
-		return getWeekdayHeaders(this.weekStartsOn).map((h) => h.short.charAt(0));
+		return getWeekdayHeaders(this.weekStartsOn, this.locale).map((h) => h.short.charAt(0));
 	}
 	get miniCalendarGrid() {
 		return getMonthGrid(this.miniCalYear, this.miniCalMonth, this.weekStartsOn);
@@ -21770,7 +26527,9 @@ var CalendarViewComponent = class CalendarViewComponent$1 {
 		return getMiniCalendarDots(this.miniCalYear, this.miniCalMonth, this.events);
 	}
 	get dayTabStop() {
-		const grid = this.monthGrid;
+		return this.dayTabStopIn(this.monthGrid);
+	}
+	dayTabStopIn(grid) {
 		if (grid.length === 0) return "";
 		if (this.rovingDay && grid.some((day) => day.iso === this.rovingDay)) return this.rovingDay;
 		return (grid.find((day) => day.isToday) ?? grid.find((day) => day.isCurrentMonth) ?? grid[0]).iso;
@@ -23409,6 +28168,7 @@ IconComponent = __decorate([MelodicComponent({
 })], IconComponent);
 function tabsTemplate(c) {
 	const hasTabs = c.tabs.length > 0;
+	const tabStop = c.tabStop;
 	return html`
 		<div
 			class=${classMap({
@@ -23424,7 +28184,7 @@ function tabsTemplate(c) {
 				aria-orientation=${c.orientation}
 				@keydown=${c.handleKeyDown}
 			>
-				${hasTabs ? repeat(c.tabs, (tab) => tab.value, (tab) => renderTabButton(c, tab)) : html`<slot name="tab" @slotchange=${c.handleTabSlotChange}></slot>`}
+				${hasTabs ? repeat(c.tabs, (tab) => tab.value, (tab) => renderTabButton(c, tab, tab.value === tabStop)) : html`<slot name="tab" @slotchange=${c.handleTabSlotChange}></slot>`}
 			</div>
 
 			<div class="ml-tabs__panels">
@@ -23433,7 +28193,7 @@ function tabsTemplate(c) {
 		</div>
 	`;
 }
-function renderTabButton(c, tab) {
+function renderTabButton(c, tab, isTabStop) {
 	const isActive = c.value === tab.value;
 	return html`
 		<button
@@ -23447,7 +28207,7 @@ function renderTabButton(c, tab) {
 			data-value=${tab.value}
 			aria-selected=${isActive}
 			aria-disabled=${tab.disabled || false}
-			tabindex=${isActive ? "0" : "-1"}
+			tabindex=${isTabStop ? "0" : "-1"}
 			?disabled=${tab.disabled}
 			@click=${() => c.handleTabClick(tab.value, tab.href)}
 		>
@@ -23794,6 +28554,22 @@ function normalize(path) {
 	const withSlash = path.startsWith("/") ? path : `/${path}`;
 	return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
 }
+function resolveTabStop(entries, active) {
+	const enabled = entries.filter((entry) => !entry.disabled);
+	return (enabled.find((entry) => entry.value === active) ?? enabled[0])?.value ?? null;
+}
+function focusedEntryValue(event) {
+	const target = event.target;
+	if (!(target instanceof Element)) return null;
+	return target.closest("[data-value]")?.getAttribute("data-value") ?? target.closest("ml-tab, ml-step")?.getAttribute("value") ?? null;
+}
+function hasModifier(event) {
+	return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+}
+function isDisabledElement(element) {
+	const value = element.getAttribute("disabled");
+	return value !== null && value !== "false";
+}
 var TabsComponent = class TabsComponent$1 {
 	constructor() {
 		this.value = "";
@@ -23805,6 +28581,7 @@ var TabsComponent = class TabsComponent$1 {
 		this._slottedTabs = [];
 		this._handleNavigation = this.onNavigation.bind(this);
 		this._routedListenerAttached = false;
+		this._routeKey = null;
 		this._handleTabClick = (event) => {
 			event.stopPropagation();
 			const { value, href } = event.detail;
@@ -23812,8 +28589,9 @@ var TabsComponent = class TabsComponent$1 {
 		};
 		this.handleTabSlotChange = (event) => {
 			this._slottedTabs = event.target.assignedElements({ flatten: true });
+			this.syncRouteIfChanged();
 			if (!this.value && this._slottedTabs.length > 0) {
-				const firstTab = this._slottedTabs.find((tab) => !tab.hasAttribute("disabled"));
+				const firstTab = this._slottedTabs.find((tab) => !isDisabledElement(tab));
 				if (firstTab) this.value = firstTab.getAttribute("value") || "";
 			}
 			this.updateTabStates();
@@ -23830,8 +28608,10 @@ var TabsComponent = class TabsComponent$1 {
 			this.activateTab(tabValue);
 		};
 		this.handleKeyDown = (event) => {
+			if (hasModifier(event)) return;
 			const enabledTabs = this.getAllTabs().filter((t) => !t.disabled);
-			const currentIndex = enabledTabs.findIndex((t) => t.value === this.value);
+			const from = focusedEntryValue(event) ?? this.value;
+			const currentIndex = enabledTabs.findIndex((t) => t.value === from);
 			let newIndex = currentIndex;
 			switch (event.key) {
 				case "ArrowLeft":
@@ -23866,22 +28646,24 @@ var TabsComponent = class TabsComponent$1 {
 		if (this.routed) {
 			window.addEventListener("NavigationEvent", this._handleNavigation);
 			this._routedListenerAttached = true;
-			this.syncWithRoute();
 		} else {
 			window.removeEventListener("NavigationEvent", this._handleNavigation);
 			this._routedListenerAttached = false;
+			this._routeKey = null;
 		}
 	}
-	onCreate() {
+	onConnect() {
 		this.elementRef.addEventListener("ml:tab-click", this._handleTabClick);
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 	}
 	onRender() {
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 		this.updateTabStates();
 		this.updatePanelVisibility();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.removeEventListener("ml:tab-click", this._handleTabClick);
 		if (this._routedListenerAttached) {
 			window.removeEventListener("NavigationEvent", this._handleNavigation);
@@ -23898,13 +28680,16 @@ var TabsComponent = class TabsComponent$1 {
 			detail: { value: tabValue }
 		}));
 	}
+	get tabStop() {
+		return resolveTabStop(this.getAllTabs(), this.value);
+	}
 	getAllTabs() {
 		if (this.tabs.length > 0) return this.tabs;
 		return this._slottedTabs.map((el) => ({
 			value: el.getAttribute("value") || "",
 			label: el.getAttribute("label") || el.textContent || "",
 			icon: el.getAttribute("icon") || void 0,
-			disabled: el.hasAttribute("disabled"),
+			disabled: isDisabledElement(el),
 			href: el.getAttribute("href") || void 0
 		}));
 	}
@@ -23912,9 +28697,11 @@ var TabsComponent = class TabsComponent$1 {
 		return this.getAllTabs().find((t) => t.value === value);
 	}
 	updateTabStates() {
+		const tabStop = this.tabStop;
 		this._slottedTabs.forEach((tab) => {
-			const isActive = tab.getAttribute("value") === this.value;
-			tab.toggleAttribute("active", isActive);
+			const value = tab.getAttribute("value") || "";
+			tab.toggleAttribute("active", value === this.value);
+			tab.toggleAttribute("tab-stop", value === tabStop);
 		});
 	}
 	updatePanelVisibility() {
@@ -23935,7 +28722,14 @@ var TabsComponent = class TabsComponent$1 {
 		}
 		(this._slottedTabs.find((tab) => tab.getAttribute("value") === value)?.shadowRoot?.querySelector(".ml-tab"))?.focus();
 	}
+	syncRouteIfChanged() {
+		if (this.routed && this.routeKey() !== this._routeKey) this.syncWithRoute();
+	}
+	routeKey() {
+		return JSON.stringify([window.location.pathname, ...this.getAllTabs().map((tab) => [tab.value, tab.href])]);
+	}
 	syncWithRoute() {
+		this._routeKey = this.routeKey();
 		const matchingTab = matchTabByRoute(this.getAllTabs(), window.location.pathname);
 		if (matchingTab) {
 			this.value = matchingTab.value;
@@ -23970,7 +28764,7 @@ function tabTemplate(c) {
 	})}
 			aria-selected=${c.active}
 			aria-disabled=${c.disabled}
-			tabindex=${c.active ? "0" : "-1"}
+			tabindex=${c.tabStop || c.active && !c.disabled ? "0" : "-1"}
 			?disabled=${c.disabled}
 			@click=${c.handleClick}
 		>
@@ -24061,6 +28855,7 @@ var TabComponent = class TabComponent$1 {
 		this.icon = "";
 		this.disabled = false;
 		this.active = false;
+		this.tabStop = false;
 		this.href = "";
 		this.handleClick = () => {
 			if (this.disabled) return;
@@ -24085,7 +28880,8 @@ TabComponent = __decorate([MelodicComponent({
 		"icon",
 		"disabled",
 		"active",
-		"href"
+		"href",
+		"tab-stop"
 	]
 })], TabComponent);
 function tabPanelTemplate(c) {
@@ -24488,10 +29284,10 @@ var PaginationComponent = class PaginationComponent$1 {
 			}));
 		};
 		this.previous = () => {
-			this.goToPage(this.page - 1);
+			this.goToPage(this.currentPage - 1);
 		};
 		this.next = () => {
-			this.goToPage(this.page + 1);
+			this.goToPage(this.currentPage + 1);
 		};
 	}
 	static #_ = this.propertyTypes = {
@@ -24635,6 +29431,7 @@ function renderNavItem(c, item, level) {
 	const hasChildren = !!item.children && item.children.length > 0;
 	const isExpanded = c.expandedItems.has(item.value);
 	const isCollapsed = c.collapsed;
+	const collapsedLabel = isCollapsed && item.label ? item.label : void 0;
 	const linkClasses = classMap({
 		"ml-sidebar__item-link": true,
 		"ml-sidebar__item-link--active": isActive,
@@ -24644,7 +29441,10 @@ function renderNavItem(c, item, level) {
 		"ml-sidebar__item-link--has-children": hasChildren
 	});
 	const handleClick = (event) => {
-		if (item.disabled) return;
+		if (item.disabled) {
+			event.preventDefault();
+			return;
+		}
 		if (hasChildren) {
 			event.preventDefault();
 			c.handleConfigToggle(item);
@@ -24681,11 +29481,14 @@ function renderNavItem(c, item, level) {
 			${when(!!item.href && !hasChildren, () => html`
 					<a
 						class=${linkClasses}
-						href=${item.href}
+						href=${item.disabled ? void 0 : item.href}
+						aria-label=${collapsedLabel}
+						aria-current=${isActive ? "page" : void 0}
+						aria-disabled=${item.disabled ? "true" : void 0}
 						target=${item.external ? "_blank" : null}
 						rel=${item.external ? "noopener noreferrer" : null}
 						@click=${(event) => {
-		routeAnchorClick(event, item.href ?? "", { external: item.external });
+		if (!item.disabled) routeAnchorClick(event, item.href ?? "", { external: item.external });
 		handleClick(event);
 	}}
 					>
@@ -24695,6 +29498,9 @@ function renderNavItem(c, item, level) {
 					<button
 						type="button"
 						class=${linkClasses}
+						aria-label=${collapsedLabel}
+						aria-current=${isActive ? "page" : void 0}
+						aria-expanded=${hasChildren ? String(isExpanded && !isCollapsed) : void 0}
 						?disabled=${item.disabled}
 						@click=${handleClick}
 					>
@@ -25137,6 +29943,7 @@ var SidebarComponent = class SidebarComponent$1 {
 		this.hasFeature = false;
 		this.hasUser = false;
 		this._slotWatcherCleanup = null;
+		this._itemObserver = null;
 		this.handleDefaultSlotChange = () => {
 			this.updateItemStates();
 		};
@@ -25150,10 +29957,12 @@ var SidebarComponent = class SidebarComponent$1 {
 			this.expandedItems = next;
 		};
 		this.handleKeyDown = (event) => {
+			if (hasModifier(event)) return;
 			const focusable = this.getFocusableItems();
 			if (focusable.length === 0) return;
 			const target = event.target;
 			const currentIndex = focusable.findIndex((entry) => entry.el === target || entry.host === target);
+			if (currentIndex === -1 && !target.matches("ml-sidebar-item, .ml-sidebar__item-link")) return;
 			let newIndex = currentIndex;
 			switch (event.key) {
 				case "ArrowUp":
@@ -25180,27 +29989,51 @@ var SidebarComponent = class SidebarComponent$1 {
 	}
 	onCreate() {
 		if (this.variant === "slim") this.collapsed = true;
+	}
+	onPropertyChange(name, oldVal, newVal) {
+		if (name !== "variant") return;
+		if (newVal === "slim") this.collapsed = true;
+		else if (oldVal === "slim") {
+			this.clearHoverTimer();
+			this.collapsed = false;
+		}
+	}
+	onConnect() {
+		this._slotWatcherCleanup?.();
 		this._slotWatcherCleanup = watchLightSlots(this.elementRef, () => {
 			this.hasSearch = hasLightSlot(this.elementRef, "search");
 			this.hasFeature = hasLightSlot(this.elementRef, "feature");
 			this.hasUser = hasLightSlot(this.elementRef, "user");
 		});
 		this.elementRef.addEventListener("ml:sidebar-item-click", this._handleItemClick);
-		if (this.variant === "slim") {
-			this.elementRef.addEventListener("mouseenter", this._handleMouseEnter);
-			this.elementRef.addEventListener("mouseleave", this._handleMouseLeave);
-		}
+		this.elementRef.addEventListener("mouseenter", this._handleMouseEnter);
+		this.elementRef.addEventListener("mouseleave", this._handleMouseLeave);
+		this._itemObserver ??= new MutationObserver(() => this.updateItemStates());
+		this._itemObserver.observe(this.elementRef, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ["value"]
+		});
+		this.updateItemStates();
 	}
 	onRender() {
 		this.updateItemStates();
 	}
-	onDestroy() {
+	onDisconnect() {
+		this._itemObserver?.disconnect();
 		this._slotWatcherCleanup?.();
 		this._slotWatcherCleanup = null;
 		this.elementRef.removeEventListener("ml:sidebar-item-click", this._handleItemClick);
 		this.elementRef.removeEventListener("mouseenter", this._handleMouseEnter);
 		this.elementRef.removeEventListener("mouseleave", this._handleMouseLeave);
-		if (this._hoverTimer) clearTimeout(this._hoverTimer);
+		this.clearHoverTimer();
+	}
+	clearHoverTimer() {
+		if (this._hoverTimer) {
+			clearTimeout(this._hoverTimer);
+			this._hoverTimer = null;
+		}
 	}
 	getFocusableItems() {
 		const main = this.elementRef.shadowRoot?.querySelector(".ml-sidebar__main");
@@ -25385,6 +30218,7 @@ function sidebarItemTemplate(c) {
 			</div>
 		`)}
 	`;
+	const collapsedLabel = isCollapsed && c.label ? c.label : void 0;
 	const linkClasses = classMap({
 		"ml-sidebar-item__link": true,
 		"ml-sidebar-item__link--active": c.active,
@@ -25398,11 +30232,14 @@ function sidebarItemTemplate(c) {
 			${when(!!c.href && !c.hasChildren, () => html`
 					<a
 						class=${linkClasses}
-						href=${c.href}
+						href=${c.disabled ? void 0 : c.href}
+						aria-label=${collapsedLabel}
+						aria-current=${c.active ? "page" : void 0}
+						aria-disabled=${c.disabled ? "true" : void 0}
 						target=${c.external ? "_blank" : null}
 						rel=${c.external ? "noopener noreferrer" : null}
 						@click=${(event) => {
-		routeAnchorClick(event, c.href, { external: c.external });
+		if (!c.disabled) routeAnchorClick(event, c.href, { external: c.external });
 		c.handleClick(event);
 	}}
 					>
@@ -25412,6 +30249,9 @@ function sidebarItemTemplate(c) {
 					<button
 						type="button"
 						class=${linkClasses}
+						aria-label=${collapsedLabel}
+						aria-current=${c.active ? "page" : void 0}
+						aria-expanded=${c.hasChildren ? String(c.expanded && !isCollapsed) : void 0}
 						?disabled=${c.disabled}
 						@click=${c.handleClick}
 					>
@@ -25674,12 +30514,15 @@ var SidebarItemComponent = class SidebarItemComponent$1 {
 		this.expanded = false;
 		this.collapsed = false;
 		this.level = "0";
-		this._hasChildren = false;
+		this.hasSubItems = false;
 		this.handleSlotChange = (event) => {
-			this._hasChildren = event.target.assignedElements({ flatten: true }).some((el) => el.tagName === "ML-SIDEBAR-ITEM");
+			this.hasSubItems = event.target.assignedElements({ flatten: true }).some((el) => el.tagName === "ML-SIDEBAR-ITEM" || el.querySelector("ml-sidebar-item") !== null);
 		};
 		this.handleClick = (event) => {
-			if (this.disabled) return;
+			if (this.disabled) {
+				event.preventDefault();
+				return;
+			}
 			if (this.hasChildren) {
 				event.preventDefault();
 				this.expanded = !this.expanded;
@@ -25697,12 +30540,11 @@ var SidebarItemComponent = class SidebarItemComponent$1 {
 		};
 	}
 	get hasChildren() {
-		return this._hasChildren;
+		return this.hasSubItems;
 	}
-	onCreate() {
-		this._hasChildren = this.elementRef.querySelector("ml-sidebar-item") !== null;
+	onConnect() {
+		this.hasSubItems = this.elementRef.querySelector("ml-sidebar-item") !== null;
 	}
-	onDestroy() {}
 };
 SidebarItemComponent = __decorate([MelodicComponent({
 	selector: "ml-sidebar-item",
@@ -25731,6 +30573,7 @@ defineLegacyAliases(SidebarItemComponent.prototype, "ml-sidebar-item", {
 function stepsTemplate(c) {
 	const hasSteps = c.steps.length > 0;
 	const isCompact = c.compact;
+	const tabStop = c.tabStop;
 	return html`
 		<div
 			class=${classMap({
@@ -25746,7 +30589,7 @@ function stepsTemplate(c) {
 				aria-orientation=${c.orientation}
 				@keydown=${c.handleKeyDown}
 			>
-				${hasSteps ? repeat(c.steps, (step) => step.value, (step, index) => renderConfigStep(c, step, index)) : html`<slot name="step" @slotchange=${c.handleStepSlotChange}></slot>`}
+				${hasSteps ? repeat(c.steps, (step) => step.value, (step, index) => renderConfigStep(c, step, index, step.value === tabStop)) : html`<slot name="step" @slotchange=${c.handleStepSlotChange}></slot>`}
 			</div>
 
 			${when(isCompact, () => html`
@@ -25761,7 +30604,7 @@ function stepsTemplate(c) {
 		</div>
 	`;
 }
-function renderConfigStep(c, step, index) {
+function renderConfigStep(c, step, index, isTabStop) {
 	const allSteps = c.steps;
 	const isFirst = index === 0;
 	const isLast = index === allSteps.length - 1;
@@ -25783,9 +30626,10 @@ function renderConfigStep(c, step, index) {
 	})}
 			role="tab"
 			data-value=${step.value}
+			aria-label=${isCompact && !isBar ? step.label : void 0}
 			aria-selected=${status === "current"}
 			aria-disabled=${step.disabled || false}
-			tabindex=${status === "current" ? "0" : "-1"}
+			tabindex=${isTabStop ? "0" : "-1"}
 			@click=${() => c.handleStepClick(step.value, step.href)}
 			@keydown=${(e) => {
 		if (e.key !== "Enter" && e.key !== " ") return;
@@ -26473,10 +31317,12 @@ var StepsComponent = class StepsComponent$1 {
 		this._slottedSteps = [];
 		this._handleNavigation = this.onNavigation.bind(this);
 		this._routedListenerAttached = false;
+		this._routeKey = null;
 		this.handleStepSlotChange = (event) => {
 			this._slottedSteps = event.target.assignedElements({ flatten: true });
+			this.syncRouteIfChanged();
 			if (!this.active && this._slottedSteps.length > 0) {
-				const firstStep = this._slottedSteps.find((step) => !step.hasAttribute("disabled"));
+				const firstStep = this._slottedSteps.find((step) => !isDisabledElement(step));
 				if (firstStep) this.active = firstStep.getAttribute("value") || "";
 			}
 			this.updateSlottedStepStates();
@@ -26498,8 +31344,10 @@ var StepsComponent = class StepsComponent$1 {
 			this.handleStepClick(value, href);
 		};
 		this.handleKeyDown = (event) => {
+			if (hasModifier(event)) return;
 			const enabledSteps = this.getAllSteps().filter((s) => !s.disabled);
-			const currentIndex = enabledSteps.findIndex((s) => s.value === this.active);
+			const from = focusedEntryValue(event) ?? this.active;
+			const currentIndex = enabledSteps.findIndex((s) => s.value === from);
 			let newIndex = currentIndex;
 			const isVertical = this.orientation === "vertical";
 			switch (event.key) {
@@ -26545,22 +31393,24 @@ var StepsComponent = class StepsComponent$1 {
 		if (this.routed) {
 			window.addEventListener("NavigationEvent", this._handleNavigation);
 			this._routedListenerAttached = true;
-			this.syncWithRoute();
 		} else {
 			window.removeEventListener("NavigationEvent", this._handleNavigation);
 			this._routedListenerAttached = false;
+			this._routeKey = null;
 		}
 	}
-	onCreate() {
+	onConnect() {
 		this.elementRef.addEventListener("ml:step-click", this.handleSlottedStepClick);
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 	}
 	onRender() {
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 		this.updateSlottedStepStates();
 		this.updatePanelVisibility();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.removeEventListener("ml:step-click", this.handleSlottedStepClick);
 		if (this._routedListenerAttached) {
 			window.removeEventListener("NavigationEvent", this._handleNavigation);
@@ -26576,6 +31426,9 @@ var StepsComponent = class StepsComponent$1 {
 			composed: true,
 			detail: { value: stepValue }
 		}));
+	}
+	get tabStop() {
+		return resolveTabStop(this.getAllSteps(), this.active);
 	}
 	getStepStatus(stepValue) {
 		const allSteps = this.getAllSteps();
@@ -26598,7 +31451,7 @@ var StepsComponent = class StepsComponent$1 {
 			label: el.getAttribute("label") || el.textContent || "",
 			description: el.getAttribute("description") || void 0,
 			icon: el.getAttribute("icon") || void 0,
-			disabled: el.hasAttribute("disabled"),
+			disabled: isDisabledElement(el),
 			href: el.getAttribute("href") || void 0
 		}));
 	}
@@ -26608,6 +31461,7 @@ var StepsComponent = class StepsComponent$1 {
 	updateSlottedStepStates() {
 		const allSteps = this.getAllSteps();
 		const activeIndex = allSteps.findIndex((step) => step.value === this.active);
+		const tabStop = resolveTabStop(allSteps, this.active);
 		this._slottedSteps.forEach((step, index) => {
 			const status = index < activeIndex ? "completed" : index === activeIndex ? "current" : "upcoming";
 			step.setAttribute("status", status);
@@ -26619,12 +31473,13 @@ var StepsComponent = class StepsComponent$1 {
 			step.toggleAttribute("first", index === 0);
 			step.toggleAttribute("last", index === allSteps.length - 1);
 			step.toggleAttribute("compact", this.compact);
+			step.toggleAttribute("tab-stop", (step.getAttribute("value") || "") === tabStop);
 		});
 	}
 	updatePanelVisibility() {
 		if (this.routed) return;
 		const steps = this.getAllSteps();
-		this.elementRef.querySelectorAll("ml-step-panel").forEach((panel) => {
+		Array.from(this.elementRef.querySelectorAll("ml-step-panel")).filter((panel) => panel.closest("ml-steps") === this.elementRef).forEach((panel) => {
 			const value = panel.getAttribute("value");
 			panel.hidden = !(value === this.active);
 			const label = steps.find((s) => s.value === value)?.label;
@@ -26639,7 +31494,14 @@ var StepsComponent = class StepsComponent$1 {
 		}
 		(this._slottedSteps.find((step) => step.getAttribute("value") === value)?.shadowRoot?.querySelector(".ml-step"))?.focus();
 	}
+	syncRouteIfChanged() {
+		if (this.routed && this.routeKey() !== this._routeKey) this.syncWithRoute();
+	}
+	routeKey() {
+		return JSON.stringify([window.location.pathname, ...this.getAllSteps().map((step) => [step.value, step.href])]);
+	}
 	syncWithRoute() {
+		this._routeKey = this.routeKey();
 		const matchingStep = matchTabByRoute(this.getAllSteps(), window.location.pathname);
 		if (matchingStep) {
 			this.active = matchingStep.value;
@@ -26681,9 +31543,10 @@ function stepTemplate(c) {
 		"ml-step--compact": isCompact
 	})}
 			role="tab"
+			aria-label=${isCompact && !isBar && c.label ? c.label : void 0}
 			aria-selected=${c.status === "current"}
 			aria-disabled=${c.disabled}
-			tabindex=${c.status === "current" ? "0" : "-1"}
+			tabindex=${c.tabStop || c.status === "current" && !c.disabled ? "0" : "-1"}
 			@click=${c.handleClick}
 			@keydown=${(e) => {
 		if (e.key !== "Enter" && e.key !== " ") return;
@@ -27351,6 +32214,7 @@ var StepComponent = class StepComponent$1 {
 		this.first = false;
 		this.last = false;
 		this.compact = false;
+		this.tabStop = false;
 		this.handleClick = () => {
 			if (this.disabled) return;
 			this.elementRef.dispatchEvent(new CustomEvent("ml:step-click", {
@@ -27383,7 +32247,8 @@ StepComponent = __decorate([MelodicComponent({
 		"step-number",
 		"first",
 		"last",
-		"compact"
+		"compact",
+		"tab-stop"
 	]
 })], StepComponent);
 defineLegacyAliases(StepComponent.prototype, "ml-step", { "step-number": "stepNumber" });
@@ -27509,7 +32374,8 @@ const dialogStyles = () => css`
 
 	dialog.ml-dialog[open] {
 		display: flex;
-		transform: scale(1) translateY(0);
+		/* Not scale(1): any transform re-anchors position: fixed descendants. */
+		transform: none;
 		opacity: 1;
 	}
 
@@ -27667,10 +32533,12 @@ var DialogRef = class {
 		this._disableClose = false;
 		this._closeNotified = false;
 		this._popoversDismissed = false;
+		this._backdropPress = new BackdropPress();
 		this._handleCancel = this.onCancel.bind(this);
 		this._handleBackdropClick = this.onBackdropClick.bind(this);
 		this._handleClose = this.onClose.bind(this);
 		this._dialogEl.addEventListener("cancel", this._handleCancel);
+		this._backdropPress.attach(this._dialogEl);
 		this._dialogEl.addEventListener("click", this._handleBackdropClick);
 		this._dialogEl.addEventListener("close", this._handleClose);
 	}
@@ -27685,7 +32553,11 @@ var DialogRef = class {
 	}
 	applyConfig(config) {
 		if (config.data !== void 0) this._data = config.data;
-		if (config.disableClose !== void 0) this._disableClose = config.disableClose;
+		if (config.disableClose !== void 0) {
+			this._disableClose = config.disableClose;
+			if (config.disableClose) this._dialogEl.setAttribute("closedby", "none");
+			else this._dialogEl.removeAttribute("closedby");
+		}
 		if (config.size && config.size !== "auto") this._dialogEl.classList.add(`ml-dialog--${config.size}`);
 		if (config.width) this._dialogEl.style.maxWidth = config.width;
 		if (config.panelClass) {
@@ -27731,12 +32603,13 @@ var DialogRef = class {
 		devWarn(`dialog-ref-callbacks:${method}`, `DialogRef.${method}() has ${count} registered callbacks on one dialog. They all run on every open/close. If you are registering inside the code that opens the dialog, call the unsubscribe function it returns (or register once, outside).`);
 	}
 	onCancel(event) {
-		if (this._disableClose) event.preventDefault();
+		if (this._disableClose && event.target === this._dialogEl) event.preventDefault();
 	}
 	onBackdropClick(event) {
-		if (event.target === this._dialogEl && !this._disableClose) this.close();
+		if (this._backdropPress.isBackdropClick(event) && !this._disableClose) this.close();
 	}
 	onClose() {
+		if (this._dialogEl.open) return;
 		this.notifyClosed();
 	}
 	notifyClosed() {
@@ -27753,13 +32626,20 @@ var DialogRef = class {
 			detail: { result }
 		}));
 	}
-	_dismissDescendantPopovers(root) {
-		root.querySelectorAll("*").forEach((el) => {
-			if (el.hasAttribute("popover")) try {
-				el.hidePopover();
-			} catch {}
-			if (el.shadowRoot) this._dismissDescendantPopovers(el.shadowRoot);
-		});
+	_dismissDescendantPopovers(root, seen = /* @__PURE__ */ new Set()) {
+		root.querySelectorAll("*").forEach((el) => this._dismissPopover(el, seen));
+	}
+	_dismissPopover(el, seen) {
+		if (seen.has(el)) return;
+		seen.add(el);
+		if (el.hasAttribute("popover")) try {
+			el.hidePopover();
+		} catch {}
+		if (el.shadowRoot) this._dismissDescendantPopovers(el.shadowRoot, seen);
+		if (el instanceof HTMLSlotElement) for (const assigned of el.assignedElements()) {
+			this._dismissPopover(assigned, seen);
+			this._dismissDescendantPopovers(assigned, seen);
+		}
 	}
 };
 var DialogService = class DialogService$1 {
@@ -27768,19 +32648,18 @@ var DialogService = class DialogService$1 {
 	}
 	addDialog(dialogID, dialogEl) {
 		const previous = this._dialogs.get(dialogID);
-		if (previous) previous.dialogEl.removeEventListener("close", previous.closeListener);
+		if (previous && !previous.dialogComponent) previous.dialogEl.removeEventListener("close", previous.closeListener);
 		const dialogRef = new DialogRef(dialogID, dialogEl);
-		const closeListener = () => {
-			const elements = this._dialogs.get(dialogID);
-			this.cleanUpDialog(dialogID, elements?.dialogComponent);
-		};
-		this._dialogs.set(dialogID, {
+		const elements = {
 			dialogRef,
 			dialogEl,
 			dialogComponent: void 0,
-			closeListener
-		});
-		dialogEl.addEventListener("close", closeListener);
+			closeListener: () => {
+				if (!dialogEl.open) this.cleanUpDialog(dialogID, elements);
+			}
+		};
+		this._dialogs.set(dialogID, elements);
+		dialogEl.addEventListener("close", elements.closeListener);
 		return dialogRef;
 	}
 	removeDialog(dialogID, dialogEl) {
@@ -27826,10 +32705,10 @@ var DialogService = class DialogService$1 {
 		}
 		dialogElements.dialogRef.close(result);
 	}
-	cleanUpDialog(dialogID, dialogComponent) {
-		if (dialogComponent) {
-			this.unmountDialog(dialogComponent);
-			this.removeDialog(dialogID);
+	cleanUpDialog(dialogID, elements) {
+		if (elements.dialogComponent) {
+			this.unmountDialog(elements.dialogComponent);
+			this.removeDialog(dialogID, elements.dialogEl);
 		}
 	}
 	mountDialog(component) {
@@ -27860,7 +32739,7 @@ var DialogComponent = class DialogComponent$1 {
 			setCrossRootLabel(dialogEl, root.querySelector("slot[name=\"dialog-header\"]")?.assignedElements({ flatten: true }) ?? []);
 		};
 	}
-	onCreate() {
+	onConnect() {
 		this.registerDialog();
 		this.elementRef.shadowRoot?.addEventListener("slotchange", this.syncAccessibleName);
 		this.syncAccessibleName();
@@ -27869,19 +32748,24 @@ var DialogComponent = class DialogComponent$1 {
 		this.syncAccessibleName();
 	}
 	registerDialog() {
-		if (this._registered) return;
 		const dialogEl = this.elementRef.shadowRoot?.querySelector("dialog");
 		if (!dialogEl) return;
+		if (this._registered && this._dialogEl === dialogEl) return;
 		this._dialogEl = dialogEl;
 		this._dialogID = this.createDialogID();
 		this._dialogEl.id = this._dialogID;
 		this._dialogRef = this._dialogService.addDialog(this._dialogID, this._dialogEl);
 		this._registered = true;
 	}
-	onDestroy() {
+	onDisconnect() {
 		this.elementRef.shadowRoot?.removeEventListener("slotchange", this.syncAccessibleName);
 		if (!this._registered) return;
-		this._dialogService.removeDialog(this._dialogID, this._dialogEl);
+		if (this._dialogEl.open) this._dialogRef.close();
+		queueMicrotask(() => {
+			if (this.elementRef.isConnected || !this._registered) return;
+			this._registered = false;
+			this._dialogService.removeDialog(this._dialogID, this._dialogEl);
+		});
 	}
 	open() {
 		this.registerDialog();
@@ -28171,6 +33055,7 @@ var DrawerComponent = class DrawerComponent$1 {
 		this.showClose = true;
 		this.label = "";
 		this._closing = false;
+		this._backdropPress = new BackdropPress();
 		this.syncAccessibleName = () => {
 			const root = this.elementRef.shadowRoot;
 			const dialogEl = root?.querySelector("dialog");
@@ -28207,9 +33092,10 @@ var DrawerComponent = class DrawerComponent$1 {
 			}));
 		};
 		this.handleBackdropClick = (event) => {
-			if (event.target === this._dialogEl) this.close();
+			if (this._backdropPress.isBackdropClick(event)) this.close();
 		};
 		this.handleDialogCancel = (event) => {
+			if (event.target !== this._dialogEl) return;
 			event.preventDefault();
 			this.close();
 		};
@@ -28234,9 +33120,10 @@ var DrawerComponent = class DrawerComponent$1 {
 	cancelAnimations() {
 		for (const anim of this._panelEl.getAnimations()) anim.cancel();
 	}
-	onCreate() {
+	onConnect() {
 		this._dialogEl = this.elementRef.shadowRoot?.querySelector("dialog");
 		this._panelEl = this._dialogEl?.querySelector(".ml-drawer__panel");
+		if (this._dialogEl) this._backdropPress.attach(this._dialogEl);
 		this._dialogEl?.addEventListener("click", this.handleBackdropClick);
 		this._dialogEl?.addEventListener("cancel", this.handleDialogCancel);
 		this.elementRef.shadowRoot?.addEventListener("slotchange", this.syncAccessibleName);
@@ -28245,10 +33132,25 @@ var DrawerComponent = class DrawerComponent$1 {
 	onRender() {
 		this.syncAccessibleName();
 	}
-	onDestroy() {
+	onDisconnect() {
+		this._backdropPress.detach();
 		this._dialogEl?.removeEventListener("click", this.handleBackdropClick);
 		this._dialogEl?.removeEventListener("cancel", this.handleDialogCancel);
 		this.elementRef.shadowRoot?.removeEventListener("slotchange", this.syncAccessibleName);
+		if (this._dialogEl?.open) {
+			const wasClosing = this._closing;
+			this.cancelAnimations();
+			this._closing = false;
+			this._dialogEl.close();
+			if (!wasClosing) this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
+				bubbles: true,
+				composed: true
+			}));
+			this.elementRef.dispatchEvent(new CustomEvent("ml:closed", {
+				bubbles: true,
+				composed: true
+			}));
+		}
 	}
 	open() {
 		if (this._dialogEl?.open && !this._closing) return;
@@ -28289,7 +33191,7 @@ DrawerComponent = __decorate([MelodicComponent({
 function dropdownTemplate(c) {
 	return html`
 		<div class="ml-dropdown">
-			<div class="ml-dropdown__trigger" @click=${c.toggle}>
+			<div class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div
@@ -28365,7 +33267,8 @@ const dropdownStyles = () => css`
 
 	.ml-dropdown__menu:popover-open {
 		opacity: 1;
-		transform: scale(1);
+		/* Not scale(1): any transform re-anchors position: fixed descendants. */
+		transform: none;
 	}
 
 	@starting-style {
@@ -28420,32 +33323,30 @@ var DropdownComponent = class DropdownComponent$1 {
 		this._dismissGuard = new ToggleDismissGuard();
 		this._restoreFocusOnClose = false;
 		this.toggle = () => {
-			if (this._dismissGuard.shouldSkipToggle()) return;
+			this.getMenuEl()?.togglePopover();
+		};
+		this.handleTriggerPress = () => {
 			const menuEl = this.getMenuEl();
-			if (menuEl) menuEl.togglePopover();
+			this._dismissGuard.pressed(menuEl !== null && this.isMenuOpen(menuEl));
+		};
+		this.handleTriggerClick = (event) => {
+			const menuEl = this.getMenuEl();
+			if (menuEl && !this._dismissGuard.shouldSkipClick(event, this.isMenuOpen(menuEl))) this.toggle();
 		};
 		this.handleToggle = (event) => {
 			if (event.newState === "open") {
+				const menuEl = this.getMenuEl();
+				if (!menuEl || !isPopoverOpen(menuEl, true)) return;
+				const wasOpen = this.isOpen;
 				this.isOpen = true;
 				this.startPositioning();
 				this.focusFirstItem();
-				this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
+				if (!wasOpen) this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
 					bubbles: true,
 					composed: true
 				}));
-			} else {
-				this.isOpen = false;
-				this._dismissGuard.dismissed();
-				const shouldRestoreFocus = this._restoreFocusOnClose || isDeepFocusWithin(this.elementRef);
-				this._restoreFocusOnClose = false;
-				this.clearFocus();
-				this._positioner.stop();
-				if (shouldRestoreFocus) this.returnFocusToTrigger();
-				this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
-					bubbles: true,
-					composed: true
-				}));
-			}
+			} else if (this.isOpen) this.markClosed(this._restoreFocusOnClose || isDeepFocusWithin(this.elementRef));
+			this._restoreFocusOnClose = false;
 			this.syncTriggerAria();
 		};
 		this.handleItemSelect = (event) => {
@@ -28514,7 +33415,7 @@ var DropdownComponent = class DropdownComponent$1 {
 			control.setAttribute("aria-expanded", String(this.isOpen));
 		};
 	}
-	onCreate() {
+	onConnect() {
 		const menuEl = this.getMenuEl();
 		if (menuEl) menuEl.addEventListener("toggle", this.handleToggle);
 		this.elementRef.addEventListener("ml:item-select", this.handleItemSelect);
@@ -28522,21 +33423,36 @@ var DropdownComponent = class DropdownComponent$1 {
 		this.elementRef.shadowRoot?.addEventListener("slotchange", this.syncTriggerAria);
 		this.syncTriggerAria();
 	}
-	onDestroy() {
-		this._positioner.stop();
+	onDisconnect() {
 		const menuEl = this.getMenuEl();
 		if (menuEl) menuEl.removeEventListener("toggle", this.handleToggle);
 		this.elementRef.removeEventListener("ml:item-select", this.handleItemSelect);
 		this.elementRef.removeEventListener("keydown", this.handleKeyDown);
 		this.elementRef.shadowRoot?.removeEventListener("slotchange", this.syncTriggerAria);
+		if (this.isOpen) this.markClosed();
+		this._positioner.stop();
+	}
+	isMenuOpen(menuEl) {
+		return isPopoverOpen(menuEl, this.isOpen);
 	}
 	open() {
 		const menuEl = this.getMenuEl();
-		if (menuEl && !this.isOpen) menuEl.showPopover();
+		if (menuEl && !this.isMenuOpen(menuEl)) menuEl.showPopover();
 	}
 	close() {
 		const menuEl = this.getMenuEl();
-		if (menuEl && this.isOpen) menuEl.hidePopover();
+		if (menuEl && this.isMenuOpen(menuEl)) menuEl.hidePopover();
+	}
+	markClosed(restoreFocus = false) {
+		this.isOpen = false;
+		this.clearFocus();
+		this._positioner.stop();
+		if (restoreFocus) this.returnFocusToTrigger();
+		this.syncTriggerAria();
+		this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
+			bubbles: true,
+			composed: true
+		}));
 	}
 	getNavigableItems() {
 		const slot = this.elementRef.shadowRoot?.querySelector(".ml-dropdown__menu slot:not([name])");
@@ -28858,7 +33774,7 @@ DropdownGroupComponent = __decorate([MelodicComponent({
 function popoverTemplate(c) {
 	return html`
 		<div class="ml-popover">
-			<div class="ml-popover__trigger" @click=${c.toggle}>
+			<div class="ml-popover__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div
@@ -28935,7 +33851,8 @@ const popoverStyles = () => css`
 
 	.ml-popover__content:popover-open {
 		opacity: 1;
-		transform: scale(1);
+		/* Not scale(1): any transform re-anchors position: fixed descendants. */
+		transform: none;
 	}
 
 	@starting-style {
@@ -28998,66 +33915,76 @@ var PopoverComponent = class PopoverComponent$1 {
 			control.setAttribute("aria-expanded", String(this.isOpen));
 		};
 		this.handleKeyDown = (event) => {
-			if (event.key !== "Escape" || !this.isOpen || !this.manual) return;
+			if (event.key !== "Escape" || event.defaultPrevented || !this.isOpen || !this.manual) return;
 			event.preventDefault();
 			event.stopPropagation();
 			this.close();
 		};
 		this.toggle = () => {
-			if (this._dismissGuard.shouldSkipToggle()) return;
+			this.getPopoverEl()?.togglePopover();
+		};
+		this.handleTriggerPress = () => {
 			const popoverEl = this.getPopoverEl();
-			if (popoverEl) popoverEl.togglePopover();
+			this._dismissGuard.pressed(popoverEl !== null && this.isPanelOpen(popoverEl));
+		};
+		this.handleTriggerClick = (event) => {
+			const popoverEl = this.getPopoverEl();
+			if (popoverEl && !this._dismissGuard.shouldSkipClick(event, this.isPanelOpen(popoverEl))) this.toggle();
 		};
 		this.handleToggle = (event) => {
 			if (event.newState === "open") {
+				const popoverEl = this.getPopoverEl();
+				if (!popoverEl || !isPopoverOpen(popoverEl, true)) return;
+				const wasOpen = this.isOpen;
 				this.isOpen = true;
 				this.startPositioning();
 				this.activateFocusTrap();
-				this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
+				if (!wasOpen) this.elementRef.dispatchEvent(new CustomEvent("ml:open", {
 					bubbles: true,
 					composed: true
 				}));
-			} else {
-				this.isOpen = false;
-				this._dismissGuard.dismissed();
-				this._positioner.stop();
-				this._focusTrap?.deactivate({ returnFocus: isDeepFocusWithin(this.elementRef) });
-				this._focusTrap = null;
-				this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
-					bubbles: true,
-					composed: true
-				}));
-			}
+			} else if (this.isOpen) this.markClosed(isDeepFocusWithin(this.elementRef));
 			this.syncTriggerAria();
 		};
 	}
-	onCreate() {
+	onConnect() {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl) {
-			popoverEl.addEventListener("toggle", this.handleToggle);
-			popoverEl.addEventListener("keydown", this.handleKeyDown);
-		}
+		popoverEl?.addEventListener("toggle", this.handleToggle);
+		popoverEl?.addEventListener("keydown", this.handleKeyDown);
+		this.elementRef.addEventListener("keydown", this.handleKeyDown);
 		this.elementRef.shadowRoot?.addEventListener("slotchange", this.syncTriggerAria);
 		this.syncTriggerAria();
 	}
-	onDestroy() {
-		this._positioner.stop();
-		this._focusTrap?.deactivate({ returnFocus: false });
-		this._focusTrap = null;
+	onDisconnect() {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl) {
-			popoverEl.removeEventListener("toggle", this.handleToggle);
-			popoverEl.removeEventListener("keydown", this.handleKeyDown);
-		}
+		popoverEl?.removeEventListener("toggle", this.handleToggle);
+		popoverEl?.removeEventListener("keydown", this.handleKeyDown);
+		this.elementRef.removeEventListener("keydown", this.handleKeyDown);
 		this.elementRef.shadowRoot?.removeEventListener("slotchange", this.syncTriggerAria);
+		if (this.isOpen) this.markClosed(false);
+		this._positioner.stop();
+	}
+	isPanelOpen(popoverEl) {
+		return isPopoverOpen(popoverEl, this.isOpen);
 	}
 	open() {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl && !this.isOpen) popoverEl.showPopover();
+		if (popoverEl && !this.isPanelOpen(popoverEl)) popoverEl.showPopover();
 	}
 	close() {
 		const popoverEl = this.getPopoverEl();
-		if (popoverEl && this.isOpen) popoverEl.hidePopover();
+		if (popoverEl && this.isPanelOpen(popoverEl)) popoverEl.hidePopover();
+	}
+	markClosed(returnFocus) {
+		this.isOpen = false;
+		this._positioner.stop();
+		this._focusTrap?.deactivate({ returnFocus });
+		this._focusTrap = null;
+		this.syncTriggerAria();
+		this.elementRef.dispatchEvent(new CustomEvent("ml:close", {
+			bubbles: true,
+			composed: true
+		}));
 	}
 	activateFocusTrap() {
 		const popoverEl = this.getPopoverEl();
@@ -29104,6 +34031,7 @@ function appShellTemplate(c) {
 		"ml-app-shell--sidebar-right": sidebarRight,
 		"ml-app-shell--sidebar-collapsed": collapsed,
 		"ml-app-shell--header-fixed": headerFixed,
+		"ml-app-shell--mobile": isMobile,
 		"ml-app-shell--mobile-open": mobileOpen
 	})}
 			@keydown=${c.handleKeyDown}
@@ -29125,6 +34053,7 @@ function appShellTemplate(c) {
 		"ml-app-shell__sidebar--mobile-open": mobileOpen
 	})}
 				aria-hidden=${isMobile && !mobileOpen ? "true" : "false"}
+				?inert=${isMobile && !mobileOpen}
 			>
 				<slot name="sidebar"></slot>
 			</aside>
@@ -29197,8 +34126,8 @@ const appShellStyles = () => css`
 		display: block;
 		height: 100%;
 
-		/* Viewport width below which the sidebar becomes a drawer. Kept in one
-		   place so the CSS media query and the component's matchMedia agree. */
+		/* Viewport width below which the sidebar becomes a drawer. Read by the
+		   component's matchMedia, which sets the --mobile class used below. */
 		--ml-app-shell-mobile-breakpoint: 768px;
 	}
 
@@ -29338,61 +34267,59 @@ const appShellStyles = () => css`
 	}
 
 	/* ============================================
-	   MOBILE BACKDROP
+	   MOBILE: SIDEBAR AS A DRAWER
+
+	   Keyed on the class the component sets from its own media query, not on
+	   a second @media here: a different --ml-app-shell-mobile-breakpoint
+	   would leave the two out of step, with a visible but inert sidebar.
 	   ============================================ */
-	.ml-app-shell__backdrop {
-		display: none;
+	.ml-app-shell--mobile {
+		grid-template-columns: 1fr;
 	}
 
-	/* ============================================
-	   RESPONSIVE: MOBILE (<768px)
-	   ============================================ */
-	@media (max-width: 767px) {
-		.ml-app-shell {
-			grid-template-columns: 1fr;
-		}
+	.ml-app-shell--mobile .ml-app-shell__sidebar {
+		position: fixed;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		z-index: 50;
+		transform: translateX(-100%);
+		transition: transform var(--ml-app-shell-sidebar-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
+		border-right: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
+		background-color: var(--ml-app-shell-sidebar-bg, var(--ml-color-surface));
+	}
 
-		.ml-app-shell__sidebar {
-			position: fixed;
-			top: 0;
-			left: 0;
-			bottom: 0;
-			z-index: 50;
-			width: var(--ml-app-shell-sidebar-width, var(--ml-sidebar-width, 280px));
-			transform: translateX(-100%);
-			transition: transform var(--ml-app-shell-sidebar-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
-			border-right: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
-			background-color: var(--ml-app-shell-sidebar-bg, var(--ml-color-surface));
-		}
+	.ml-app-shell--mobile:not(.ml-app-shell--sidebar-collapsed) .ml-app-shell__sidebar {
+		width: var(--ml-app-shell-sidebar-width, var(--ml-sidebar-width, 280px));
+	}
 
-		.ml-app-shell--sidebar-right .ml-app-shell__sidebar {
-			left: auto;
-			right: 0;
-			transform: translateX(100%);
-			border-left: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
-			border-right: none;
-		}
+	.ml-app-shell--mobile.ml-app-shell--sidebar-right .ml-app-shell__sidebar {
+		left: auto;
+		right: 0;
+		transform: translateX(100%);
+		border-left: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
+		border-right: none;
+	}
 
-		.ml-app-shell__sidebar--mobile-open {
-			transform: translateX(0);
-		}
+	/* Both sides: the root's modifiers keep this above the closed state. */
+	.ml-app-shell--mobile.ml-app-shell--mobile-open .ml-app-shell__sidebar {
+		transform: none;
+	}
 
-		/* Backdrop */
-		.ml-app-shell__backdrop {
-			display: block;
-			position: fixed;
-			inset: 0;
-			z-index: 40;
-			background-color: var(--ml-app-shell-backdrop-bg, rgba(0, 0, 0, 0.4));
-			opacity: 0;
-			pointer-events: none;
-			transition: opacity var(--ml-app-shell-backdrop-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
-		}
+	/* Rendered on mobile only. */
+	.ml-app-shell__backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background-color: var(--ml-app-shell-backdrop-bg, rgba(0, 0, 0, 0.4));
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--ml-app-shell-backdrop-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
+	}
 
-		.ml-app-shell__backdrop--visible {
-			opacity: 1;
-			pointer-events: auto;
-		}
+	.ml-app-shell__backdrop--visible {
+		opacity: 1;
+		pointer-events: auto;
 	}
 `;
 var AppShellComponent = class AppShellComponent$1 {
@@ -29408,7 +34335,11 @@ var AppShellComponent = class AppShellComponent$1 {
 			this.mobileOpen = !this.mobileOpen;
 			if (this.mobileOpen) queueMicrotask(() => {
 				const sidebar = this.elementRef.shadowRoot?.querySelector(".ml-app-shell__sidebar");
-				focusFirst(sidebar ?? this.elementRef);
+				if (!sidebar) return;
+				getFocusableElements(sidebar, {
+					deep: true,
+					tabbable: true
+				})[0]?.focus({ preventScroll: true });
 			});
 			else this.focusMenuButton();
 		};
@@ -29427,13 +34358,14 @@ var AppShellComponent = class AppShellComponent$1 {
 	get mobileBreakpoint() {
 		return getComputedStyle(this.elementRef).getPropertyValue("--ml-app-shell-mobile-breakpoint").trim() || "768px";
 	}
-	onCreate() {
+	onConnect() {
 		this._mediaQuery = window.matchMedia(`(min-width: ${this.mobileBreakpoint})`);
 		this._mediaQuery.addEventListener("change", this._handleMediaChange);
 		this.mobile = !this._mediaQuery.matches;
 	}
-	onDestroy() {
+	onDisconnect() {
 		this._mediaQuery?.removeEventListener("change", this._handleMediaChange);
+		this._mediaQuery = null;
 	}
 	focusMenuButton() {
 		queueMicrotask(() => {
@@ -30616,7 +35548,8 @@ function dashboardPageTemplate(c) {
 			<div
 				class=${classMap({
 		"ml-dashboard": true,
-		[`ml-dashboard--${c.layout}`]: true
+		[`ml-dashboard--${c.layout}`]: true,
+		"ml-dashboard--with-aside": showAside
 	})}
 			>
 				${when(c.hasMetrics, () => html`
@@ -30700,8 +35633,8 @@ const dashboardPageStyles = () => css`
 		gap: var(--ml-dashboard-body-gap, var(--ml-space-6));
 	}
 
-	/* Default layout: 2/3 main + 1/3 aside */
-	.ml-dashboard--default .ml-dashboard__body {
+	/* Default layout with an aside: 2/3 main + 1/3 aside */
+	.ml-dashboard--with-aside .ml-dashboard__body {
 		grid-template-columns: 2fr 1fr;
 	}
 
@@ -30739,7 +35672,7 @@ const dashboardPageStyles = () => css`
 	   RESPONSIVE
 	   ============================================ */
 	@media (max-width: 1024px) {
-		.ml-dashboard--default .ml-dashboard__body {
+		.ml-dashboard--with-aside .ml-dashboard__body {
 			grid-template-columns: 1fr;
 		}
 	}
@@ -30777,7 +35710,7 @@ var DashboardPageComponent = class DashboardPageComponent$1 {
 		warnDeprecatedTitleOnce("ml-dashboard-page", "page-title");
 		this.pageTitle = value;
 	}
-	onCreate() {
+	onConnect() {
 		this._slotObserver = new MutationObserver((mutations) => {
 			if (mutations.some((m) => m.type === "childList" ? m.target === this.elementRef : m.target.parentNode === this.elementRef)) this.syncSlotFlags();
 		});
@@ -30789,7 +35722,7 @@ var DashboardPageComponent = class DashboardPageComponent$1 {
 		});
 		this.syncSlotFlags();
 	}
-	onDestroy() {
+	onDisconnect() {
 		this._slotObserver?.disconnect();
 		this._slotObserver = null;
 	}
@@ -30810,6 +35743,6 @@ DashboardPageComponent = __decorate([MelodicComponent({
 		"layout"
 	]
 })], DashboardPageComponent);
-export { APP_CONFIG, AbortError, AbstractControl, ActivityFeedComponent, ActivityFeedItemComponent, AlertComponent, AppShellComponent, AvatarComponent, BadgeComponent, BadgeGroupComponent, Binding, BreadcrumbComponent, BreadcrumbItemComponent, ButtonComponent, ButtonGroupComponent, ButtonGroupItemComponent, CalendarComponent, CalendarViewComponent, CardComponent, CheckboxComponent, ComponentBase, ComponentStateBaseService, ContainerComponent, DashboardPageComponent, DatePickerComponent, DialogComponent, DialogRef, DialogService, Directive, DividerComponent, DrawerComponent, DropdownComponent, DropdownGroupComponent, DropdownItemComponent, DropdownSeparatorComponent, EffectsBase, FormArray, FormControl, FormFieldComponent, FormGroup, HeroSectionComponent, HttpBaseError, HttpClient, HttpError, IconComponent, Inject, Injectable, InjectionEngine, Injector, InputComponent, ListComponent, ListItemComponent, LoginPageComponent, MelodicComponent, NetworkError, PageHeaderComponent, PaginationComponent, PopoverComponent, ProgressComponent, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RadioCardComponent, RadioCardGroupComponent, RadioComponent, RadioGroupComponent, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, SelectComponent, Service, SidebarComponent, SidebarGroupComponent, SidebarItemComponent, SignalEffect, SignalStoreService, SignupPageComponent, SliderComponent, SpinnerComponent, StackComponent, StepComponent, StepPanelComponent, StepsComponent, TabComponent, TabPanelComponent, TableComponent, TabsComponent, TagComponent, TemplateResult, TextareaComponent, ToastComponent, ToastContainerComponent, ToastService, ToggleComponent, TooltipComponent, Validators, VirtualScroller, activityFeedItemStyles, activityFeedItemTemplate, activityFeedStyles, activityFeedTemplate, allTokens, announce, appShellStyles, appShellTemplate, appendQueryParams, applyGlobalStyles, applyTheme, arrow, attributeNames, attributeTypes, autoUpdate, baseThemeCss, batch, bootstrap, borderTokens, breadcrumbItemStyles, breadcrumbItemTemplate, breadcrumbStyles, breadcrumbTemplate, breakpointTokens, breakpoints, buildPathFromRoute, calendarViewStyles, calendarViewTemplate, canReferenceElement, checkboxAdapter, classMap, clearCrossRootDescription, clickOutside, colorTokens, componentBaseStyles, computePosition, computed, containerStyles, containerTemplate, createAction, createAsyncValidator, createBrandTheme, createDeactivateGuard, createFocusTrap, createFormArray, createFormControl, createFormGroup, createGuard, createLiveRegion, createReducer, createResolver, createState, createTheme, createToken, createValidator, css, darkTheme, darkThemeCss, dashboardPageStyles, dashboardPageTemplate, defineConfig, defineLegacyAliases, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, drawerStyles, drawerTemplate, dropdownGroupStyles, dropdownGroupTemplate, dropdownItemStyles, dropdownItemTemplate, dropdownSeparatorStyles, dropdownSeparatorTemplate, dropdownStyles, dropdownTemplate, effect, emit, environment, findRouteByName, flip, focusFirst, focusLast, focusTrap, focusVisible, formControlDirective, formFieldStyles, formFieldTemplate, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getComponentDefinition, getComponentDefinitions, getDeepActiveElement, getEnvironment, getFirstFocusable, getFocusableControl, getFocusableElements, getGlobalMessage, getLastFocusable, getRegisteredDirectives, getResolvedTheme, getTheme, getTokenKey, hasAttributeDirective, hasLightSlot, heroSectionStyles, heroSectionTemplate, html, inject, injectOptional, injectTheme, installConsoleApi, installHistoryEvents, isDeepFocusWithin, isDevMode, isDirective, isFocusVisible, isSafeUrl, isSignal, lightTheme, lightThemeCss, listItemStyles, listItemTemplate, listStyles, listTemplate, live, loginPageStyles, loginPageTemplate, matchRouteTree, modelDirective, newID, offset, onAction, onThemeChange, pageHeaderStyles, pageHeaderTemplate, paginationStyles, paginationTemplate, parseUrlParts, portalDirective, primitiveColors, progressStyles, progressTemplate, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resetStyles, resolveEnvironment, resolveMessage, routerLinkDirective, selectStyles, selectTemplate, setActiveComponent, setActiveEffect, setCrossRootActiveDescendant, setCrossRootDescription, setCrossRootLabel, setDefaultMessage, setDevMode, shadowTokens, shift, sidebarGroupStyles, sidebarGroupTemplate, sidebarItemStyles, sidebarItemTemplate, sidebarStyles, sidebarTemplate, signal, signupPageStyles, signupPageTemplate, sliderStyles, sliderTemplate, spacingTokens, stepPanelStyles, stepPanelTemplate, stepStyles, stepTemplate, stepsStyles, stepsTemplate, styleMap, supportsAriaElementReferences, tabPanelStyles, tabPanelTemplate, tabStyles, tabTemplate, tableStyles, tableTemplate, tabsStyles, tabsTemplate, textAdapter, toastContainerStyles, toastContainerTemplate, toastStyles, toastTemplate, toggleTheme, tokensToCss, tooltipDirective, transitionTokens, typographyTokens, unregisterAttributeDirective, unsafeHTML, untracked, visuallyHiddenStyles, warnDeprecatedOnce, warnDeprecatedTitleOnce, watchLightSlots, watchSlotPresence, when };
+export { APP_CONFIG, AbortError, AbstractControl, ActivityFeedComponent, ActivityFeedItemComponent, AlertComponent, AppShellComponent, AutocompleteComponent, AvatarComponent, BadgeComponent, BadgeGroupComponent, Binding, BreadcrumbComponent, BreadcrumbItemComponent, ButtonComponent, ButtonGroupComponent, ButtonGroupItemComponent, CalendarComponent, CalendarViewComponent, CardComponent, CheckboxComponent, ComponentBase, ComponentStateBaseService, ContainerComponent, DashboardPageComponent, DatePickerComponent, DateTimePickerComponent, DialogComponent, DialogRef, DialogService, Directive, DividerComponent, DrawerComponent, DropdownComponent, DropdownGroupComponent, DropdownItemComponent, DropdownSeparatorComponent, EffectsBase, FileIconComponent, FileUploadComponent, FileUploadItemComponent, FormArray, FormControl, FormFieldComponent, FormGroup, HeroSectionComponent, HttpBaseError, HttpClient, HttpError, IconComponent, Inject, Injectable, InjectionEngine, Injector, InputComponent, ListComponent, ListItemComponent, LoginPageComponent, MelodicComponent, NetworkError, PageHeaderComponent, PaginationComponent, PopoverComponent, ProgressComponent, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RadioCardComponent, RadioCardGroupComponent, RadioComponent, RadioGroupComponent, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, SelectComponent, Service, SidebarComponent, SidebarGroupComponent, SidebarItemComponent, SignalEffect, SignalStoreService, SignupPageComponent, SliderComponent, SpinnerComponent, StackComponent, StepComponent, StepPanelComponent, StepsComponent, TabComponent, TabPanelComponent, TableComponent, TabsComponent, TagComponent, TemplateResult, TextareaComponent, TimePickerComponent, ToastComponent, ToastContainerComponent, ToastService, ToggleComponent, TooltipComponent, Validators, VirtualScroller, activityFeedItemStyles, activityFeedItemTemplate, activityFeedStyles, activityFeedTemplate, allTokens, announce, appShellStyles, appShellTemplate, appendQueryParams, applyGlobalStyles, applyTheme, arrow, attributeNames, attributeTypes, autoUpdate, autocompleteStyles, autocompleteTemplate, baseThemeCss, batch, bootstrap, borderTokens, breadcrumbItemStyles, breadcrumbItemTemplate, breadcrumbStyles, breadcrumbTemplate, breakpointTokens, breakpoints, buildPathFromRoute, calendarViewStyles, calendarViewTemplate, canReferenceElement, checkboxAdapter, classMap, clearCrossRootDescription, clickOutside, colorTokens, componentBaseStyles, computePosition, computed, containerStyles, containerTemplate, createAction, createAsyncValidator, createBrandTheme, createDeactivateGuard, createFocusTrap, createFormArray, createFormControl, createFormGroup, createGuard, createLiveRegion, createReducer, createResolver, createState, createTheme, createToken, createValidator, css, darkTheme, darkThemeCss, dashboardPageStyles, dashboardPageTemplate, defineConfig, defineLegacyAliases, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, drawerStyles, drawerTemplate, dropdownGroupStyles, dropdownGroupTemplate, dropdownItemStyles, dropdownItemTemplate, dropdownSeparatorStyles, dropdownSeparatorTemplate, dropdownStyles, dropdownTemplate, effect, emit, environment, findRouteByName, flip, focusFirst, focusLast, focusTrap, focusVisible, formControlDirective, formFieldStyles, formFieldTemplate, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getColorForExtension, getComponentDefinition, getComponentDefinitions, getDeepActiveElement, getEnvironment, getFirstFocusable, getFocusableControl, getFocusableElements, getGlobalMessage, getLastFocusable, getRegisteredDirectives, getResolvedTheme, getTheme, getTokenKey, hasAttributeDirective, hasLightSlot, heroSectionStyles, heroSectionTemplate, html, inject, injectOptional, injectTheme, installConsoleApi, installHistoryEvents, isDeepFocusWithin, isDevMode, isDirective, isFocusVisible, isSafeUrl, isSignal, lightTheme, lightThemeCss, listItemStyles, listItemTemplate, listStyles, listTemplate, live, loginPageStyles, loginPageTemplate, matchRouteTree, modelDirective, newID, offset, onAction, onThemeChange, pageHeaderStyles, pageHeaderTemplate, paginationStyles, paginationTemplate, parseUrlParts, portalDirective, primitiveColors, progressStyles, progressTemplate, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resetStyles, resolveEnvironment, resolveMessage, routerLinkDirective, selectStyles, selectTemplate, setActiveComponent, setActiveEffect, setCrossRootActiveDescendant, setCrossRootDescription, setCrossRootLabel, setDefaultMessage, setDevMode, shadowTokens, shift, sidebarGroupStyles, sidebarGroupTemplate, sidebarItemStyles, sidebarItemTemplate, sidebarStyles, sidebarTemplate, signal, signupPageStyles, signupPageTemplate, sliderStyles, sliderTemplate, spacingTokens, stepPanelStyles, stepPanelTemplate, stepStyles, stepTemplate, stepsStyles, stepsTemplate, styleMap, supportsAriaElementReferences, svg, tabPanelStyles, tabPanelTemplate, tabStyles, tabTemplate, tableStyles, tableTemplate, tabsStyles, tabsTemplate, textAdapter, toastContainerStyles, toastContainerTemplate, toastStyles, toastTemplate, toggleTheme, tokensToCss, tooltipDirective, transitionTokens, typographyTokens, unregisterAttributeDirective, unsafeHTML, untracked, visuallyHiddenStyles, warnDeprecatedOnce, warnDeprecatedTitleOnce, watchLightSlots, watchSlotPresence, when };
 
 //# sourceMappingURL=melodic-components.js.map

@@ -11,7 +11,7 @@ export function datePickerTemplate(c: DatePickerComponent) {
 			'ml-date-picker--open': c.isOpen
 		})}>
 			${when(!!c.label, () => html`
-				<label class="ml-date-picker__label">
+				<label id="label" class="ml-date-picker__label">
 					${c.label}
 					${when(c.required, () => html`<span class="ml-date-picker__required">*</span>`)}
 				</label>
@@ -26,6 +26,10 @@ export function datePickerTemplate(c: DatePickerComponent) {
 					?disabled=${c.disabled}
 					?required=${c.required}
 					autocomplete="off"
+					aria-labelledby=${c.label ? 'label' : undefined}
+					aria-label=${c.label ? undefined : c.hostLabel}
+					aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+					aria-invalid=${c.error ? 'true' : undefined}
 					aria-haspopup="dialog"
 					aria-expanded=${c.isOpen ? 'true' : 'false'}
 					@change=${c.handleInput}
@@ -51,14 +55,16 @@ export function datePickerTemplate(c: DatePickerComponent) {
 					max=${c.max}
 					min-year=${c.minYear}
 					max-year=${c.maxYear}
+					locale=${c.locale}
+					week-starts-on=${c.weekStartsOn}
 					@ml:select=${c.handleDateSelect}
 				></ml-calendar>
 			</div>
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-date-picker__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-date-picker__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-date-picker__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

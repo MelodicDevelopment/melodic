@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createFocusTrap, getDeepActiveElement } from '../../src/utils/accessibility/focus-trap';
-import { getFocusableElements } from '../../src/utils/accessibility/focus-utils';
+import { getFocusableElements, isFocusable } from '../../src/utils/accessibility/focus-utils';
 
 /** happy-dom reports offsetParent as null; make elements pass the visibility filter. */
 function makeFocusableButton(label: string): HTMLButtonElement {
@@ -197,6 +197,58 @@ describe('focusables inside nested shadow roots', () => {
 		expect(backward.defaultPrevented).toBe(true);
 		expect(getDeepActiveElement()).toBe(button);
 
+		trap.deactivate({ returnFocus: false });
+	});
+});
+
+describe('focusables in fixed panels and roving tabindex', () => {
+	/** Content slotted into a popover: rendered, but `offsetParent` is null. */
+	function makeSlottedButton(label: string, rendered = true): HTMLButtonElement {
+		const button = document.createElement('button');
+		button.textContent = label;
+		Object.defineProperty(button, 'offsetParent', { get: () => null });
+		button.getClientRects = () => (rendered ? [{}] : []) as unknown as DOMRectList;
+		return button;
+	}
+
+	it('counts a rendered element whose offsetParent is null', () => {
+		const container = document.createElement('div');
+		const button = makeSlottedButton('in a popover');
+		container.append(button, makeSlottedButton('display: none', false));
+		document.body.appendChild(container);
+
+		expect(getFocusableElements(container)).toEqual([button]);
+		expect(getFocusableElements(container, { deep: true })).toEqual([button]);
+		expect(isFocusable(button)).toBe(true);
+	});
+
+	it('leaves out negative tabindex only when asked for tabbable elements', () => {
+		const container = document.createElement('div');
+		const active = makeFocusableButton('active tab');
+		const inactive = makeFocusableButton('inactive tab');
+		inactive.setAttribute('tabindex', '-1');
+		container.append(active, inactive);
+		document.body.appendChild(container);
+
+		expect(getFocusableElements(container)).toEqual([active, inactive]);
+		expect(getFocusableElements(container, { tabbable: true })).toEqual([active]);
+	});
+
+	it('wraps from the last element Tab can reach, not from a tabindex="-1" one', () => {
+		const container = document.createElement('div');
+		const first = makeFocusableButton('first');
+		const last = makeFocusableButton('last');
+		const inactive = makeFocusableButton('inactive');
+		inactive.setAttribute('tabindex', '-1');
+		container.append(first, last, inactive);
+		document.body.appendChild(container);
+
+		const trap = createFocusTrap(container, { autoFocus: false });
+		trap.activate();
+		last.focus();
+
+		expect(pressTab(last).defaultPrevented).toBe(true);
+		expect(getDeepActiveElement()).toBe(first);
 		trap.deactivate({ returnFocus: false });
 	});
 });

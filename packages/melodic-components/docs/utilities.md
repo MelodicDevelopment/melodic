@@ -182,7 +182,7 @@ type Alignment = 'start' | 'center' | 'end';
 
 ### Focus Trap
 
-Keep Tab / Shift+Tab cycling inside a container — used internally by `ml-popover`. Focusable elements slotted into the container are included, and so are the controls inside nested components (`ml-input`, `ml-button`, …).
+Keep Tab / Shift+Tab cycling inside a container — used internally by `ml-popover`. Focusable elements slotted into the container are included, and so are the controls inside nested components (`ml-input`, `ml-button`, …). Controls with a negative `tabindex` are not part of the cycle, since Tab never reaches them.
 
 ```ts
 import { focusTrap, createFocusTrap } from '@melodicdev/components/utils';
@@ -258,7 +258,7 @@ import {
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `getFocusableElements(container, options?)` | `HTMLElement[]` | All interactive elements, excluding hidden ones. Pass `{ deep: true }` to also descend into nested shadow roots and follow `<slot>`s (composed-tree order) — needed to find the control inside an `<ml-input>` or `<ml-button>` |
+| `getFocusableElements(container, options?)` | `HTMLElement[]` | All interactive elements, excluding hidden ones. Pass `{ deep: true }` to also descend into nested shadow roots and follow `<slot>`s (composed-tree order) — needed to find the control inside an `<ml-input>` or `<ml-button>`. Pass `{ tabbable: true }` to leave out controls with a negative `tabindex` |
 | `getFirstFocusable(container)` | `HTMLElement \| null` | First focusable element |
 | `getLastFocusable(container)` | `HTMLElement \| null` | Last focusable element |
 | `focusFirst(container)` | `boolean` | Focus first; returns `true` on success |

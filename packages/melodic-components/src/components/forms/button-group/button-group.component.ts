@@ -1,7 +1,8 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { buttonGroupTemplate } from './button-group.template.js';
 import { buttonGroupStyles } from './button-group.styles.js';
 
@@ -14,8 +15,13 @@ registerAdapter<string | string[]>((el) => el.tagName === 'ML-BUTTON-GROUP', {
 	},
 	setValue: (el, value) => {
 		const e = el as unknown as { value: string; values?: string[]; multiple?: boolean };
-		if (Array.isArray(value)) e.values = value;
-		else e.value = value !== null && value !== undefined ? String(value) : '';
+		if (Array.isArray(value)) {
+			e.values = value;
+			return;
+		}
+		// In multiple mode the selection lives in `values`; a reset to null clears it.
+		if (e.multiple && (value === null || value === undefined || value === '')) e.values = [];
+		e.value = value !== null && value !== undefined ? String(value) : '';
 	},
 	setDisabled: (el, disabled) => { (el as unknown as { disabled: boolean }).disabled = disabled; }
 });
@@ -46,9 +52,9 @@ registerAdapter<string | string[]>((el) => el.tagName === 'ML-BUTTON-GROUP', {
 	selector: 'ml-button-group',
 	template: buttonGroupTemplate,
 	styles: buttonGroupStyles,
-	attributes: ['value', 'variant', 'size', 'disabled', 'multiple', 'error']
+	attributes: ['value', 'variant', 'size', 'disabled', 'multiple', 'error', 'aria-label']
 })
-export class ButtonGroupComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class ButtonGroupComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Currently selected value (single selection mode) */
@@ -72,7 +78,12 @@ export class ButtonGroupComponent implements IElementRef, OnCreate, OnDestroy, O
 	/** Error message (shows error state when set; auto-populated by the forms system) */
 	public error = '';
 
-	public onCreate(): void {
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
+	public onConnect(): void {
 		this.elementRef.addEventListener('ml:item-click', this._handleItemClick as EventListener);
 		this.syncItems();
 	}
@@ -86,7 +97,7 @@ export class ButtonGroupComponent implements IElementRef, OnCreate, OnDestroy, O
 		this.syncItems();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('ml:item-click', this._handleItemClick as EventListener);
 	}
 

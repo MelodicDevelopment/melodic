@@ -1,6 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef } from '@melodicdev/core';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { buttonGroupItemTemplate } from './button-group-item.template.js';
 import { buttonGroupItemStyles } from './button-group-item.styles.js';
 
@@ -18,7 +19,7 @@ import { buttonGroupItemStyles } from './button-group-item.styles.js';
 	selector: 'ml-button-group-item',
 	template: buttonGroupItemTemplate,
 	styles: buttonGroupItemStyles,
-	attributes: ['value', 'icon', 'disabled', 'active', 'group-disabled', 'group-size']
+	attributes: ['value', 'icon', 'disabled', 'active', 'group-disabled', 'group-size', 'aria-label']
 })
 export class ButtonGroupItemComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -40,6 +41,11 @@ export class ButtonGroupItemComponent implements IElementRef {
 
 	/** Size from parent group */
 	public groupSize: ControlSize = 'md';
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
 
 	public get isDisabled(): boolean {
 		return this.disabled || this.groupDisabled;

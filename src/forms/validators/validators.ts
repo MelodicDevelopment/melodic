@@ -33,6 +33,11 @@ export const Validators = {
 		return isEmpty(value) ? { required: { code: 'required' } } : null;
 	},
 
+	/** The value must be `true`: a consent checkbox. `required` accepts an unchecked one. */
+	requiredTrue(value: unknown): ValidationErrors | null {
+		return value === true ? null : { required: { code: 'required' } };
+	},
+
 	minLength(min: number): ValidatorFn<NullableString> {
 		return (value: NullableString): ValidationErrors | null => {
 			if (!value || value.length === 0) return null;

@@ -21,7 +21,8 @@ export function dashboardPageTemplate(c: DashboardPageComponent) {
 			<div
 				class=${classMap({
 					'ml-dashboard': true,
-					[`ml-dashboard--${c.layout}`]: true
+					[`ml-dashboard--${c.layout}`]: true,
+					'ml-dashboard--with-aside': showAside
 				})}
 			>
 				${when(c.hasMetrics, () => html`

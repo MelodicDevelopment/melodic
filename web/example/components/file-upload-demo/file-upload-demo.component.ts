@@ -57,7 +57,7 @@ export class FileUploadDemoComponent {
 		}
 	};
 
-	_simulateUpload(index: number): void {
+	private _simulateUpload(index: number): void {
 		let progress = 0;
 		const interval = setInterval(() => {
 			progress += Math.random() * 15 + 5;
@@ -75,7 +75,7 @@ export class FileUploadDemoComponent {
 		}, 300);
 	}
 
-	_formatSize(bytes: number): string {
+	private _formatSize(bytes: number): string {
 		if (bytes < 1024) return `${bytes} B`;
 		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

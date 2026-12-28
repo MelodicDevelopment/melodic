@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run, shellQuote } from '../src/cli.js';
-import { generateAttributeDirective, generateDirective, generateGuard, generateService } from '../src/generate.js';
+import { generateAttributeDirective, generateComponent, generateDirective, generateGuard, generateService } from '../src/generate.js';
 import { addApp, addConfig, addLib, addTesting, initApp, initMonorepo } from '../src/scaffold.js';
 import { copyTemplate, templatesRoot } from '../src/utils.js';
 import { assertInsideRoot, validateName } from '../src/validate.js';
@@ -320,5 +320,63 @@ describe('add config in a monorepo', () => {
 		const pkg = JSON.parse(await read('package.json')) as { workspaces: string[] };
 		expect(pkg.workspaces).toEqual(['apps/*', 'libs/*']);
 		expect(JSON.parse(await read('libs/config/package.json')).name).toBe('@acme/config');
+	});
+});
+
+describe('add app / add lib collisions and malformed project files', () => {
+	beforeEach(async () => {
+		await initMonorepo(path.join(root, 'repo'), 'web');
+		root = path.join(root, 'repo');
+	});
+
+	it('refuses a library whose package name another workspace already has', async () => {
+		const before = await read('package.json');
+		await expect(addLib(root, 'shared', 'packages')).rejects.toThrow(/"@repo\/shared" already exists at libs\/shared/);
+		expect(await exists('packages')).toBe(false);
+		expect(await read('package.json')).toBe(before);
+	});
+
+	it('gives a second app of the same name its own scripts', async () => {
+		expect(await addApp(root, 'admin', 'apps')).toEqual({ location: 'apps/admin', scriptName: 'admin' });
+		expect(await addApp(root, 'admin', 'packages/apps')).toEqual({ location: 'packages/apps/admin', scriptName: 'packages-apps-admin' });
+
+		const { scripts } = JSON.parse(await read('package.json')) as { scripts: Record<string, string> };
+		expect(scripts['dev:admin']).toBe('vite apps/admin');
+		expect(scripts['dev:packages-apps-admin']).toBe('vite packages/apps/admin');
+		expect(scripts['build:packages-apps-admin']).toContain('vite build packages/apps/admin');
+	});
+
+	it('keeps a customised script that already runs this app', async () => {
+		const pkg = JSON.parse(await read('package.json')) as { scripts: Record<string, string> };
+		pkg.scripts['dev:admin'] = 'vite apps/admin --port 4000';
+		await fs.writeFile(path.join(root, 'package.json'), JSON.stringify(pkg));
+
+		expect((await addApp(root, 'admin', 'apps')).scriptName).toBe('admin');
+		expect(JSON.parse(await read('package.json')).scripts['dev:admin']).toBe('vite apps/admin --port 4000');
+	});
+
+	it.each(['tsconfig.json', 'libs/config/package.json'])('writes nothing when %s is malformed', async (file) => {
+		await fs.writeFile(path.join(root, file), '{ "broken": ');
+		const before = await read('package.json');
+
+		await expect(addApp(root, 'admin', 'apps')).rejects.toThrow(/Unable to parse/);
+		expect(await exists('apps/admin')).toBe(false);
+		if (file === 'tsconfig.json') {
+			await expect(addLib(root, 'utils', 'libs')).rejects.toThrow(/Unable to parse/);
+			expect(await exists('libs/utils')).toBe(false);
+			await fs.rm(path.join(root, 'libs/config'), { recursive: true });
+			await expect(addConfig(root)).rejects.toThrow(/Unable to parse/);
+			expect(await exists('libs/config')).toBe(false);
+		}
+		expect(await read('package.json')).toBe(before);
+	});
+});
+
+describe('generated component and the template lint rules', () => {
+	it('declares no unused template parameter or import', async () => {
+		await generateComponent(root, 'user-card', 'src/components');
+		const template = await read('src/components/user-card/user-card.template.ts');
+		expect(template).toContain('export const UserCardTemplate = () => html`');
+		expect(template).not.toContain('import type');
 	});
 });

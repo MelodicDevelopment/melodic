@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '../../../src/components/overlays/tooltip/index';
+import '../../../src/components/forms/button/button.component';
 import { flush } from '../../helpers/component-test-utils';
 
 describe('ml-tooltip', () => {
@@ -170,5 +171,87 @@ describe('ml-tooltip description follows its content', () => {
 		const trigger = host.querySelector('button')!;
 		expect(trigger.getAttribute('aria-describedby')).toBe('own');
 		expect(trigger.hasAttribute('aria-description')).toBe(false);
+	});
+});
+
+describe('ml-tooltip on composite triggers', () => {
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	async function mount(markup: string): Promise<HTMLElement> {
+		const host = document.createElement('ml-tooltip');
+		host.setAttribute('content', 'Tip');
+		host.innerHTML = markup;
+		document.body.appendChild(host);
+		await flush();
+		await flush();
+		return host;
+	}
+
+	it('describes the button inside ml-button, not its host', async () => {
+		const host = await mount('<ml-button>Save</ml-button>');
+		const button = host.querySelector('ml-button')!;
+		expect(button.shadowRoot!.querySelector('button')!.getAttribute('aria-description')).toBe('Tip');
+		expect(button.hasAttribute('aria-description')).toBe(false);
+	});
+
+	it('leaves a description that something else put on the control', async () => {
+		const host = await mount('<button aria-description="Name is required">x</button>');
+		const button = host.querySelector('button')!;
+		expect(button.getAttribute('aria-description')).toBe('Name is required');
+		host.remove();
+		expect(button.getAttribute('aria-description')).toBe('Name is required');
+	});
+
+	it('takes its description away when it leaves the DOM and restores it on return', async () => {
+		const host = await mount('<button>x</button>');
+		const button = host.querySelector('button')!;
+		host.remove();
+		expect(button.hasAttribute('aria-description')).toBe(false);
+		await flush();
+		document.body.appendChild(host);
+		await flush();
+		expect(button.getAttribute('aria-description')).toBe('Tip');
+	});
+});
+
+describe('ml-tooltip timers', () => {
+	let host: HTMLElement & { component: { isVisible: boolean } };
+	const wrapper = (): HTMLElement => host.shadowRoot!.querySelector('.ml-tooltip__trigger') as HTMLElement;
+
+	beforeEach(async () => {
+		vi.useFakeTimers();
+		host = document.createElement('ml-tooltip') as typeof host;
+		host.innerHTML = '<button>x</button>';
+		document.body.appendChild(host);
+		await vi.advanceTimersByTimeAsync(0);
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+		vi.useRealTimers();
+	});
+
+	it('does not show after hover and focus both ended before the delay', async () => {
+		wrapper().dispatchEvent(new Event('mouseenter'));
+		wrapper().dispatchEvent(new Event('focusin'));
+		wrapper().dispatchEvent(new Event('mouseleave'));
+		wrapper().dispatchEvent(new Event('focusout'));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(host.component.isVisible).toBe(false);
+	});
+
+	it('hides when removed while visible, on every removal', async () => {
+		for (let cycle = 0; cycle < 2; cycle++) {
+			wrapper().dispatchEvent(new Event('mouseenter'));
+			await vi.advanceTimersByTimeAsync(250);
+			expect(host.component.isVisible).toBe(true);
+			host.remove();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(host.component.isVisible).toBe(false);
+			document.body.appendChild(host);
+			await vi.advanceTimersByTimeAsync(0);
+		}
 	});
 });

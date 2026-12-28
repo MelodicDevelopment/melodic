@@ -339,11 +339,8 @@ function createHook() {
 	};
 }
 function getHook() {
-	if (hook !== void 0) return hook;
-	if (typeof window === "undefined" || !isDevMode()) {
-		hook = null;
-		return hook;
-	}
+	if (hook) return hook;
+	if (typeof window === "undefined" || !isDevMode()) return null;
 	hook = window[HOOK_KEY] ?? createHook();
 	window[HOOK_KEY] = hook;
 	return hook;
@@ -476,7 +473,9 @@ var RequestManager = class {
 			identity.credentials ?? "",
 			identity.mode ?? "",
 			identity.body === void 0 || identity.body === null ? "" : this.serializeBody(identity.body),
-			identity.responseType ?? ""
+			identity.responseType ?? "",
+			identity.cache ?? "",
+			identity.redirect ?? ""
 		]);
 	}
 	serializeParams(params) {
@@ -577,6 +576,14 @@ function createTimeoutSignal(ms) {
 	setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), ms);
 	return controller.signal;
 }
+function mergeHeaders(...sources) {
+	const merged = /* @__PURE__ */ new Map();
+	for (const source of sources) for (const [name, value] of Object.entries(source ?? {})) merged.set(name.toLowerCase(), [name, value]);
+	return Object.fromEntries(merged.values());
+}
+function isTimeout(signal$1) {
+	return signal$1.reason instanceof DOMException && signal$1.reason.name === "TimeoutError";
+}
 var HttpClient = class {
 	constructor(config) {
 		this._requestManager = new RequestManager();
@@ -641,6 +648,10 @@ var HttpClient = class {
 		const originalConfig = config;
 		let requestConfig = this.mergeConfig(config);
 		requestConfig = await this.executeRequestInterceptors(requestConfig);
+		if (requestConfig.headers && !(requestConfig.headers instanceof Headers)) requestConfig = {
+			...requestConfig,
+			headers: mergeHeaders(requestConfig.headers)
+		};
 		if (requestConfig.cancel?.cancelled) {
 			let cancelledResponse = {
 				data: null,
@@ -655,12 +666,8 @@ var HttpClient = class {
 			};
 			return Promise.resolve(cancelledResponse);
 		}
-		if (requestConfig.body instanceof FormData) {
-			const headers = { ...requestConfig.headers };
-			delete headers["Content-Type"];
-			delete headers["content-type"];
-			requestConfig.headers = headers;
-		} else if (this.shouldDefaultJsonContentType(requestConfig.body)) {
+		if (requestConfig.body instanceof FormData) requestConfig.headers = Object.fromEntries(Object.entries(requestConfig.headers ?? {}).filter(([name]) => name.toLowerCase() !== "content-type"));
+		else if (this.shouldDefaultJsonContentType(requestConfig.body)) {
 			const headers = { ...requestConfig.headers };
 			if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
 				headers["Content-Type"] = "application/json";
@@ -690,7 +697,9 @@ var HttpClient = class {
 			credentials: config.credentials,
 			mode: config.mode,
 			body: config.body,
-			responseType: config.responseType
+			responseType: config.responseType,
+			cache: config.cache,
+			redirect: config.redirect
 		});
 		let shared = this._requestManager.joinPendingRequest(requestKey, callerSignal);
 		if (!shared) {
@@ -699,6 +708,7 @@ var HttpClient = class {
 				...originalConfig,
 				signal: sharedController.signal,
 				abortController: void 0,
+				timeout: void 0,
 				deduplicate: false
 			};
 			const promise = this.executeRequest(config, sharedController.signal).then((response) => this.executeResponseInterceptors(response, 0)).catch((error) => {
@@ -715,7 +725,7 @@ var HttpClient = class {
 	raceCallerAbort(promise, signal$1, config) {
 		if (!signal$1) return promise;
 		const toAbortError = () => {
-			return new AbortError(signal$1.reason instanceof DOMException && signal$1.reason.name === "TimeoutError" ? "Request timed out" : "Request aborted", config);
+			return new AbortError(isTimeout(signal$1) ? "Request timed out" : "Request aborted", config);
 		};
 		if (signal$1.aborted) return Promise.reject(toAbortError());
 		return new Promise((resolve, reject) => {
@@ -743,8 +753,7 @@ var HttpClient = class {
 				if (retryCount >= MAX_RETRIES) throw new Error(`[HttpClient] Max retries (${MAX_RETRIES}) exceeded`);
 				return this.internalRequest({
 					...originalConfig,
-					_retryCount: retryCount + 1,
-					abortController: void 0
+					_retryCount: retryCount + 1
 				});
 			};
 			const context = {
@@ -771,14 +780,19 @@ var HttpClient = class {
 		return typeof body === "object";
 	}
 	async executeRequest(config, signal$1) {
-		return fetch(config.url, {
+		const init = {
 			method: config.method,
 			headers: config.headers,
 			body: this.prepareBody(config.body),
 			credentials: config.credentials,
 			mode: config.mode,
+			cache: config.cache,
+			keepalive: config.keepalive,
+			redirect: config.redirect,
 			signal: signal$1
-		}).then(async (response) => {
+		};
+		if (config.body instanceof ReadableStream) init.duplex = "half";
+		return fetch(config.url, init).then(async (response) => {
 			const httpResponse = {
 				data: await this.parseResponse(response, config.onProgress, config.responseType),
 				status: response.status,
@@ -790,6 +804,7 @@ var HttpClient = class {
 			return httpResponse;
 		}).catch((error) => {
 			if (error instanceof HttpError) throw error;
+			if (signal$1?.aborted) throw new AbortError(isTimeout(signal$1) ? "Request timed out" : "Request aborted", config);
 			if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) throw new AbortError(error.name === "TimeoutError" ? "Request timed out" : "Request aborted", config);
 			throw new NetworkError((error instanceof Error ? error.message : "Network error") || "Network error", config);
 		});
@@ -815,27 +830,27 @@ var HttpClient = class {
 			return {
 				...clientConfig,
 				...config,
-				headers: { ...config.headers },
+				headers: mergeHeaders(config.headers),
 				url
 			};
 		}
 		return {
 			...this._clientConfig,
 			...config,
-			headers: {
-				...this._clientConfig.defaultHeaders,
-				...config.headers
-			},
+			headers: mergeHeaders(this._clientConfig.defaultHeaders, config.headers),
 			url
 		};
 	}
 	shouldSendDefaultsTo(url) {
 		if (this._clientConfig.allowCrossOriginDefaults) return true;
-		const isAbsolute = ABSOLUTE_URL_PATTERN$1.test(url) || url.startsWith("//");
 		const pageHref = typeof location !== "undefined" && typeof location.href === "string" ? location.href : void 0;
-		if (!isAbsolute) return true;
+		let target;
 		try {
-			const target = new URL(url, pageHref).origin;
+			target = new URL(url, pageHref).origin;
+		} catch {
+			return !ABSOLUTE_URL_PATTERN$1.test(url) && !url.startsWith("//");
+		}
+		try {
 			const baseUrl = this._clientConfig.baseURL;
 			if (baseUrl && (ABSOLUTE_URL_PATTERN$1.test(baseUrl) || baseUrl.startsWith("//")) && new URL(baseUrl, pageHref).origin === target) return true;
 			return pageHref !== void 0 && new URL(pageHref).origin === target;
@@ -880,10 +895,11 @@ var HttpClient = class {
 				if (done) break;
 				chunks.push(value);
 				loaded += value.length;
+				const total = Math.max(contentLength, loaded);
 				onProgress({
 					loaded,
-					total: contentLength,
-					percentage: loaded / contentLength * 100
+					total,
+					percentage: loaded / total * 100
 				});
 			}
 			const blob = new Blob(chunks, contentType ? { type: contentType } : void 0);
@@ -1080,6 +1096,8 @@ var globalStylesAttribute = "melodic-styles";
 var globalStyleSelector = `style[${globalStylesAttribute}], link[rel="stylesheet"][${globalStylesAttribute}]`;
 var cachedCssSheets = [];
 var cachedCssTexts = [];
+var globalSheets = /* @__PURE__ */ new WeakSet();
+var loadGeneration = 0;
 var loadingPromise = null;
 var loadSettled = false;
 var pendingRoots = /* @__PURE__ */ new Set();
@@ -1105,15 +1123,14 @@ const applyGlobalStyles = (root) => {
 	}
 };
 const refreshGlobalStyles = async () => {
-	cachedCssSheets.length = 0;
-	cachedCssTexts.length = 0;
 	loadingPromise = null;
 	loadSettled = false;
 	await loadStyles().catch(() => void 0);
 	for (const ref of [...adoptedRoots]) {
 		const root = ref.deref();
-		if (root) applyAdoptedSheets(root);
-		else adoptedRoots.delete(ref);
+		if (root) {
+			if (root.ownerDocument === document) applyAdoptedSheets(root);
+		} else adoptedRoots.delete(ref);
 	}
 };
 var adoptedRoots = /* @__PURE__ */ new Set();
@@ -1129,11 +1146,12 @@ var rememberRoot = (root) => {
 const getGlobalStyleSheets = () => cachedCssSheets;
 const getGlobalStyleTexts = () => cachedCssTexts;
 var loadStyles = async () => {
+	const generation = ++loadGeneration;
+	const texts = [];
 	const globalStyleElements = document.querySelectorAll(globalStyleSelector);
-	if (globalStyleElements.length === 0) return;
 	for (const element of globalStyleElements) {
 		if (element instanceof HTMLStyleElement) {
-			cacheCssSheet(element.textContent ?? "");
+			texts.push(element.textContent ?? "");
 			continue;
 		}
 		if (element instanceof HTMLLinkElement) {
@@ -1142,27 +1160,44 @@ var loadStyles = async () => {
 				element.addEventListener("error", () => resolve(), { once: true });
 			});
 			try {
-				cacheCssSheet(Array.from(element.sheet?.cssRules ?? []).map((rule) => rule.cssText).join("\n"));
+				texts.push(Array.from(element.sheet?.cssRules ?? []).map((rule) => rule.cssText).join("\n"));
 			} catch (error) {
 				devWarn(`global-styles-cors:${element.href}`, `Global stylesheet "${element.href}" is cross-origin, so its rules cannot be copied into shadow roots. Serve it from the same origin to have it adopted.`, error);
 			}
 		}
 	}
+	if (generation === loadGeneration) cacheCssSheets(texts);
 };
 var applyAdoptedSheets = (root) => {
 	rememberRoot(root);
 	const adopted = root.adoptedStyleSheets ?? [];
-	const newSheets = cachedCssSheets.filter((sheet) => !adopted.includes(sheet));
-	if (newSheets.length > 0) root.adoptedStyleSheets = [...adopted, ...newSheets];
-};
-var cacheCssSheet = (text) => {
-	const trimmedText = text.trim();
-	if (trimmedText.length > 0) {
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(trimmedText);
-		cachedCssSheets.push(sheet);
-		cachedCssTexts.push(trimmedText);
+	const firstGlobal = adopted.findIndex((sheet) => globalSheets.has(sheet));
+	if (firstGlobal === -1) {
+		if (cachedCssSheets.length > 0) root.adoptedStyleSheets = [...adopted, ...cachedCssSheets];
+		return;
 	}
+	const others = adopted.filter((sheet) => !globalSheets.has(sheet));
+	root.adoptedStyleSheets = [
+		...others.slice(0, firstGlobal),
+		...cachedCssSheets,
+		...others.slice(firstGlobal)
+	];
+};
+var cacheCssSheets = (texts) => {
+	const sheets = [];
+	const cssTexts = [];
+	for (const text of texts) {
+		const trimmedText = text.trim();
+		if (trimmedText.length > 0) {
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(trimmedText);
+			globalSheets.add(sheet);
+			sheets.push(sheet);
+			cssTexts.push(trimmedText);
+		}
+	}
+	cachedCssSheets = sheets;
+	cachedCssTexts = cssTexts;
 };
 var hasCachedSheets = () => {
 	return cachedCssSheets.length > 0;
@@ -1243,7 +1278,7 @@ function restoreDirectiveContainer(container, startMarker, endMarker) {
 }
 function renderDetachedItem(template, container, start, end) {
 	const target = container;
-	const structureChanged = target.__parts !== void 0 && target.__templateKey !== template.templateKey;
+	const structureChanged = target.__parts === void 0 || target.__templateKey !== template.templateKey;
 	template.renderInto(container);
 	if (!structureChanged) return false;
 	clearBetween(start, end);
@@ -1257,6 +1292,8 @@ var ATTRIBUTE_MARKER_REGEX = new RegExp(`${ATTRIBUTE_MARKER_PREFIX}(\\d+)__`, "g
 var createAttributeMarker = (index) => `${ATTRIBUTE_MARKER_PREFIX}${index}__`;
 var templateCache = /* @__PURE__ */ new Map();
 var templateCacheByStrings = /* @__PURE__ */ new WeakMap();
+var svgTemplateCacheByStrings = /* @__PURE__ */ new WeakMap();
+var UNCOMMITTED = Symbol("uncommitted");
 var URL_ATTRIBUTES = new Set([
 	"href",
 	"src",
@@ -1414,9 +1451,12 @@ var TemplateResult = class TemplateResult {
 	get templateKey() {
 		return getTemplateKey(this.strings);
 	}
+	get isSvg() {
+		return false;
+	}
 	renderOnce(container) {
 		const target = container;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 		const cache = this.getTemplate(templateKey);
 		const clone = cache.element.content.cloneNode(true);
 		const parts = this.prepareParts(clone, cache);
@@ -1428,7 +1468,7 @@ var TemplateResult = class TemplateResult {
 	}
 	renderInto(container) {
 		const target = container;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 		const existingKey = target.__templateKey;
 		if (existingKey && existingKey !== templateKey) {
 			if (target.__parts) disposeParts(target.__parts);
@@ -1457,13 +1497,14 @@ var TemplateResult = class TemplateResult {
 		}
 	}
 	getTemplate(key) {
-		const byStrings = templateCacheByStrings.get(this.strings);
+		const cacheByStrings = this.isSvg ? svgTemplateCacheByStrings : templateCacheByStrings;
+		const byStrings = cacheByStrings.get(this.strings);
 		if (byStrings) return byStrings;
 		let cached$1 = templateCache.get(key);
 		if (cached$1) {
 			templateCache.delete(key);
 			templateCache.set(key, cached$1);
-			templateCacheByStrings.set(this.strings, cached$1);
+			cacheByStrings.set(this.strings, cached$1);
 			return cached$1;
 		}
 		const parts = [];
@@ -1525,7 +1566,11 @@ var TemplateResult = class TemplateResult {
 		}
 		const hasUnsupportedBinding = warnUnsupportedBindingPositions(html$1);
 		const element = document.createElement("template");
-		element.innerHTML = html$1;
+		element.innerHTML = this.isSvg ? `<svg>${html$1}</svg>` : html$1;
+		if (this.isSvg) {
+			const wrapper = element.content.firstChild;
+			wrapper.replaceWith(...wrapper.childNodes);
+		}
 		const partPaths = [];
 		let nodePartCursor = 0;
 		const nodeParts = [];
@@ -1639,7 +1684,7 @@ var TemplateResult = class TemplateResult {
 			parts,
 			partPaths
 		};
-		templateCacheByStrings.set(this.strings, cached$1);
+		cacheByStrings.set(this.strings, cached$1);
 		if (templateCache.size >= 500) {
 			const oldestKey = templateCache.keys().next().value;
 			if (oldestKey) templateCache.delete(oldestKey);
@@ -1888,7 +1933,7 @@ var TemplateResult = class TemplateResult {
 	renderNestedTemplate(part, template) {
 		this.ensureMarkers(part);
 		if (part.nestedContainer) {
-			if (part.nestedContainer.__templateKey === getTemplateKey(template.strings)) {
+			if (part.nestedContainer.__templateKey === template.templateKey) {
 				template.renderInto(part.nestedContainer);
 				return;
 			}
@@ -2064,109 +2109,117 @@ var TemplateResult = class TemplateResult {
 	commit(parts) {
 		for (const part of parts) {
 			const value = this.values[part.index];
-			const isCompositeAttribute = part.type === "attribute" && part.attributeIndices && part.attributeStrings;
-			if (!isCompositeAttribute && !isDirective(value) && part.type !== "action" && part.previousValue === value) continue;
-			switch (part.type) {
-				case "node":
-					if (part.node) {
-						const wasDirective = isDirective(part.previousValue);
-						const nowDirective = isDirective(value);
-						if (wasDirective && !nowDirective && part.directiveState) this.clearDirectiveDOM(part);
-						if (!wasDirective && nowDirective) this.clearRenderedNodes(part);
-						if (nowDirective) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) this.clearDirectiveDOM(part);
-							part.directiveState = value.render(part.node, part.directiveState);
-							part.directiveType = value.type;
-						} else if (value instanceof TemplateResult) this.renderNestedTemplate(part, value);
-						else if (value instanceof Node) this.renderNode(part, value);
-						else if (Array.isArray(value)) this.renderArray(part, value);
-						else {
-							this.clearRenderedNodes(part);
-							part.node.textContent = String(value ?? "");
-						}
-					}
-					break;
-				case "attribute":
-					if (part.node && part.name) {
-						const element = part.node;
-						if (isCompositeAttribute) {
-							this.commitCompositeAttribute(part, element);
-							continue;
-						}
-						if (!isDirective(value) && part.directiveState !== void 0) {
-							disposeDirectiveState(part.directiveState);
-							part.directiveState = void 0;
-							part.directiveType = void 0;
-						}
-						if (isDirective(value)) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) {
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = void 0;
-							}
-							part.directiveState = value.render(element, part.directiveState, part.name);
-							part.directiveType = value.type;
-						} else if (typeof value === "boolean" && part.name.startsWith("aria-")) element.setAttribute(part.name, String(value));
-						else if (value === null || value === void 0 || value === false) element.removeAttribute(part.name);
-						else if (value === true) element.setAttribute(part.name, "");
-						else {
-							const text = String(value);
-							element.setAttribute(part.name, text);
-							warnScriptableAttribute(element, part.name, text);
-						}
-					}
-					break;
-				case "boolean-attribute":
-					if (part.node && part.name) {
-						const element = part.node;
-						if (value) element.setAttribute(part.name, "");
-						else element.removeAttribute(part.name);
-					}
-					break;
-				case "property":
-					if (part.node && part.name) {
-						if (!isDirective(value) && part.directiveState !== void 0) {
-							disposeDirectiveState(part.directiveState);
-							part.directiveState = void 0;
-							part.directiveType = void 0;
-						}
-						if (isDirective(value)) {
-							if (part.directiveState !== void 0 && part.directiveType !== value.type) {
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = void 0;
-							}
-							part.directiveState = value.render(part.node, part.directiveState, part.name);
-							part.directiveType = value.type;
-						} else {
-							if (part.name === "innerHTML" || part.name === "outerHTML") warnUnsafePropertyBinding(part.name);
-							part.node[part.name] = value;
-						}
-					}
-					break;
-				case "event":
-					if (part.node && part.name) this.commitEventPart(part, value);
-					break;
-				case "action":
-					if (part.node && part.name) {
-						const element = part.node;
-						const directiveValue = part.index >= 0 ? value : part.staticValue;
-						if (part.index >= 0 && part.previousValue === directiveValue) continue;
-						if (part.index < 0 && part.actionCleanup !== void 0) continue;
-						if (part.actionCleanup) {
-							part.actionCleanup();
-							part.actionCleanup = void 0;
-						}
-						const directive$1 = getAttributeDirective(part.name);
-						if (directive$1) {
-							const cleanup = directive$1(element, directiveValue, part.name);
-							if (typeof cleanup === "function") part.actionCleanup = cleanup;
-							else part.actionCleanup = () => {};
-						} else console.warn(`Attribute directive ':${part.name}' not found in registry`);
-					}
-					break;
-				default: break;
+			if (part.previousValue === value && part.type !== "action" && !part.attributeStrings && !isDirective(value)) continue;
+			try {
+				this.commitPart(part, value);
+			} catch (error) {
+				if (part.directiveState === void 0 && !part.attributeStrings) part.previousValue = UNCOMMITTED;
+				throw error;
 			}
-			part.previousValue = value;
 		}
+	}
+	commitPart(part, value) {
+		const isCompositeAttribute = part.type === "attribute" && part.attributeIndices && part.attributeStrings;
+		switch (part.type) {
+			case "node":
+				if (part.node) {
+					const wasDirective = isDirective(part.previousValue);
+					const nowDirective = isDirective(value);
+					if (wasDirective && !nowDirective && part.directiveState) this.clearDirectiveDOM(part);
+					if (!wasDirective && nowDirective) this.clearRenderedNodes(part);
+					if (nowDirective) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) this.clearDirectiveDOM(part);
+						part.directiveState = value.render(part.node, part.directiveState);
+						part.directiveType = value.type;
+					} else if (value instanceof TemplateResult) this.renderNestedTemplate(part, value);
+					else if (value instanceof Node) this.renderNode(part, value);
+					else if (Array.isArray(value)) this.renderArray(part, value);
+					else {
+						this.clearRenderedNodes(part);
+						part.node.textContent = String(value ?? "");
+					}
+				}
+				break;
+			case "attribute":
+				if (part.node && part.name) {
+					const element = part.node;
+					if (isCompositeAttribute) {
+						this.commitCompositeAttribute(part, element);
+						return;
+					}
+					if (!isDirective(value) && part.directiveState !== void 0) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = void 0;
+						part.directiveType = void 0;
+					}
+					if (isDirective(value)) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) {
+							disposeDirectiveState(part.directiveState);
+							part.directiveState = void 0;
+						}
+						part.directiveState = value.render(element, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else if (typeof value === "boolean" && part.name.startsWith("aria-")) element.setAttribute(part.name, String(value));
+					else if (value === null || value === void 0 || value === false) element.removeAttribute(part.name);
+					else if (value === true) element.setAttribute(part.name, "");
+					else {
+						const text = String(value);
+						element.setAttribute(part.name, text);
+						warnScriptableAttribute(element, part.name, text);
+					}
+				}
+				break;
+			case "boolean-attribute":
+				if (part.node && part.name) {
+					const element = part.node;
+					if (value) element.setAttribute(part.name, "");
+					else element.removeAttribute(part.name);
+				}
+				break;
+			case "property":
+				if (part.node && part.name) {
+					if (!isDirective(value) && part.directiveState !== void 0) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = void 0;
+						part.directiveType = void 0;
+					}
+					if (isDirective(value)) {
+						if (part.directiveState !== void 0 && part.directiveType !== value.type) {
+							disposeDirectiveState(part.directiveState);
+							part.directiveState = void 0;
+						}
+						part.directiveState = value.render(part.node, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else {
+						if (part.name === "innerHTML" || part.name === "outerHTML") warnUnsafePropertyBinding(part.name);
+						part.node[part.name] = value;
+					}
+				}
+				break;
+			case "event":
+				if (part.node && part.name) this.commitEventPart(part, value);
+				break;
+			case "action":
+				if (part.node && part.name) {
+					const element = part.node;
+					const directiveValue = part.index >= 0 ? value : part.staticValue;
+					if (part.index >= 0 && part.previousValue === directiveValue) return;
+					if (part.index < 0 && part.actionCleanup !== void 0) return;
+					if (part.actionCleanup) {
+						part.actionCleanup();
+						part.actionCleanup = void 0;
+					}
+					const directive$1 = getAttributeDirective(part.name);
+					if (directive$1) {
+						const cleanup = directive$1(element, directiveValue, part.name);
+						if (typeof cleanup === "function") part.actionCleanup = cleanup;
+						else part.actionCleanup = () => {};
+					} else console.warn(`Attribute directive ':${part.name}' not found in registry`);
+				}
+				break;
+			default: break;
+		}
+		part.previousValue = value;
 	}
 };
 var CssResult = class extends TemplateResult {
@@ -2308,6 +2361,11 @@ function flushBatch() {
 		effects: pendingEffects.size
 	}));
 	const errors = [];
+	let circular = null;
+	const writerEffect = getActiveEffect();
+	const writerComponent = getActiveComponent();
+	setActiveEffect(null);
+	setActiveComponent(null);
 	try {
 		while (pendingNotifications.size > 0 || pendingEffects.size > 0) {
 			if (pendingNotifications.size > 0) {
@@ -2325,9 +2383,8 @@ function flushBatch() {
 				for (const effect$1 of effects) {
 					const runs = (flushRuns.get(effect$1) ?? 0) + 1;
 					if (runs > MAX_FLUSH_RUNS) {
-						pendingNotifications.clear();
-						pendingEffects.clear();
-						throw errors.length > 0 ? new AggregateError([circularError(), ...errors], "Circular dependency detected in effect") : circularError();
+						circular ??= circularError();
+						continue;
 					}
 					flushRuns.set(effect$1, runs);
 					try {
@@ -2341,8 +2398,11 @@ function flushBatch() {
 	} finally {
 		flushing = false;
 		flushRuns.clear();
+		setActiveEffect(writerEffect);
+		setActiveComponent(writerComponent);
 		emitDevtools("flush:end");
 	}
+	if (circular !== null) throw errors.length > 0 ? new AggregateError([circular, ...errors], "Circular dependency detected in effect") : circular;
 	rethrow(errors);
 }
 function batch(fn) {
@@ -2416,6 +2476,7 @@ var SignalEffect = class {
 			} while (this._needsRerun && !this._destroyed);
 		} finally {
 			this._isRunning = false;
+			if (this._destroyed) this.clearDependencies();
 		}
 	}
 	addDependency(producer) {
@@ -2631,6 +2692,7 @@ function effect(fn, options = {}) {
 		runCleanup();
 		const result = fn();
 		cleanup = typeof result === "function" ? result : null;
+		if (destroyed) runCleanup();
 	}, options.name !== void 0 ? { name: options.name } : void 0);
 	const ref = {
 		run: () => {
@@ -2716,6 +2778,9 @@ var AbstractControl = class {
 			disabled: this.disabled(),
 			enabled: !this.disabled()
 		}));
+	}
+	applyPatch(value, options) {
+		this.setValue(value, options);
 	}
 	get destroyed() {
 		return this._destroyed;
@@ -2829,7 +2894,7 @@ var AbstractControl = class {
 			return;
 		}
 		if (this._asyncValidators.length > 0) {
-			if (this.errors() !== null) this.errors.set(null);
+			if (untracked(() => this.errors()) !== null) this.errors.set(null);
 			this._pending.set(true);
 			try {
 				const results = await Promise.all(this._asyncValidators.map(async (v) => ({
@@ -2898,12 +2963,14 @@ var AbstractControl = class {
 	}
 };
 var MAX_RENDERS_PER_TASK = 25;
+var nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+var nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
 var renderTaskEpoch = 0;
 var renderTaskEpochArmed = false;
 function currentRenderTaskEpoch() {
 	if (!renderTaskEpochArmed) {
 		renderTaskEpochArmed = true;
-		setTimeout(() => {
+		nativeSetTimeout(() => {
 			renderTaskEpochArmed = false;
 			renderTaskEpoch++;
 		}, 0);
@@ -2978,7 +3045,11 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		try {
 			untracked(() => {
 				this.observe();
-				if (this._component.onInit) this._component.onInit();
+				if (this._component.onInit) try {
+					this._component.onInit();
+				} catch (error) {
+					this.handleError(error, "onInit");
+				}
 			});
 		} finally {
 			setActiveComponent(prevActive);
@@ -3021,16 +3092,38 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			selector: this._meta.selector
 		}));
 		this.subscribeReactiveSources();
-		this.render();
+		let renderFailure = null;
+		try {
+			this.render();
+		} catch (error) {
+			renderFailure = { error };
+		}
+		try {
+			this.runConnectHooks();
+		} catch (error) {
+			if (!renderFailure) throw error;
+			console.error(`[Melodic] <${this._meta.selector}> connect hook failed after its render had failed:`, error);
+		}
+		if (renderFailure) throw renderFailure.error;
+	}
+	runConnectHooks() {
 		const prev = getActiveComponent();
 		setActiveComponent(this);
 		try {
 			untracked(() => {
 				if (!this._created) {
 					this._created = true;
-					this._component.onCreate?.();
+					try {
+						this._component.onCreate?.();
+					} catch (error) {
+						this.handleError(error, "onCreate");
+					}
 				}
-				this._component.onConnect?.();
+				try {
+					this._component.onConnect?.();
+				} catch (error) {
+					this.handleError(error, "onConnect");
+				}
 			});
 		} finally {
 			setActiveComponent(prev);
@@ -3047,6 +3140,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		}
 		try {
 			untracked(() => this._component.onDisconnect?.());
+		} catch (error) {
+			this.handleError(error, "onDisconnect");
 		} finally {
 			if (!this._teardownScheduled && !this._destroyed) {
 				this._teardownScheduled = true;
@@ -3061,12 +3156,48 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		const prop = attributeToProperty(attribute);
 		const component = this._component;
 		const current = component[prop];
+		if (isSignal(current) || current instanceof AbstractControl) {
+			this.writeAttributeToSource(prop, newVal, current);
+			this.runAttributeHook(attribute, oldVal, newVal);
+			return;
+		}
 		const value = this.coerceAttributeValue(prop, newVal, current);
 		if (!Object.is(current, value)) {
 			component[prop] = value;
 			this.scheduleRender();
 		}
-		if (this._component.onAttributeChange !== void 0) untracked(() => this._component.onAttributeChange(attribute, oldVal, newVal));
+		this.runAttributeHook(attribute, oldVal, newVal);
+	}
+	runAttributeHook(attribute, oldVal, newVal) {
+		if (this._component.onAttributeChange !== void 0) try {
+			untracked(() => this._component.onAttributeChange(attribute, oldVal, newVal));
+		} catch (error) {
+			this.handleError(error, "onAttributeChange");
+		}
+	}
+	runPropertyHook(prop, oldVal, newVal) {
+		if (this._component.onPropertyChange !== void 0) try {
+			untracked(() => this._component.onPropertyChange(prop, oldVal, newVal));
+		} catch (error) {
+			this.handleError(error, "onPropertyChange");
+		}
+	}
+	writeAttributeToSource(prop, raw, source) {
+		let current;
+		if (isSignal(source)) {
+			try {
+				current = untracked(() => source());
+			} catch {
+				current = void 0;
+			}
+			if (typeof current === "number") this._numberProperties.add(prop);
+			else if (typeof current === "boolean") this._booleanProperties.add(prop);
+		}
+		this.writeFromHost(prop, this.coerceAttributeValue(prop, raw, current));
+	}
+	handleError(error, phase) {
+		const component = this._component;
+		if (typeof component.onError !== "function" || untracked(() => component.onError(error, phase)) !== true) throw error;
 	}
 	coerceAttributeValue(prop, raw, current) {
 		if (this._stringProperties.has(prop)) return raw;
@@ -3089,7 +3220,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			getHook()?.components.delete(this._devtoolsId);
 		}
 		if (this._renderBurstReset !== null) {
-			clearTimeout(this._renderBurstReset);
+			nativeClearTimeout(this._renderBurstReset);
 			this._renderBurstReset = null;
 		}
 		this._renderCatchingUp = false;
@@ -3106,6 +3237,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				this._onDestroyRan = true;
 				untracked(() => this._component.onDestroy());
 			}
+		} catch (error) {
+			this.handleError(error, "onDestroy");
 		} finally {
 			if (this._disposables.size > 0) this._ownedResourcesDestroyed = true;
 			for (const d of this._disposables) try {
@@ -3202,16 +3335,27 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		this._rendering = true;
 		this._selectEpoch++;
 		try {
-			if (this._meta.template) {
-				render(this._meta.template(this._component, this._meta.template.length > 1 ? this.getAttributeValues() : void 0), this._root);
-				if (this._style && this._style.parentNode !== this._root) this._root.appendChild(this._style);
+			if (this._meta.template && !this.renderContent(this._meta.template)) return;
+			if (this._component.onRender !== void 0) try {
+				untracked(() => this._component.onRender());
+			} catch (error) {
+				this.handleError(error, "onRender");
 			}
-			if (this._component.onRender !== void 0) untracked(() => this._component.onRender());
 		} finally {
 			this._rendering = false;
 			setActiveComponent(prev);
 			this.sweepRenderScopedSelects();
 		}
+	}
+	renderContent(template) {
+		try {
+			render(template(this._component, template.length > 1 ? this.getAttributeValues() : void 0), this._root);
+		} catch (error) {
+			this.handleError(error, "render");
+			return false;
+		}
+		if (this._style && this._style.parentNode !== this._root) this._root.appendChild(this._style);
+		return true;
 	}
 	enteredRenderLoop() {
 		const epoch = currentRenderTaskEpoch();
@@ -3224,7 +3368,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			this._renderLoopReported = true;
 			console.error(`[Melodic] <${this._meta.selector}> rendered ${MAX_RENDERS_PER_TASK} times without yielding and was stopped. A render loop is usually a property or signal written from onRender (or from the template itself), which schedules the render that writes it again.`);
 		}
-		if (this._renderBurstReset === null && !this._renderCatchingUp) this._renderBurstReset = setTimeout(() => {
+		if (this._renderBurstReset === null && !this._renderCatchingUp) this._renderBurstReset = nativeSetTimeout(() => {
 			this._renderBurstReset = null;
 			if (!this._dirty || !this.isConnected || this._destroyed) {
 				this._renderLoopReported = false;
@@ -3232,7 +3376,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			}
 			this._renderCatchingUp = true;
 			this.scheduleRender();
-			this._renderBurstReset = setTimeout(() => {
+			this._renderBurstReset = nativeSetTimeout(() => {
 				this._renderBurstReset = null;
 				this._renderCatchingUp = false;
 				this._renderLoopReported = false;
@@ -3296,6 +3440,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			dataProps.push([prop, descriptor]);
 		}
 		for (const prop of sourceProps) this.observeReactiveSource(prop);
+		const boundAccessors = [];
 		for (const [prop, descriptor] of dataProps) {
 			const wrapperValue = Object.getOwnPropertyDescriptor(this, prop)?.value;
 			let value = wrapperValue === void 0 ? this._component[prop] : wrapperValue;
@@ -3304,7 +3449,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			let componentGetter = () => value;
 			let componentSetter = (newVal) => {
 				if (!Object.is(value, newVal)) {
-					untracked(() => this._component.onPropertyChange?.(prop, value, newVal));
+					this.runPropertyHook(prop, value, newVal);
 					value = newVal;
 					this.scheduleRender();
 				}
@@ -3316,10 +3461,21 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			if (descriptor?.set) {
 				const originalSetter = descriptor.set;
 				const baseSetter = componentSetter;
+				const currentGetter = componentGetter;
 				componentSetter = (newVal) => {
+					if (!Object.is(value, newVal)) {
+						originalSetter.call(this._component, newVal);
+						baseSetter(newVal);
+						return;
+					}
+					const before = untracked(currentGetter);
 					originalSetter.call(this._component, newVal);
-					baseSetter(newVal);
+					if (!Object.is(before, newVal) && !Object.is(before, untracked(currentGetter))) {
+						this.runPropertyHook(prop, before, newVal);
+						this.scheduleRender();
+					}
 				};
+				if (wrapperValue !== void 0) boundAccessors.push([(bound) => originalSetter.call(this._component, bound), wrapperValue]);
 			}
 			Object.defineProperty(this._component, prop, {
 				get: componentGetter,
@@ -3327,7 +3483,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				enumerable: true,
 				configurable: true
 			});
-			if (isNativeElementProperty(prop)) devWarn(`native-prop:${this._meta.selector}:${prop}`, `<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. The native behaviour is kept on the element; the component's field is still reactive internally, but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`);
+			if (isNativeElementProperty(prop)) this.warnNativeProperty(prop);
 			else Object.defineProperty(this, prop, {
 				get: componentGetter,
 				set: componentSetter,
@@ -3335,6 +3491,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				configurable: true
 			});
 		}
+		for (const [deliver, value] of boundAccessors) deliver(value);
 		for (const prop of getterOnly) {
 			if (Object.prototype.hasOwnProperty.call(this, prop)) continue;
 			Object.defineProperty(this, prop, {
@@ -3344,13 +3501,18 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 				configurable: true
 			});
 		}
-		for (const prop of functionFields) this.exposePassthrough(prop);
-		for (const prop of sourceProps) this.exposePassthrough(prop);
+		for (const prop of [...functionFields, ...sourceProps]) {
+			if (isNativeElementProperty(prop)) this.warnNativeProperty(prop);
+			this.exposePassthrough(prop);
+		}
 		for (const attribute of attributeNames(this._meta.attributes)) {
 			const prop = attributeToProperty(attribute);
 			if (!seen.has(prop) || typeof this._component[prop] !== "function" || Object.prototype.hasOwnProperty.call(this._component, prop)) this.exposePassthrough(prop);
 		}
 		this.warnAboutUnknownHostProperties();
+	}
+	warnNativeProperty(prop) {
+		devWarn(`native-prop:${this._meta.selector}:${prop}`, `<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. The native behaviour is kept on the element; the component's field still works internally, but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`);
 	}
 	exposePassthrough(prop) {
 		if (prop in ComponentBase.prototype) return;
@@ -3450,7 +3612,7 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 			get: () => current,
 			set: (newVal) => {
 				if (Object.is(current, newVal)) return;
-				untracked(() => this._component.onPropertyChange?.(prop, current, newVal));
+				this.runPropertyHook(prop, current, newVal);
 				current = newVal;
 				for (const unsubscribe of entry.unsubscribers) unsubscribe();
 				entry.unsubscribers = [];
@@ -3581,13 +3743,18 @@ var UNSAFE_MERGE_KEYS = new Set([
 	"constructor",
 	"prototype"
 ]);
+function isPlainObject(value) {
+	if (value === null || typeof value !== "object") return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === null || prototype === Object.prototype;
+}
 function deepMerge(target, source) {
 	const result = { ...target };
 	for (const key of Object.keys(source)) {
 		if (UNSAFE_MERGE_KEYS.has(key)) continue;
 		const targetVal = result[key];
 		const sourceVal = source[key];
-		if (sourceVal !== null && typeof sourceVal === "object" && !Array.isArray(sourceVal) && targetVal !== null && typeof targetVal === "object" && !Array.isArray(targetVal)) result[key] = deepMerge(targetVal, sourceVal);
+		if (isPlainObject(sourceVal) && isPlainObject(targetVal)) result[key] = deepMerge(targetVal, sourceVal);
 		else result[key] = sourceVal;
 	}
 	return result;
@@ -3608,6 +3775,7 @@ var FormControl = class extends AbstractControl {
 	constructor(initialValue, options = {}) {
 		super(initialValue, options);
 		this.initialValue = initialValue;
+		this.valueAs = options.valueAs;
 		this.initializeAggregates();
 		this.runValidation();
 	}
@@ -3688,10 +3856,13 @@ var FormGroup = class FormGroup extends AbstractControl {
 	getRawValue() {
 		return FormGroup.computeValue(this.controls(), true);
 	}
+	applyPatch(value, options) {
+		if (value !== null && value !== void 0) this.patchValue(value, options);
+	}
 	patchValue(value, options) {
 		batch(() => {
 			const controls = this.controls();
-			for (const key of Object.keys(value)) if (value[key] !== void 0) controls[key]?.setValue(value[key], options);
+			for (const key of Object.keys(value)) if (value[key] !== void 0) controls[key]?.applyPatch(value[key], options);
 			if (options?.markAsPristine) this._dirty.set(false);
 		});
 	}
@@ -3702,6 +3873,8 @@ var FormGroup = class FormGroup extends AbstractControl {
 				const resetValue = value?.[key];
 				controls[key].reset(resetValue);
 			}
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 	markAllAsTouched() {
@@ -3815,17 +3988,17 @@ var FormArray = class extends AbstractControl {
 	at(index) {
 		return this.controls()[index];
 	}
-	push(control) {
-		control.parent = this;
-		this.controls.update((current) => [...current, control]);
+	push(...added) {
+		this.insert(this.controls().length, ...added);
 	}
-	insert(index, control) {
-		control.parent = this;
-		this.controls.update((current) => {
-			const next = [...current];
-			next.splice(index, 0, control);
-			return next;
-		});
+	insert(index, ...added) {
+		if (added.length === 0) return;
+		for (const control of added) control.parent = this;
+		this.controls.update((current) => [
+			...current.slice(0, index),
+			...added,
+			...current.slice(index)
+		]);
 	}
 	removeAt(index) {
 		const control = this.controls()[index];
@@ -3853,11 +4026,14 @@ var FormArray = class extends AbstractControl {
 	getRawValue() {
 		return this.controls().map((c) => c.getRawValue());
 	}
+	applyPatch(value, options) {
+		if (value !== null && value !== void 0) this.patchValue(value, options);
+	}
 	patchValue(value, options) {
 		batch(() => {
 			const controls = this.controls();
 			value.forEach((v, i) => {
-				if (v !== void 0) controls[i]?.setValue(v, options);
+				if (v !== void 0) controls[i]?.applyPatch(v, options);
 			});
 			if (options?.markAsPristine) this._dirty.set(false);
 		});
@@ -3867,6 +4043,8 @@ var FormArray = class extends AbstractControl {
 			this.controls().forEach((control, i) => {
 				control.reset(value?.[i]);
 			});
+			this._dirty.set(false);
+			this._touched.set(false);
 		});
 	}
 	markAllAsTouched() {
@@ -3959,6 +4137,9 @@ function isEmpty(value) {
 const Validators = {
 	required(value) {
 		return isEmpty(value) ? { required: { code: "required" } } : null;
+	},
+	requiredTrue(value) {
+		return value === true ? null : { required: { code: "required" } };
 	},
 	minLength(min) {
 		return (value) => {
@@ -4145,6 +4326,23 @@ function registerNativeAdapters() {
 	registerAdapter((el) => el.tagName === "INPUT" && el.type === "checkbox", checkboxAdapter);
 }
 registerNativeAdapters();
+function observeSelectOptions(element, resync) {
+	if (element.tagName !== "SELECT" || element.multiple) return () => void 0;
+	const observer = new MutationObserver(resync);
+	observer.observe(element, {
+		childList: true,
+		subtree: true,
+		characterData: true,
+		attributes: true,
+		attributeFilter: ["value"]
+	});
+	return () => observer.disconnect();
+}
+function toNumberOrNull(value) {
+	if (value === null || value === void 0 || typeof value === "string" && value.trim() === "") return null;
+	const parsed = Number(value);
+	return Number.isNaN(parsed) ? null : parsed;
+}
 function formControlDirective(element, value, _) {
 	if (!(value instanceof AbstractControl)) {
 		console.warn("formControl directive: value must be an AbstractControl");
@@ -4157,8 +4355,12 @@ function formControlDirective(element, value, _) {
 		return;
 	}
 	const cleanupFns = [];
+	const asNumber = control instanceof FormControl && control.valueAs === "number";
+	let writing = null;
+	let hasPendingInput = false;
 	const syncElementValue = (val) => {
 		if (control.destroyed) return;
+		if (writing && Object.is(writing.value, val)) return;
 		adapter.setValue(element, val);
 	};
 	const syncDisabled = (disabled) => {
@@ -4187,15 +4389,23 @@ function formControlDirective(element, value, _) {
 	};
 	const writeToModel = (onlyIfChanged = false) => {
 		if (control.destroyed) return;
-		const next = adapter.getValue(element);
+		hasPendingInput = false;
+		const raw = adapter.getValue(element);
+		const next = asNumber ? toNumberOrNull(raw) : raw;
 		if (onlyIfChanged && Object.is(next, control.value())) return;
-		control.setValue(next);
+		writing = asNumber ? { value: next } : null;
+		try {
+			control.setValue(next);
+		} finally {
+			writing = null;
+		}
 		control.markAsDirty();
 	};
 	const handleInput = (event) => {
 		const target = event.target;
 		if (target !== element && !element.contains(target)) return;
 		if (control.updateOn === "change") writeToModel();
+		else hasPendingInput = true;
 	};
 	const handleBlur = () => {
 		if (control.updateOn === "blur") writeToModel(true);
@@ -4216,6 +4426,9 @@ function formControlDirective(element, value, _) {
 	cleanupFns.push(control.disabled.subscribe((d) => syncDisabled(d)));
 	cleanupFns.push(control.state.subscribe(() => syncClasses()));
 	cleanupFns.push(control.state.subscribe(() => syncError()));
+	cleanupFns.push(observeSelectOptions(element, () => {
+		if (!hasPendingInput && !control.destroyed) syncElementValue(control.value());
+	}));
 	element.addEventListener(adapter.inputEvent, handleInput);
 	element.addEventListener(adapter.blurEvent, handleBlur);
 	let form = null;
@@ -4268,8 +4481,10 @@ function modelDirective(element, value, name) {
 	};
 	pushToElement(model());
 	const unsubscribe = model.subscribe(pushToElement);
+	const stopObserving = observeSelectOptions(element, () => pushToElement(untracked(() => model())));
 	element.addEventListener(adapter.inputEvent, handleInput);
 	return () => {
+		stopObserving();
 		unsubscribe();
 		element.removeEventListener(adapter.inputEvent, handleInput);
 	};
@@ -4300,7 +4515,6 @@ var RouteMatcher = class {
 	constructor(route, rules) {
 		this._reEscape = /[-[\]{}()+?.,\\^$|#\s*]/g;
 		this._reToken = /(\*\*)|:(\w+)|\*(\w+)|(\*)/g;
-		this._reParam = /([:*])(\w+)/g;
 		this._names = [];
 		this._isWildcard = false;
 		this._route = route;
@@ -4317,7 +4531,7 @@ var RouteMatcher = class {
 		let anonCount = 0;
 		let match;
 		while ((match = this._reToken.exec(route)) !== null) {
-			pattern += route.slice(lastIndex, match.index).replace(this._reEscape, "\\$&");
+			pattern += this.escapeLiteral(route.slice(lastIndex, match.index));
 			if (match[1] || match[4]) {
 				this._names.push(`_wildcard${anonCount++}`);
 				pattern += "(.*)";
@@ -4330,8 +4544,21 @@ var RouteMatcher = class {
 			}
 			lastIndex = this._reToken.lastIndex;
 		}
-		pattern += route.slice(lastIndex).replace(this._reEscape, "\\$&");
+		pattern += this.escapeLiteral(route.slice(lastIndex));
 		return pattern;
+	}
+	escapeLiteral(literal) {
+		return this.canonicalize(literal).replace(this._reEscape, "\\$&");
+	}
+	canonicalize(path) {
+		if (/^[\w\-.~/]*$/.test(path)) return path;
+		return path.split("/").map((segment) => {
+			try {
+				return encodeURIComponent(decodeURIComponent(segment));
+			} catch {
+				return segment;
+			}
+		}).join("/");
 	}
 	decode(value) {
 		try {
@@ -4345,7 +4572,7 @@ var RouteMatcher = class {
 		let param;
 		let value;
 		const params = {};
-		const matches = url.match(this._routeRegex);
+		const matches = this.canonicalize(url).match(this._routeRegex);
 		if (!matches) return null;
 		while (i < this._names.length) {
 			param = this._names[i++];
@@ -4361,7 +4588,7 @@ var RouteMatcher = class {
 			matchedPath: "",
 			remainingPath: url
 		};
-		const matches = url.match(this._prefixRegex);
+		const matches = this.canonicalize(url).match(this._prefixRegex);
 		if (!matches) return null;
 		const params = {};
 		for (let i = 0; i < this._names.length; i++) {
@@ -4378,13 +4605,12 @@ var RouteMatcher = class {
 		};
 	}
 	stringify(params) {
-		let re;
-		let result = this._route;
-		for (const param in params) {
-			re = /* @__PURE__ */ new RegExp("[:*]" + param + "\\b");
-			result = result.replace(re, (token) => token.charAt(0) === "*" ? params[param].split("/").map(encodeURIComponent).join("/") : encodeURIComponent(params[param]));
-		}
-		return result.replace(this._reParam, "").replace(/\*+/g, "");
+		return this._route.replace(this._reToken, (_token, _catchAll, name, splat) => {
+			const key = name ?? splat;
+			if (key === void 0 || !(key in params)) return "";
+			const value = String(params[key]);
+			return splat !== void 0 ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value);
+		});
 	}
 	calculateMatchedPath(url) {
 		if (this._isWildcard) return url;
@@ -4569,7 +4795,7 @@ function matchRouteLevel(routes, remainingPath, basePath, accumulatedMatches, ac
 		if (route.children || route.loadChildren) {
 			const prefixResult = matcher.parsePrefix(remainingPath);
 			if (prefixResult && prefixResult.params !== null) {
-				const fullPath = basePath ? `${basePath}/${prefixResult.matchedPath}` : prefixResult.matchedPath;
+				const fullPath = [basePath, prefixResult.matchedPath].filter(Boolean).join("/");
 				const match = {
 					route,
 					params: prefixResult.params,
@@ -4714,7 +4940,12 @@ function toRootRelative(path) {
 	} catch {
 		return null;
 	}
-	return path.startsWith("/") ? path : `/${path}`;
+	const rooted = path.startsWith("/") ? path : `/${path}`;
+	try {
+		const url = new URL(rooted, window.location.href);
+		if (url.protocol !== window.location.protocol || url.host !== window.location.host) return null;
+	} catch {}
+	return rooted;
 }
 function __decorateMetadata(k, v) {
 	if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
@@ -4750,7 +4981,12 @@ var RouterService = class RouterService$1 {
 		this._navigationId = 0;
 		this._pendingTarget = null;
 		this._historyIndex = 0;
-		this._ignorePopStates = 0;
+		this._committedIndex = 0;
+		this._correctingTo = null;
+		this._uncommittedPopState = null;
+		this._currentHash = window.location.hash;
+		this._commitFailed = false;
+		this._navigationAbort = null;
 		this._scrollPositions = /* @__PURE__ */ new Map();
 		this._scrollRestoration = true;
 		this._previousScrollRestoration = null;
@@ -4762,6 +4998,7 @@ var RouterService = class RouterService$1 {
 		this._resolvedData = signal({});
 		this._events = signal(null);
 		this._historyIndex = this.readHistoryIndex(history.state) ?? 0;
+		this._committedIndex = this._historyIndex;
 		this.ensureHistoryStamp();
 		this.enableScrollRestoration(true);
 		this._navigationListener = (event) => {
@@ -4841,13 +5078,17 @@ var RouterService = class RouterService$1 {
 		return matchRouteTree(this._routes, this.normalizePath(path));
 	}
 	emit(type, id, url, trigger, extra = {}) {
-		this._events.set({
-			type,
-			id,
-			url,
-			trigger,
-			...extra
-		});
+		try {
+			this._events.set({
+				type,
+				id,
+				url,
+				trigger,
+				...extra
+			});
+		} catch (error) {
+			console.error(`[Melodic] A subscriber to router.events threw on '${type}':`, error);
+		}
 		emitDevtools(`nav:${type}`, () => ({
 			id,
 			url,
@@ -4917,10 +5158,28 @@ var RouterService = class RouterService$1 {
 		this._currentMatches = result.matches;
 		this._contextService.setMatchResult(result);
 	}
-	commit(result) {
+	commit(result, failed = false) {
+		this.settlePosition(failed);
 		this.setCurrentMatches(result);
 		this.publishRouteState(result);
 		this._committedRoute.set(result);
+	}
+	settlePosition(failed) {
+		this._committedIndex = this._historyIndex;
+		this._currentHash = window.location.hash;
+		this._uncommittedPopState = null;
+		this._commitFailed = failed;
+	}
+	claimNavigation(isRedirect = false) {
+		if (!isRedirect) this._navigationAbort?.abort(new DOMException("Navigation superseded", "AbortError"));
+		this._navigationAbort = new AbortController();
+		return {
+			navId: ++this._navigationId,
+			signal: this._navigationAbort.signal
+		};
+	}
+	releaseNavigation(navId) {
+		if (this._navigationId === navId) this._navigationAbort = null;
 	}
 	publishRouteState(result) {
 		this._params.set({ ...result.params });
@@ -4928,7 +5187,14 @@ var RouterService = class RouterService$1 {
 		this._resolvedData.set(this._contextService.getMergedResolvedData());
 	}
 	async initialNavigation() {
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation();
+		try {
+			return await this.runInitialNavigation(navId, signal$1);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
+	async runInitialNavigation(navId, signal$1) {
 		this._pendingTarget = null;
 		const currentUrl = `${window.location.pathname}${window.location.search}`;
 		this.emit("start", navId, currentUrl, "initial");
@@ -4968,7 +5234,7 @@ var RouterService = class RouterService$1 {
 				matches: [],
 				params: {},
 				isExactMatch: false
-			});
+			}, true);
 			this.emit("error", navId, currentUrl, "initial", { error: resolved.error });
 			return {
 				success: false,
@@ -4976,7 +5242,7 @@ var RouterService = class RouterService$1 {
 			};
 		}
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, currentUrl, "initial");
 				return {
@@ -4998,7 +5264,7 @@ var RouterService = class RouterService$1 {
 					error: "Navigation blocked by guard"
 				};
 			}
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, currentUrl, "initial");
 				return {
@@ -5011,7 +5277,7 @@ var RouterService = class RouterService$1 {
 					matches: [],
 					params: {},
 					isExactMatch: false
-				});
+				}, true);
 				const error = resolverResult.error ?? "Navigation blocked by resolver";
 				this.emit("error", navId, currentUrl, "initial", { error });
 				return {
@@ -5043,11 +5309,11 @@ var RouterService = class RouterService$1 {
 				error
 			};
 		}
-		path = local;
+		path = this.resolveRelativeToCurrent(local);
 		const fullPath = appendQueryParams(path, queryParams);
 		const chain = redirect ? redirect.chain : [];
 		const skipDeactivation = skipGuards || (redirect?.skipDeactivation ?? false);
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation(redirect !== null);
 		const { pathname, search, hash } = this.parseUrl(fullPath);
 		this._pendingTarget = {
 			pathname,
@@ -5058,7 +5324,9 @@ var RouterService = class RouterService$1 {
 			const error = `Redirect limit (${MAX_REDIRECTS}) exceeded: ${[...chain, fullPath].join(" → ")}`;
 			console.error(`[Melodic] ${error}`);
 			this._pendingTarget = null;
+			this.releaseNavigation(navId);
 			this.emit("error", navId, fullPath, "imperative", { error });
+			this.restoreCommittedEntry();
 			return {
 				success: false,
 				error
@@ -5076,11 +5344,15 @@ var RouterService = class RouterService$1 {
 			scrollToTop,
 			skipResolvers
 		});
+		let committed = false;
 		try {
-			const targetUrl = `${pathname}${search}`;
-			if (onSameUrlNavigation === "ignore" && targetUrl === this._currentPath && this._committedRoute() !== null) {
+			const targetUrl = this.toLocationForm(`${pathname}${search}`);
+			const isCurrentUrl = targetUrl === this._currentPath && targetUrl === `${window.location.pathname}${window.location.search}` && this._committedRoute() !== null;
+			if (onSameUrlNavigation === "ignore" && isCurrentUrl && !this._commitFailed) {
 				if (hash) {
+					this.rememberScrollPosition();
 					this.pushOrReplace(replace, data, fullPath);
+					this._committedIndex = this._historyIndex;
 					this.scrollToHash(hash.slice(1));
 				} else if (scrollToTop) window.scrollTo(0, 0);
 				this.emit("end", navId, fullPath, "imperative", { result: this._committedRoute() ?? void 0 });
@@ -5090,7 +5362,7 @@ var RouterService = class RouterService$1 {
 				};
 			}
 			if (!skipDeactivation && this._currentMatches.length > 0) {
-				const deactivateResult = await this.runDeactivationGuards(fullPath);
+				const deactivateResult = await this.runDeactivationGuards(fullPath, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (deactivateResult !== true) {
 					if (typeof deactivateResult === "string") {
@@ -5101,6 +5373,7 @@ var RouterService = class RouterService$1 {
 						});
 					}
 					this.emit("blocked", navId, fullPath, "imperative", { error: "Navigation blocked by guard" });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error: "Navigation blocked by guard"
@@ -5123,13 +5396,14 @@ var RouterService = class RouterService$1 {
 			}
 			if (resolved.error) {
 				this.emit("error", navId, fullPath, "imperative", { error: resolved.error });
+				this.restoreCommittedEntry();
 				return {
 					success: false,
 					error: resolved.error
 				};
 			}
 			if (!skipGuards && matchResult.matches.length > 0) {
-				const guardResult = await this.runGuards(matchResult);
+				const guardResult = await this.runGuards(matchResult, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (guardResult !== true) {
 					if (typeof guardResult === "string") {
@@ -5140,6 +5414,7 @@ var RouterService = class RouterService$1 {
 						});
 					}
 					this.emit("blocked", navId, fullPath, "imperative", { error: "Navigation blocked by guard" });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error: "Navigation blocked by guard"
@@ -5147,21 +5422,34 @@ var RouterService = class RouterService$1 {
 				}
 			}
 			if (!skipResolvers && matchResult.matches.length > 0) {
-				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+				const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 				if (this._navigationId !== navId) return superseded();
 				if (!resolverResult.success) {
 					const error = resolverResult.error ?? "Navigation blocked by resolver";
 					this.emit("error", navId, fullPath, "imperative", { error });
+					this.restoreCommittedEntry();
 					return {
 						success: false,
 						error
 					};
 				}
 			}
+			const previousMatch = this._contextService.getCurrentMatchResult();
 			this.setCurrentMatches(matchResult);
 			this.rememberScrollPosition();
-			this.pushOrReplace(replace, data, fullPath);
+			try {
+				this.pushOrReplace(replace || this._commitFailed && isCurrentUrl, data, fullPath);
+			} catch (error) {
+				this.setCurrentMatches(previousMatch ?? {
+					matches: [],
+					params: {},
+					isExactMatch: false
+				});
+				throw error;
+			}
 			this._currentPath = targetUrl;
+			this.settlePosition(false);
+			committed = true;
 			this.publishRouteState(matchResult);
 			this._committedRoute.set(matchResult);
 			if (hash) this.scrollToHash(hash.slice(1));
@@ -5171,9 +5459,55 @@ var RouterService = class RouterService$1 {
 				success: true,
 				url: fullPath
 			};
+		} catch (error) {
+			console.error(`[Melodic] Navigation to '${fullPath}' failed:`, error);
+			if (committed) {
+				this.emit("end", navId, fullPath, "imperative", { result: this._committedRoute() ?? void 0 });
+				return {
+					success: true,
+					url: fullPath
+				};
+			}
+			const message = error instanceof Error ? error.message : String(error);
+			this.emit("error", navId, fullPath, "imperative", { error: message });
+			if (this._navigationId === navId) this.restoreCommittedEntry();
+			return {
+				success: false,
+				error: message
+			};
 		} finally {
+			this.releaseNavigation(navId);
 			if (this._navigationId === navId) this._pendingTarget = null;
 		}
+	}
+	resolveRelativeToCurrent(path) {
+		if (path === "") return "/";
+		if (path.startsWith("?")) return `${window.location.pathname}${path}`;
+		return path.startsWith("#") ? `${window.location.pathname}${window.location.search}${path}` : path;
+	}
+	toLocationForm(path) {
+		try {
+			const url = new URL(path, window.location.href);
+			return `${url.pathname}${url.search}`;
+		} catch {
+			return path;
+		}
+	}
+	restoreCommittedEntry() {
+		const moved = this._uncommittedPopState;
+		if (!moved) return;
+		this._uncommittedPopState = null;
+		if (moved.targetIndex === null) {
+			history.replaceState(moved.state, "", this._currentPath);
+			return;
+		}
+		const delta = this._committedIndex - moved.targetIndex;
+		if (delta === 0) {
+			history.replaceState(moved.state, "", this._currentPath);
+			return;
+		}
+		this._correctingTo = this._committedIndex;
+		history.go(delta);
 	}
 	async navigateByName(name, params = {}, options = {}) {
 		const path = buildPathFromRoute(this._routes, name, params);
@@ -5198,7 +5532,7 @@ var RouterService = class RouterService$1 {
 	go(delta) {
 		history.go(delta);
 	}
-	async runDeactivationGuards(targetPath) {
+	async runDeactivationGuards(targetPath, signal$1) {
 		for (const match of this._currentMatches) {
 			const guards = match.route.canDeactivate ?? [];
 			for (const guard of guards) {
@@ -5206,20 +5540,22 @@ var RouterService = class RouterService$1 {
 					matches: this._currentMatches,
 					params: this._contextService.getCurrentParams(),
 					isExactMatch: true
-				});
+				}, signal$1);
 				context.targetPath = targetPath;
 				const result = await this.executeGuard(guard, "canDeactivate", context);
+				if (signal$1?.aborted) return false;
 				if (result !== true) return result;
 			}
 		}
 		return true;
 	}
-	async runGuards(matchResult) {
+	async runGuards(matchResult, signal$1) {
 		for (const match of matchResult.matches) {
 			const guards = match.route.canActivate ?? [];
 			for (const guard of guards) {
-				const context = this.createGuardContext(match, matchResult);
+				const context = this.createGuardContext(match, matchResult, signal$1);
 				const result = await this.executeGuard(guard, "canActivate", context);
+				if (signal$1?.aborted) return false;
 				if (result !== true) return result;
 			}
 		}
@@ -5232,28 +5568,30 @@ var RouterService = class RouterService$1 {
 			const result = fn.call(guard, context);
 			return result instanceof Promise ? await result : result;
 		} catch (error) {
+			if (context.signal?.aborted) return false;
 			console.error(`[Melodic] ${method} guard for '${context.targetPath}' threw; treating as blocked:`, error);
 			return false;
 		}
 	}
-	createGuardContext(match, matchResult) {
+	createGuardContext(match, matchResult, signal$1) {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
 			params: matchResult.params,
 			queryParams: this.targetQueryParams(),
 			targetPath: this.targetPathname(),
-			currentPath: window.location.pathname,
-			data: match.route.data
+			currentPath: this._uncommittedPopState ? this.parseUrl(this._currentPath).pathname : window.location.pathname,
+			data: match.route.data,
+			signal: signal$1
 		};
 	}
-	async runResolvers(matchResult, isCurrent = () => true) {
+	async runResolvers(matchResult, isCurrent = () => true, signal$1) {
 		const collected = [];
 		for (let depth = 0; depth < matchResult.matches.length; depth++) {
 			const match = matchResult.matches[depth];
 			const resolvers = match.route.resolve;
 			if (!resolvers) continue;
-			const context = this.createResolverContext(match, matchResult);
+			const context = this.createResolverContext(match, matchResult, signal$1);
 			const entries = Object.entries(resolvers);
 			const settled = await Promise.all(entries.map(async ([key, resolver]) => {
 				try {
@@ -5268,6 +5606,10 @@ var RouterService = class RouterService$1 {
 					};
 				}
 			}));
+			if (!isCurrent()) return {
+				success: false,
+				error: "Navigation superseded"
+			};
 			const failure = settled.find((entry) => "error" in entry);
 			if (failure && "error" in failure) {
 				const error = failure.error;
@@ -5293,32 +5635,47 @@ var RouterService = class RouterService$1 {
 		return { success: true };
 	}
 	async handlePopState(event) {
-		if (this._ignorePopStates > 0) {
-			this._ignorePopStates--;
-			this._historyIndex = this.readHistoryIndex(event.state) ?? this._historyIndex;
-			return;
+		if (this._correctingTo !== null) {
+			const expected = this._correctingTo;
+			const arrived = this.readHistoryIndex(event.state) ?? expected;
+			this._correctingTo = null;
+			if (arrived === expected) {
+				this._historyIndex = expected;
+				return;
+			}
 		}
 		const targetPath = `${window.location.pathname}${window.location.search}`;
-		const previousPath = this._currentPath;
-		const previousIndex = this._historyIndex;
 		const targetIndex = this.readHistoryIndex(event.state);
-		this.rememberScrollPosition(previousIndex);
-		if (targetPath === previousPath && this._committedRoute() !== null) {
-			this._historyIndex = targetIndex ?? this._historyIndex;
+		this.rememberScrollPosition();
+		if (targetPath === this._currentPath && this._committedRoute() !== null && !this._commitFailed) {
+			if (this._uncommittedPopState) {
+				const { navId: navId$1 } = this.claimNavigation();
+				this.releaseNavigation(navId$1);
+				this._pendingTarget = null;
+			}
+			if (targetIndex !== null) this._historyIndex = targetIndex;
+			else this.adoptNativeEntry();
+			this.settlePosition(false);
 			if (window.location.hash) this.scrollToHash(window.location.hash.slice(1));
 			else this.restoreScrollPosition(this._historyIndex);
 			return;
 		}
-		const navId = ++this._navigationId;
+		const { navId, signal: signal$1 } = this.claimNavigation();
+		this._historyIndex = targetIndex ?? this._historyIndex;
+		this._uncommittedPopState = {
+			targetIndex,
+			state: event.state
+		};
 		this._pendingTarget = null;
 		this.emit("start", navId, targetPath, "popstate");
-		const revert = () => {
-			if (targetIndex !== null) {
-				this._ignorePopStates++;
-				history.go(previousIndex - targetIndex);
-			} else history.replaceState(event.state, "", previousPath);
-		};
-		const deactivateResult = await this.runDeactivationGuards(targetPath);
+		try {
+			await this.runPopStateNavigation(event, navId, signal$1, targetPath);
+		} finally {
+			this.releaseNavigation(navId);
+		}
+	}
+	async runPopStateNavigation(event, navId, signal$1, targetPath) {
+		const deactivateResult = await this.runDeactivationGuards(targetPath, signal$1);
 		if (this._navigationId !== navId) {
 			this.emit("superseded", navId, targetPath, "popstate");
 			return;
@@ -5326,18 +5683,16 @@ var RouterService = class RouterService$1 {
 		if (deactivateResult !== true) {
 			if (typeof deactivateResult === "string") {
 				this.emit("redirect", navId, targetPath, "popstate", { redirectTo: deactivateResult });
-				this._historyIndex = targetIndex ?? this._historyIndex;
 				await this.navigateInternal(deactivateResult, { replace: true }, {
 					chain: [targetPath],
 					skipDeactivation: true
 				});
 			} else {
 				this.emit("blocked", navId, targetPath, "popstate", { error: "Navigation blocked by guard" });
-				revert();
+				this.restoreCommittedEntry();
 			}
 			return;
 		}
-		this._historyIndex = targetIndex ?? this._historyIndex;
 		const resolved = await this.resolveMatch(window.location.pathname, () => this._navigationId === navId);
 		if (resolved.superseded || this._navigationId !== navId) {
 			this.emit("superseded", navId, targetPath, "popstate");
@@ -5359,12 +5714,12 @@ var RouterService = class RouterService$1 {
 				matches: [],
 				params: {},
 				isExactMatch: false
-			});
+			}, true);
 			this.emit("error", navId, targetPath, "popstate", { error: resolved.error });
 			return;
 		}
 		if (matchResult.matches.length > 0) {
-			const guardResult = await this.runGuards(matchResult);
+			const guardResult = await this.runGuards(matchResult, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, targetPath, "popstate");
 				return;
@@ -5378,12 +5733,11 @@ var RouterService = class RouterService$1 {
 					});
 				} else {
 					this.emit("blocked", navId, targetPath, "popstate", { error: "Navigation blocked by guard" });
-					this._historyIndex = previousIndex;
-					revert();
+					this.restoreCommittedEntry();
 				}
 				return;
 			}
-			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId);
+			const resolverResult = await this.runResolvers(matchResult, () => this._navigationId === navId, signal$1);
 			if (this._navigationId !== navId) {
 				this.emit("superseded", navId, targetPath, "popstate");
 				return;
@@ -5394,7 +5748,7 @@ var RouterService = class RouterService$1 {
 					matches: [],
 					params: {},
 					isExactMatch: false
-				});
+				}, true);
 				this.emit("error", navId, targetPath, "popstate", { error: resolverResult.error ?? "Navigation blocked by resolver" });
 				return;
 			}
@@ -5413,9 +5767,20 @@ var RouterService = class RouterService$1 {
 		if (replace) history.replaceState(state, "", fullPath);
 		else {
 			history.pushState(state, "", fullPath);
-			for (const key of [...this._scrollPositions.keys()]) if (key >= index) this._scrollPositions.delete(key);
+			this.forgetScrollPositionsFrom(index);
 		}
 		this._historyIndex = index;
+		this._currentHash = window.location.hash;
+	}
+	adoptNativeEntry() {
+		if (window.location.hash !== this._currentHash) {
+			this._historyIndex++;
+			this.forgetScrollPositionsFrom(this._historyIndex);
+		}
+		this.ensureHistoryStamp();
+	}
+	forgetScrollPositionsFrom(index) {
+		for (const key of [...this._scrollPositions.keys()]) if (key >= index) this._scrollPositions.delete(key);
 	}
 	stampHistoryIndex(data, index) {
 		if (data === null || data === void 0) return { [HISTORY_INDEX_KEY]: index };
@@ -5481,13 +5846,14 @@ var RouterService = class RouterService$1 {
 		const result = resolver.resolve(context);
 		return result instanceof Promise ? await result : result;
 	}
-	createResolverContext(match, matchResult) {
+	createResolverContext(match, matchResult, signal$1) {
 		return {
 			route: match,
 			matchedRoutes: matchResult.matches,
 			params: matchResult.params,
 			queryParams: this.targetQueryParams(),
-			targetPath: this.targetPathname()
+			targetPath: this.targetPathname(),
+			signal: signal$1
 		};
 	}
 };
@@ -5527,13 +5893,7 @@ var RouterLinkCore = class {
 	}
 	buildFullPath() {
 		const href = this._options.href ?? "";
-		let path = toRootRelative(href) ?? href;
-		const queryParams = this._options.queryParams;
-		if (queryParams && Object.keys(queryParams).length > 0) {
-			const params = new URLSearchParams(queryParams);
-			path = `${path}${path.includes("?") ? "&" : "?"}${params.toString()}`;
-		}
-		return path;
+		return appendQueryParams(toRootRelative(href) ?? href, this._options.queryParams);
 	}
 	isExternal() {
 		return toRootRelative(this._options.href ?? "") === null;
@@ -5638,11 +5998,28 @@ function provideRouter(routes, options = {}) {
 		});
 	};
 }
+var svgKeys = /* @__PURE__ */ new WeakMap();
+var SvgResult = class extends TemplateResult {
+	get templateKey() {
+		let key = svgKeys.get(this.strings);
+		if (key === void 0) {
+			key = `svg:${super.templateKey}`;
+			svgKeys.set(this.strings, key);
+		}
+		return key;
+	}
+	get isSvg() {
+		return true;
+	}
+};
 function html(strings, ...values) {
 	return new TemplateResult(strings, values);
 }
 function css(strings, ...values) {
 	return new CssResult(strings, values);
+}
+function svg(strings, ...values) {
+	return new SvgResult(strings, values);
 }
 var _ref;
 var OUTLET_REGISTER_EVENT = "melodic:outlet-register";
@@ -5802,7 +6179,14 @@ var RouterOutletComponent = class RouterOutletComponent$1 {
 		} else await this.render404();
 	}
 	async renderFromContext() {
-		if (!this._context || this.routes.length === 0) return;
+		if (!this._context) return;
+		if (this.routes.length === 0) {
+			this._renderGeneration++;
+			this.clearCurrentElement();
+			this._currentComponent = null;
+			this._currentSignature = null;
+			return;
+		}
 		const match = this._context.matches?.[this._depth];
 		if (match) {
 			this._context = {
@@ -6035,6 +6419,13 @@ function getSelectorCacheKey(selectFn) {
 	}
 	return key;
 }
+function runEffect(effect$1, action) {
+	try {
+		return Promise.resolve(effect$1.effect(action));
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
 function getComponentCachedSelect(consumer, fullKey, create) {
 	const cache = consumer.getSelectCache();
 	const cached$1 = cache.get(fullKey);
@@ -6070,6 +6461,9 @@ var ComponentStateBaseService = class extends EffectsBase {
 		return computed(() => selectFn(this._state()));
 	}
 	dispatch(action) {
+		untracked(() => this.runDispatch(action));
+	}
+	runDispatch(action) {
 		if (this._debug) {
 			console.log(`[ComponentState] Action: ${action.type}`);
 			console.log(`[ComponentState] Payload:`, action.payload);
@@ -6090,7 +6484,7 @@ var ComponentStateBaseService = class extends EffectsBase {
 	}
 	executeEffects(action) {
 		this.getEffects().filter((effect$1) => effect$1.actions.some((a) => a().type === action.type)).forEach((effect$1) => {
-			effect$1.effect(action).then((newAction) => {
+			runEffect(effect$1, action).then((newAction) => {
 				if (newAction === void 0) return;
 				(Array.isArray(newAction) ? newAction : [newAction]).forEach((na) => this.dispatch(na));
 			}).catch((error) => {
@@ -6118,6 +6512,9 @@ var SignalStoreService = class SignalStoreService$1 {
 		return untracked(() => this._state[key]());
 	}
 	dispatch(x, y) {
+		untracked(() => this.runDispatch(x, y));
+	}
+	runDispatch(x, y) {
 		const key = typeof x === "string" ? x : void 0;
 		const action = typeof x === "string" ? y : x;
 		if (this._debug) {
@@ -6166,7 +6563,7 @@ var SignalStoreService = class SignalStoreService$1 {
 	}
 	runEffects(actionEffects, action) {
 		actionEffects.forEach((effect$1) => {
-			effect$1.effect(action).then((newAction) => {
+			runEffect(effect$1, action).then((newAction) => {
 				if (newAction === void 0) return;
 				(Array.isArray(newAction) ? newAction : [newAction]).forEach((na) => {
 					this.dispatch(na);
@@ -6298,16 +6695,11 @@ function updateList$1(newItems, keyFn, template, state) {
 		removeAllItems(state);
 		return;
 	}
-	const oldItemsByKey = /* @__PURE__ */ new Map();
-	const oldIndexByKey = /* @__PURE__ */ new Map();
+	const oldIndexesByKey = /* @__PURE__ */ new Map();
 	for (let i$1 = 0; i$1 < oldItems.length; i$1++) {
-		const oldItem = oldItems[i$1];
-		const bucket = oldItemsByKey.get(oldItem.key);
-		if (bucket) bucket.push(oldItem);
-		else {
-			oldItemsByKey.set(oldItem.key, [oldItem]);
-			oldIndexByKey.set(oldItem.key, i$1);
-		}
+		const bucket = oldIndexesByKey.get(oldItems[i$1].key);
+		if (bucket) bucket.push(i$1);
+		else oldIndexesByKey.set(oldItems[i$1].key, [i$1]);
 	}
 	const newEntries = [];
 	let reused = 0;
@@ -6315,14 +6707,15 @@ function updateList$1(newItems, keyFn, template, state) {
 		for (let i$1 = 0; i$1 < newItems.length; i$1++) {
 			const item = newItems[i$1];
 			const key = newKeys[i$1];
-			const bucket = oldItemsByKey.get(key);
+			const bucket = oldIndexesByKey.get(key);
 			if (bucket && bucket.length > 0) {
-				const oldItem = bucket.shift();
-				if (bucket.length === 0) oldItemsByKey.delete(key);
+				const oldIndex = bucket.shift();
+				const oldItem = oldItems[oldIndex];
+				if (bucket.length === 0) oldIndexesByKey.delete(key);
 				renderDetachedItem(template(item, i$1), oldItem.container, oldItem.start, oldItem.end);
 				newEntries.push({
 					item: oldItem,
-					oldIndex: oldIndexByKey.get(key) ?? -1,
+					oldIndex,
 					isNew: false
 				});
 				reused++;
@@ -6340,7 +6733,7 @@ function updateList$1(newItems, keyFn, template, state) {
 		throw error;
 	}
 	if (reused === 0 && oldItems.length > 0) removeAllItems(state);
-	else for (const bucket of oldItemsByKey.values()) for (const oldItem of bucket) removeItemRange(oldItem);
+	else for (const bucket of oldIndexesByKey.values()) for (const oldIndex of bucket) removeItemRange(oldItems[oldIndex]);
 	const lisPositions = reused > 0 ? getLisPositions(newEntries) : null;
 	const parent = state.startMarker.parentNode;
 	let nextSibling = state.endMarker;
@@ -6755,6 +7148,6 @@ var Directive = class {
 		this.__directive = true;
 	}
 };
-export { APP_CONFIG, AbortError, AbstractControl, Binding, ComponentBase, ComponentStateBaseService, Directive, EffectsBase, FormArray, FormControl, FormGroup, HttpBaseError, HttpClient, HttpError, Inject, Injectable, InjectionEngine, Injector, MelodicComponent, NetworkError, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, Service, SignalEffect, SignalStoreService, TemplateResult, Validators, appendQueryParams, applyGlobalStyles, attributeNames, attributeTypes, batch, bootstrap, buildPathFromRoute, checkboxAdapter, classMap, computed, createAction, createAsyncValidator, createDeactivateGuard, createFormArray, createFormControl, createFormGroup, createGuard, createReducer, createResolver, createState, createToken, createValidator, css, defineConfig, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, effect, emit, environment, findRouteByName, formControlDirective, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getComponentDefinition, getComponentDefinitions, getEnvironment, getGlobalMessage, getRegisteredDirectives, getTokenKey, hasAttributeDirective, html, inject, injectOptional, installConsoleApi, installHistoryEvents, isDevMode, isDirective, isSafeUrl, isSignal, live, matchRouteTree, modelDirective, onAction, parseUrlParts, portalDirective, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resolveEnvironment, resolveMessage, routerLinkDirective, setActiveComponent, setActiveEffect, setDefaultMessage, setDevMode, signal, styleMap, textAdapter, unregisterAttributeDirective, unsafeHTML, untracked, when };
+export { APP_CONFIG, AbortError, AbstractControl, Binding, ComponentBase, ComponentStateBaseService, Directive, EffectsBase, FormArray, FormControl, FormGroup, HttpBaseError, HttpClient, HttpError, Inject, Injectable, InjectionEngine, Injector, MelodicComponent, NetworkError, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, Service, SignalEffect, SignalStoreService, TemplateResult, Validators, appendQueryParams, applyGlobalStyles, attributeNames, attributeTypes, batch, bootstrap, buildPathFromRoute, checkboxAdapter, classMap, computed, createAction, createAsyncValidator, createDeactivateGuard, createFormArray, createFormControl, createFormGroup, createGuard, createReducer, createResolver, createState, createToken, createValidator, css, defineConfig, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, effect, emit, environment, findRouteByName, formControlDirective, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getComponentDefinition, getComponentDefinitions, getEnvironment, getGlobalMessage, getRegisteredDirectives, getTokenKey, hasAttributeDirective, html, inject, injectOptional, installConsoleApi, installHistoryEvents, isDevMode, isDirective, isSafeUrl, isSignal, live, matchRouteTree, modelDirective, onAction, parseUrlParts, portalDirective, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resolveEnvironment, resolveMessage, routerLinkDirective, setActiveComponent, setActiveEffect, setDefaultMessage, setDevMode, signal, styleMap, svg, textAdapter, unregisterAttributeDirective, unsafeHTML, untracked, when };
 
 //# sourceMappingURL=melodic-core.js.map

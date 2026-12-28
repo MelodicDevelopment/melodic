@@ -2,7 +2,8 @@ import type { Plugin } from 'vite';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { resolve, basename, extname, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
-import { transform } from 'esbuild';
+import { build, transform } from 'esbuild';
+import type { Loader } from 'esbuild';
 
 interface MelodicStylesOptions {
 	attribute?: string;
@@ -10,7 +11,49 @@ interface MelodicStylesOptions {
 
 interface ResolvedCss {
 	text: string;
+	path: string;
 	sourceType: 'public' | 'root';
+}
+
+interface BundledCss {
+	code: string;
+	/** Files the stylesheet refers to, by the name it now uses for them. */
+	assets: Map<string, Uint8Array>;
+}
+
+const ASSET_EXTENSIONS = ['.woff2', '.woff', '.ttf', '.otf', '.eot', '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.cur'];
+
+/**
+ * Minify a stylesheet that is about to move to `assets/`, inlining its relative
+ * `@import`s and collecting the files its relative `url()`s point at, which
+ * would otherwise resolve against the new location. Root-relative (`/x.png`)
+ * and absolute URLs are left alone.
+ */
+async function bundleCss(css: ResolvedCss): Promise<BundledCss> {
+	const result = await build({
+		stdin: { contents: css.text, resolveDir: dirname(css.path), sourcefile: css.path, loader: 'css' },
+		bundle: true,
+		minify: true,
+		write: false,
+		outdir: resolve(dirname(css.path), '__melodic-styles__'),
+		assetNames: '[name]-[hash]',
+		plugins: [{ name: 'root-relative-urls', setup: ({ onResolve }) => onResolve({ filter: /^\// }, ({ path }) => ({ path, external: true })) }],
+		loader: Object.fromEntries(ASSET_EXTENSIONS.map((ext) => [ext, 'file' as Loader])),
+		logLevel: 'silent'
+	});
+
+	let code = '';
+	const assets = new Map<string, Uint8Array>();
+	for (const file of result.outputFiles) {
+		const name = basename(file.path);
+		if (name === 'stdin.css') {
+			code = file.text;
+		} else {
+			assets.set(name, file.contents);
+		}
+	}
+
+	return { code, assets };
 }
 
 /**
@@ -27,7 +70,7 @@ export function melodicStylesPlugin(options: MelodicStylesOptions = {}): Plugin 
 	let isBuild = false;
 	let placeholderIndex = 0;
 	const linkOutputMap = new Map<string, string>();
-	const outputFiles = new Map<string, string>();
+	const outputFiles = new Map<string, string | Uint8Array>();
 	const placeholderMap = new Map<string, string>();
 
 	const normalizeBase = (basePath: string, fileName: string): string => {
@@ -39,7 +82,7 @@ export function melodicStylesPlugin(options: MelodicStylesOptions = {}): Plugin 
 		const tryRead = async (candidate: string, sourceType: ResolvedCss['sourceType']): Promise<ResolvedCss | null> => {
 			try {
 				const text = await readFile(candidate, 'utf-8');
-				return { text, sourceType };
+				return { text, path: candidate, sourceType };
 			} catch {
 				return null;
 			}
@@ -138,21 +181,30 @@ export function melodicStylesPlugin(options: MelodicStylesOptions = {}): Plugin 
 					}
 
 					try {
-						const { code } = await transform(resolved.text, {
-							loader: 'css',
-							minify: true
-						});
-
 						let outputHref: string;
 						let outputPath: string;
+						let code: string;
 
 						const preserveRootPath = resolved.sourceType === 'root' && href.startsWith('/') && !href.startsWith('/src/');
 
 						if (resolved.sourceType === 'public' || preserveRootPath) {
+							({ code } = await transform(resolved.text, { loader: 'css', minify: true }));
 							const assetPath = href.startsWith('/') ? href.slice(1) : href;
 							outputHref = normalizeBase(base, assetPath);
 							outputPath = resolve(root, outDir, assetPath);
 						} else {
+							try {
+								const bundled = await bundleCss(resolved);
+								code = bundled.code;
+								for (const [assetName, contents] of bundled.assets) {
+									outputFiles.set(resolve(root, outDir, 'assets', assetName), contents);
+								}
+							} catch (err) {
+								// A reference that cannot be resolved must not lose the stylesheet.
+								console.warn(`[melodic-styles] Could not resolve every @import and url() in ${href}; relative references may break:`, err);
+								({ code } = await transform(resolved.text, { loader: 'css', minify: true }));
+							}
+
 							const ext = extname(href) || '.css';
 							const name = basename(href, ext);
 							const hash = createHash('sha256').update(code).digest('hex').slice(0, 8);
@@ -168,7 +220,6 @@ export function melodicStylesPlugin(options: MelodicStylesOptions = {}): Plugin 
 						const placeholder = `<!--melodic-styles:${placeholderIndex++}-->`;
 						placeholderMap.set(placeholder, updatedTag);
 						result = result.replace(fullTag, placeholder);
-
 					} catch (err) {
 						console.error(`[melodic-styles] Failed to process ${href}:`, err);
 					}
@@ -176,8 +227,7 @@ export function melodicStylesPlugin(options: MelodicStylesOptions = {}): Plugin 
 
 				return result;
 			}
-		}
-		,
+		},
 		async closeBundle() {
 			if (!isBuild || outputFiles.size === 0) return;
 

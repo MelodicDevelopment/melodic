@@ -20,7 +20,6 @@ function makeElement(rect: { x: number; y: number; width: number; height: number
 	return el;
 }
 
-const vw = window.innerWidth;
 const vh = window.innerHeight;
 
 afterEach(() => {
@@ -182,5 +181,49 @@ describe('autoUpdate()', () => {
 		cleanup();
 		window.dispatchEvent(new Event('scroll'));
 		expect(update).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('slotted references and animated floating elements', () => {
+	it('autoUpdate follows the scroll container that renders the slot of the reference', () => {
+		const host = document.createElement('div');
+		const scroller = document.createElement('div');
+		const slot = document.createElement('slot');
+		scroller.style.overflow = 'auto';
+		scroller.appendChild(slot);
+		host.attachShadow({ mode: 'open' }).appendChild(scroller);
+		document.body.appendChild(host);
+
+		const reference = document.createElement('button');
+		host.appendChild(reference);
+		// happy-dom does not implement assignedSlot.
+		Object.defineProperty(reference, 'assignedSlot', { get: () => slot });
+
+		const update = vi.fn();
+		const stop = autoUpdate(reference, document.createElement('div'), update);
+		update.mockClear();
+		scroller.dispatchEvent(new Event('scroll'));
+		expect(update).toHaveBeenCalledTimes(1);
+
+		stop();
+		scroller.dispatchEvent(new Event('scroll'));
+		expect(update).toHaveBeenCalledTimes(1);
+	});
+
+	it('computePosition uses the layout size of an element measured mid scale animation', () => {
+		const reference = makeElement({ x: 400, y: 100, width: 100, height: 20 });
+		const floating = makeElement({ x: 0, y: 0, width: 190, height: 38 });
+		Object.defineProperty(floating, 'offsetWidth', { get: () => 200 });
+		Object.defineProperty(floating, 'offsetHeight', { get: () => 40 });
+
+		expect(computePosition(reference, floating, { placement: 'top' })).toMatchObject({ x: 350, y: 60 });
+	});
+
+	it('computePosition keeps a fractional size that only differs by rounding', () => {
+		const reference = makeElement({ x: 400, y: 100, width: 100, height: 20 });
+		const floating = makeElement({ x: 0, y: 0, width: 200.5, height: 40 });
+		Object.defineProperty(floating, 'offsetWidth', { get: () => 201 });
+
+		expect(computePosition(reference, floating, { placement: 'bottom' }).x).toBe(349.75);
 	});
 });

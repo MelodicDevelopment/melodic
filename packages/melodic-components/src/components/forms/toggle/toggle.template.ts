@@ -17,6 +17,8 @@ export function toggleTemplate(c: ToggleComponent) {
 				class="ml-toggle__input"
 				.checked=${c.checked}
 				?disabled=${c.disabled}
+				aria-label=${c.label ? undefined : c.hostLabel}
+				aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
 				aria-invalid=${c.error ? 'true' : undefined}
 				@change=${c.handleChange}
 			/>
@@ -27,8 +29,8 @@ export function toggleTemplate(c: ToggleComponent) {
 		</label>
 		${when(
 			!!c.error,
-			() => html`<span class="ml-toggle__error">${c.error}</span>`,
-			() => html`${when(!!c.hint, () => html`<span class="ml-toggle__hint">${c.hint}</span>`)}`
+			() => html`<span id="error" class="ml-toggle__error">${c.error}</span>`,
+			() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-toggle__hint">${c.hint}</span>`)}`
 		)}
 	`;
 }

@@ -1,7 +1,8 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import { OverlayPositioner } from '../../../utils/overlay/index.js';
+import { getHostLabel } from '../host-label.js';
 import { timePickerTemplate } from './time-picker.template.js';
 import { timePickerStyles } from './time-picker.styles.js';
 import { getDeepActiveElement } from '../../../utils/accessibility/focus-trap.js';
@@ -39,6 +40,9 @@ function clamp(val: number, min: number, max: number): number {
 	return val;
 }
 
+/** A field of the popover that can be typed into. */
+type TimeField = 'hour' | 'minute' | 'second';
+
 /**
  * ml-time-picker - Time input with dropdown selector
  *
@@ -55,9 +59,9 @@ function clamp(val: number, min: number, max: number): number {
 	selector: 'ml-time-picker',
 	template: timePickerTemplate,
 	styles: timePickerStyles,
-	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min', 'max', 'step', 'twelve-hour']
+	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'disabled', 'required', 'min', 'max', 'step', 'twelve-hour', 'aria-label']
 })
-export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
+export class TimePickerComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Selected time in HH:mm or HH:mm:ss format */
@@ -116,6 +120,18 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 		offset: 4
 	}));
 
+	/**
+	 * Text being typed into a popover field. It is shown as typed and only read
+	 * on blur, Enter or OK: clamping and zero-padding each keystroke turned
+	 * "30" into 3 and "09" into 12.
+	 */
+	private _draft: { field: TimeField; text: string } | null = null;
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
 	public get use12Hour(): boolean {
 		return this.twelveHour;
 	}
@@ -129,6 +145,7 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	}
 
 	public get displayHour(): string {
+		if (this._draft?.field === 'hour') return this._draft.text;
 		if (this.use12Hour) {
 			let h = this.editHour;
 			if (h === 0) h = 12;
@@ -139,21 +156,26 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	}
 
 	public get displayMinute(): string {
+		if (this._draft?.field === 'minute') return this._draft.text;
 		return pad(this.editMinute);
 	}
 
 	public get displaySecond(): string {
+		if (this._draft?.field === 'second') return this._draft.text;
 		return pad(this.editSecond);
 	}
 
-	public onCreate(): void {
+	public onConnect(): void {
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) {
 			popoverEl.addEventListener('toggle', this._handleToggle);
 		}
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
+		// Leaving the document hides the popover without a `toggle` event.
+		this.isOpen = false;
+		this._draft = null;
 		this._positioner.stop();
 		const popoverEl = this.getPopoverEl();
 		if (popoverEl) {
@@ -170,6 +192,7 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	};
 
 	public incrementHour = (): void => {
+		this.commitDraft();
 		if (this.use12Hour) {
 			// Cycle within the current 12-hour half (AM: 0–11, PM: 12–23)
 			const base = this.editPeriod === 'AM' ? 0 : 12;
@@ -181,6 +204,7 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	};
 
 	public decrementHour = (): void => {
+		this.commitDraft();
 		if (this.use12Hour) {
 			const base = this.editPeriod === 'AM' ? 0 : 12;
 			const offset = (this.editHour - base - 1 + 12) % 12;
@@ -191,28 +215,34 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	};
 
 	public incrementMinute = (): void => {
+		this.commitDraft();
 		this.editMinute = clamp(this.editMinute + 1, 0, 59);
 	};
 
 	public decrementMinute = (): void => {
+		this.commitDraft();
 		this.editMinute = clamp(this.editMinute - 1, 0, 59);
 	};
 
 	public incrementSecond = (): void => {
+		this.commitDraft();
 		this.editSecond = clamp(this.editSecond + 1, 0, 59);
 	};
 
 	public decrementSecond = (): void => {
+		this.commitDraft();
 		this.editSecond = clamp(this.editSecond - 1, 0, 59);
 	};
 
 	public togglePeriod = (): void => {
+		this.commitDraft();
 		this.editPeriod = this.editPeriod === 'AM' ? 'PM' : 'AM';
 		const h12 = this.editHour % 12 || 12;
 		this.editHour = this.to24Hour(h12, this.editPeriod);
 	};
 
 	public confirmSelection = (): void => {
+		this.commitDraft();
 		this.clampEditToRange();
 		let timeStr = `${pad(this.editHour)}:${pad(this.editMinute)}`;
 		if (this.showSeconds) {
@@ -223,6 +253,7 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	};
 
 	public handleNowClick = (): void => {
+		this._draft = null;
 		const now = new Date();
 		this.editHour = now.getHours();
 		this.editMinute = now.getMinutes();
@@ -234,7 +265,18 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Called when the user types a time into the input */
 	public handleTimeInput = (event: Event): void => {
 		const input = event.target as HTMLInputElement;
+		// Browsers report every edited segment, so an out-of-range time may be
+		// one on its way to a valid one. Hold it; handleTimeBlur settles it.
+		if (input.value && !this.isWithinRange(input.value)) return;
 		this.commitValue(input.value);
+	};
+
+	/** An out-of-range time left in the input reverts to the last committed one. */
+	public handleTimeBlur = (event: Event): void => {
+		const input = event.target as HTMLInputElement;
+		if (input.value && !this.isWithinRange(input.value)) {
+			input.value = this.value;
+		}
 	};
 
 	/** Clicking the input opens the popover */
@@ -265,53 +307,56 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 		}
 	};
 
-	public handleHourInput = (event: Event): void => {
+	public handleHourInput = (event: Event): void => this.updateDraft('hour', event);
+
+	public handleMinuteInput = (event: Event): void => this.updateDraft('minute', event);
+
+	public handleSecondInput = (event: Event): void => this.updateDraft('second', event);
+
+	public handleHourBlur = (event?: Event): void => this.settleField(event);
+
+	public handleMinuteBlur = (event?: Event): void => this.settleField(event);
+
+	public handleSecondBlur = (event?: Event): void => this.settleField(event);
+
+	private updateDraft(field: TimeField, event: Event): void {
 		const input = event.target as HTMLInputElement;
-		const digits = input.value.replace(/\D/g, '').slice(0, 2);
-		if (digits === '') { input.value = ''; return; }
-		const max = this.use12Hour ? 12 : 23;
-		const min = this.use12Hour ? 1 : 0;
-		const n = Math.max(min, Math.min(parseInt(digits, 10), max));
-		input.value = String(n);
-		if (this.use12Hour) {
-			this.editHour = this.to24Hour(n, this.editPeriod);
+		const text = input.value.replace(/\D/g, '').slice(0, 2);
+		if (input.value !== text) {
+			input.value = text;
+		}
+		this._draft = { field, text };
+	}
+
+	/** Read the typed text into the edited time, clamped to the field's range. */
+	private commitDraft(): void {
+		const draft = this._draft;
+		this._draft = null;
+		if (!draft || draft.text === '') return;
+
+		const typed = Number.parseInt(draft.text, 10);
+		if (draft.field === 'minute') {
+			this.editMinute = Math.min(typed, 59);
+		} else if (draft.field === 'second') {
+			this.editSecond = Math.min(typed, 59);
+		} else if (this.use12Hour) {
+			this.editHour = this.to24Hour(Math.max(1, Math.min(typed, 12)), this.editPeriod);
 		} else {
-			this.editHour = n;
+			this.editHour = Math.min(typed, 23);
 		}
-	};
+	}
 
-	public handleMinuteInput = (event: Event): void => {
-		const input = event.target as HTMLInputElement;
-		const digits = input.value.replace(/\D/g, '').slice(0, 2);
-		if (digits === '') { input.value = ''; return; }
-		const n = Math.min(parseInt(digits, 10), 59);
-		input.value = String(n);
-		this.editMinute = n;
-	};
-
-	public handleSecondInput = (event: Event): void => {
-		const input = event.target as HTMLInputElement;
-		const digits = input.value.replace(/\D/g, '').slice(0, 2);
-		if (digits === '') { input.value = ''; return; }
-		const n = Math.min(parseInt(digits, 10), 59);
-		input.value = String(n);
-		this.editSecond = n;
-	};
-
-	public handleHourBlur = (): void => {
-		if (this.use12Hour) {
-			const h12 = this.editHour % 12 || 12;
-			this.editHour = this.to24Hour(h12, this.editPeriod);
-		}
-	};
-
-	public handleMinuteBlur = (): void => {
-		// Re-render to reformat with padding
-	};
-
-	public handleSecondBlur = (): void => {
-		// Re-render to reformat with padding
-	};
+	/**
+	 * Commit the draft and show the formatted result. Written directly because
+	 * an unchanged value ("5" over "05") does not render.
+	 */
+	private settleField(event?: Event): void {
+		this.commitDraft();
+		const input = event?.target as HTMLInputElement | undefined;
+		if (!input) return;
+		const label = input.getAttribute('aria-label');
+		input.value = label === 'Hour' ? this.displayHour : label === 'Minute' ? this.displayMinute : this.displaySecond;
+	}
 
 	public handleInputFocus = (event: Event): void => {
 		(event.target as HTMLInputElement).select();
@@ -343,6 +388,7 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 	}
 
 	private syncEditFromValue(): void {
+		this._draft = null;
 		if (this.value) {
 			const parts = this.value.split(':');
 			this.editHour = parseInt(parts[0], 10) || 0;
@@ -413,38 +459,40 @@ export class TimePickerComponent implements IElementRef, OnCreate, OnDestroy {
 		this.getInputEl()?.focus();
 	}
 
-	/** Minutes since midnight for an `HH:mm[:ss]` string, or null. */
-	private toMinutes(time: string): number | null {
-		const parts = time.split(':');
-		if (parts.length < 2) {
-			return null;
-		}
+	/** Seconds since midnight for an `HH:mm[:ss]` string, or null. */
+	private toSeconds(time: string): number | null {
+		const [hours, minutes, seconds = 0] = time.split(':').map((part) => Number.parseInt(part, 10));
+		return minutes === undefined || [hours, minutes, seconds].some(Number.isNaN) ? null : hours * 3600 + minutes * 60 + seconds;
+	}
 
-		const hours = Number.parseInt(parts[0], 10);
-		const minutes = Number.parseInt(parts[1], 10);
-		return Number.isNaN(hours) || Number.isNaN(minutes) ? null : hours * 60 + minutes;
+	/** Whether `time` is inside `min` / `max`. A `min` after `max` spans midnight, as in native inputs. */
+	private isWithinRange(time: string): boolean {
+		const value = this.toSeconds(time);
+		const min = this.min ? this.toSeconds(this.min) : null;
+		const max = this.max ? this.toSeconds(this.max) : null;
+		if (value === null) return true;
+		if (min !== null && max !== null && min > max) return value >= min || value <= max;
+		return (min === null || value >= min) && (max === null || value <= max);
 	}
 
 	/**
-	 * Clamp the edited time into the `min`/`max` window.
-	 *
-	 * The typed-input path validated against min/max; the popover's steppers
-	 * and Now button did not, so the picker happily produced an out-of-range
-	 * value the same component would reject when typed.
+	 * Clamp the edited time into the `min`/`max` window, so the popover's
+	 * steppers and Now button cannot produce a value the same component
+	 * rejects when typed.
 	 */
 	private clampEditToRange(): void {
-		const current = this.editHour * 60 + this.editMinute;
-		const min = this.min ? this.toMinutes(this.min) : null;
-		const max = this.max ? this.toMinutes(this.max) : null;
-
-		const clamped = min !== null && current < min ? min : max !== null && current > max ? max : current;
-
-		if (clamped === current) {
+		const current = `${pad(this.editHour)}:${pad(this.editMinute)}:${pad(this.showSeconds ? this.editSecond : 0)}`;
+		if (this.isWithinRange(current)) {
 			return;
 		}
 
-		this.editHour = Math.floor(clamped / 60);
-		this.editMinute = clamped % 60;
+		const min = this.min ? this.toSeconds(this.min) : null;
+		const max = this.max ? this.toSeconds(this.max) : null;
+		const clamped = min !== null && this.toSeconds(current)! < min ? min : (max ?? min ?? 0);
+
+		this.editHour = Math.floor(clamped / 3600);
+		this.editMinute = Math.floor((clamped % 3600) / 60);
+		this.editSecond = clamped % 60;
 		this.editPeriod = this.editHour >= 12 ? 'PM' : 'AM';
 	}
 

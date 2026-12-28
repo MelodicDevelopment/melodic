@@ -143,7 +143,8 @@ export function matchRouteLevel(
 			const prefixResult = matcher.parsePrefix(remainingPath);
 
 			if (prefixResult && prefixResult.params !== null) {
-				const fullPath = basePath ? `${basePath}/${prefixResult.matchedPath}` : prefixResult.matchedPath;
+				// A pathless layout route adds no segment.
+				const fullPath = [basePath, prefixResult.matchedPath].filter(Boolean).join('/');
 
 				const match: IRouteMatch = {
 					route,

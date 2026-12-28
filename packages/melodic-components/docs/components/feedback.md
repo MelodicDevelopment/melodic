@@ -116,7 +116,7 @@ The container is an `aria-live="polite"` region. Only `error` toasts use `role="
 (assertive), so a success message does not interrupt what the user is reading.
 
 Auto-dismiss pauses while the pointer is over a toast or focus is inside it, and resumes
-with the remaining time afterwards.
+with the remaining time afterwards. A toast that is moved in the DOM also keeps its remaining time.
 
 Where the Popover API is available the container is rendered in the top layer, so a toast
 raised while an `ml-dialog` or `ml-drawer` is open appears above it rather than behind the

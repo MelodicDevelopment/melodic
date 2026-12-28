@@ -33,7 +33,7 @@ export const appConfig = defineConfig({
 
 ## Defining Configuration
 
-`defineConfig<T>` accepts a `ConfigDefinition<T>` object with a required `base` and optional `dev`, `qa`, and `prod` overrides. Each override is `Partial<T>` and is deep-merged onto `base`: a nested object in an override changes only the keys it declares, while arrays and primitives are replaced.
+`defineConfig<T>` accepts a `ConfigDefinition<T>` object with a required `base` and optional `dev`, `qa`, and `prod` overrides. Each override is deep-merged onto `base`: a nested object in an override changes only the keys it declares, while arrays, primitives and class instances (`Date`, `Map`, `URL`, …) are replaced. The types follow: a nested object may be partial, and an unknown key is a compile error.
 
 ```typescript
 import { defineConfig } from '@melodicdev/core/config';
@@ -243,7 +243,7 @@ const appConfig = defineConfig({
 // → { orgName: 'Acme', appName: 'Dashboard', theme: { primary: 'purple' } }
 ```
 
-Environment overrides (`dev`, `qa`, `prod`) are applied to the child's `base` before merging with the parent, so per-app environment tuning works as expected.
+Environment overrides (`dev`, `qa`, `prod`) are applied to the child's `base` before merging with the parent, so an app can tune its own keys per environment. They may also override an inherited key directly (`prod: { theme: { primary: 'red' } }`), without repeating it in the child's `base`.
 
 ## CLI Scaffolding
 

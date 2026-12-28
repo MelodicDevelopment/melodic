@@ -2,6 +2,7 @@ import { MelodicComponent } from '@melodicdev/core';
 import type { IElementRef } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
 import type { ControlSize } from '../../../types/index.js';
+import { getHostLabel } from '../host-label.js';
 import { checkboxTemplate } from './checkbox.template.js';
 import { checkboxStyles } from './checkbox.styles.js';
 
@@ -29,7 +30,7 @@ registerAdapter<boolean>((el) => el.tagName === 'ML-CHECKBOX', {
 	selector: 'ml-checkbox',
 	template: checkboxTemplate,
 	styles: checkboxStyles,
-	attributes: ['label', 'hint', 'error', 'size', 'checked', 'indeterminate', 'disabled', 'name', 'value']
+	attributes: ['label', 'hint', 'error', 'size', 'checked', 'indeterminate', 'disabled', 'name', 'value', 'aria-label']
 })
 export class CheckboxComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -60,6 +61,11 @@ export class CheckboxComponent implements IElementRef {
 
 	/** Disabled state */
 	public disabled = false;
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
 
 	public handleChange = (event: Event): void => {
 		if (this.disabled) {

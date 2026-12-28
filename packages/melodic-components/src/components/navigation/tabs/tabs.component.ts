@@ -1,10 +1,11 @@
 import { Injector, MelodicComponent, RouterService } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import type { ControlSize } from '../../../types/index.js';
 import type { TabsVariant, TabsOrientation, TabConfig } from './tabs.types.js';
 import { tabsTemplate } from './tabs.template.js';
 import { tabsStyles } from './tabs.styles.js';
 import { matchTabByRoute } from '../functions/match-by-route.function.js';
+import { focusedEntryValue, hasModifier, isDisabledElement, resolveTabStop } from '../functions/tablist.function.js';
 
 /**
  * ml-tabs - Tabbed interface component with optional router integration
@@ -48,7 +49,7 @@ import { matchTabByRoute } from '../functions/match-by-route.function.js';
 	styles: tabsStyles,
 	attributes: ['value', 'variant', 'size', 'orientation', 'routed']
 })
-export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class TabsComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Currently active tab value */
@@ -84,6 +85,9 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 	 */
 	private _routedListenerAttached = false;
 
+	/** Path and entries the active tab was last matched against. */
+	private _routeKey: string | null = null;
+
 	/** Attach or detach the routed-mode listener to match `routed`. */
 	private syncRoutedListener(): void {
 		if (this.routed === this._routedListenerAttached) {
@@ -93,10 +97,10 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		if (this.routed) {
 			window.addEventListener('NavigationEvent', this._handleNavigation);
 			this._routedListenerAttached = true;
-			this.syncWithRoute();
 		} else {
 			window.removeEventListener('NavigationEvent', this._handleNavigation);
 			this._routedListenerAttached = false;
+			this._routeKey = null;
 		}
 	}
 
@@ -109,14 +113,16 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		this.handleTabClick(value, href);
 	};
 
-	public onCreate(): void {
+	public onConnect(): void {
 		this.elementRef.addEventListener('ml:tab-click', this._handleTabClick);
 
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 	}
 
 	public onRender(): void {
 		this.syncRoutedListener();
+		this.syncRouteIfChanged();
 		// Slotted <ml-tab> elements live in the LIGHT dom, so a re-render of
 		// this component's own template does not touch them. Syncing only the
 		// panels meant a programmatic `value` write moved the panel but left
@@ -125,7 +131,7 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		this.updatePanelVisibility();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('ml:tab-click', this._handleTabClick);
 
 		if (this._routedListenerAttached) {
@@ -139,9 +145,13 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		const slot = event.target as HTMLSlotElement;
 		this._slottedTabs = slot.assignedElements({ flatten: true }) as HTMLElement[];
 
+		// The route decides first: tabs slotted after the listener was attached
+		// used to fall through to the first-tab default below.
+		this.syncRouteIfChanged();
+
 		// Set initial value if not set
 		if (!this.value && this._slottedTabs.length > 0) {
-			const firstTab = this._slottedTabs.find((tab) => !tab.hasAttribute('disabled'));
+			const firstTab = this._slottedTabs.find((tab) => !isDisabledElement(tab));
 			if (firstTab) {
 				this.value = firstTab.getAttribute('value') || '';
 			}
@@ -189,11 +199,21 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		);
 	}
 
+	/** Value of the tab in the tab order (see resolveTabStop) */
+	public get tabStop(): string | null {
+		return resolveTabStop(this.getAllTabs(), this.value);
+	}
+
 	/** Handle keyboard navigation */
 	public handleKeyDown = (event: KeyboardEvent): void => {
+		if (hasModifier(event)) return;
+
 		const allTabs = this.getAllTabs();
 		const enabledTabs = allTabs.filter((t) => !t.disabled);
-		const currentIndex = enabledTabs.findIndex((t) => t.value === this.value);
+		// Move from the focused tab: it is not the active one when nothing is
+		// active yet, or when a guard refused the last navigation.
+		const from = focusedEntryValue(event) ?? this.value;
+		const currentIndex = enabledTabs.findIndex((t) => t.value === from);
 
 		let newIndex = currentIndex;
 
@@ -237,7 +257,7 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 			value: el.getAttribute('value') || '',
 			label: el.getAttribute('label') || el.textContent || '',
 			icon: el.getAttribute('icon') || undefined,
-			disabled: el.hasAttribute('disabled'),
+			disabled: isDisabledElement(el),
 			href: el.getAttribute('href') || undefined
 		}));
 	}
@@ -249,9 +269,11 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 
 	/** Update active state on slotted tabs */
 	private updateTabStates(): void {
+		const tabStop = this.tabStop;
 		this._slottedTabs.forEach((tab) => {
-			const isActive = tab.getAttribute('value') === this.value;
-			tab.toggleAttribute('active', isActive);
+			const value = tab.getAttribute('value') || '';
+			tab.toggleAttribute('active', value === this.value);
+			tab.toggleAttribute('tab-stop', value === tabStop);
 		});
 	}
 
@@ -299,8 +321,24 @@ export class TabsComponent implements IElementRef, OnCreate, OnDestroy, OnRender
 		slottedButton?.focus();
 	}
 
+	/**
+	 * Match the route again when the path or the tabs changed: tabs assigned
+	 * or slotted after connect were never matched. Compared by content, so a
+	 * parent passing an equal array on each render does not undo a selection.
+	 */
+	private syncRouteIfChanged(): void {
+		if (this.routed && this.routeKey() !== this._routeKey) {
+			this.syncWithRoute();
+		}
+	}
+
+	private routeKey(): string {
+		return JSON.stringify([window.location.pathname, ...this.getAllTabs().map((tab) => [tab.value, tab.href])]);
+	}
+
 	/** Sync active tab with current route (for routed mode) */
 	private syncWithRoute(): void {
+		this._routeKey = this.routeKey();
 		const matchingTab = matchTabByRoute(this.getAllTabs(), window.location.pathname);
 		if (matchingTab) {
 			this.value = matchingTab.value;

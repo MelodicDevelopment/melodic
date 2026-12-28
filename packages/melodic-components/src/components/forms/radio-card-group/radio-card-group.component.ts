@@ -1,6 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import { registerAdapter } from '@melodicdev/core/forms';
+import { getHostLabel } from '../host-label.js';
 import { radioCardGroupTemplate } from './radio-card-group.template.js';
 import { radioCardGroupStyles } from './radio-card-group.styles.js';
 
@@ -29,9 +30,9 @@ registerAdapter<string>((el) => el.tagName === 'ML-RADIO-CARD-GROUP', {
 	selector: 'ml-radio-card-group',
 	template: radioCardGroupTemplate,
 	styles: radioCardGroupStyles,
-	attributes: ['value', 'label', 'hint', 'error', 'orientation', 'disabled', 'required']
+	attributes: ['value', 'label', 'hint', 'error', 'orientation', 'disabled', 'required', 'aria-label']
 })
-export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy {
+export class RadioCardGroupComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Currently selected value */
@@ -55,11 +56,17 @@ export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy
 	/** Required state */
 	public required = false;
 
-	public onCreate(): void {
+	/** Cards whose initial `selected` state has already been considered. */
+	private readonly _knownCards = new WeakSet<Element>();
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
+
+	public onConnect(): void {
 		this.elementRef.addEventListener('ml:card-select', this._handleCardSelect as EventListener);
 		this.elementRef.addEventListener('keydown', this.handleGroupKeyDown);
-		// Re-sync when slotted cards are added/removed.
-		this.elementRef.shadowRoot?.querySelector('slot')?.addEventListener('slotchange', this.handleSlotChange);
 	}
 
 	public onRender(): void {
@@ -69,7 +76,7 @@ export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy
 		this.syncCards();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('ml:card-select', this._handleCardSelect as EventListener);
 		this.elementRef.removeEventListener('keydown', this.handleGroupKeyDown);
 	}
@@ -85,24 +92,30 @@ export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy
 			return;
 		}
 
-		const cards = [...this.elementRef.querySelectorAll('ml-radio-card')].filter(
-			(card) => !card.hasAttribute('disabled') && !card.hasAttribute('group-disabled')
-		);
+		// Arrow keys typed in content slotted into a card belong to that content.
+		const origin = event.composedPath()[0];
+		const isCardKey = origin === this.elementRef || (origin instanceof HTMLElement && (origin.tagName === 'ML-RADIO-CARD' || origin.classList.contains('ml-radio-card')));
+		if (!isCardKey || this.disabled) {
+			return;
+		}
+
+		const cards = [...this.elementRef.querySelectorAll('ml-radio-card')].filter((card) => !this.isCardDisabled(card));
 		if (cards.length === 0) {
 			return;
 		}
 
 		const currentIndex = Math.max(
 			0,
-			cards.findIndex((card) => (card.getAttribute('value') ?? '') === this.value)
+			cards.findIndex((card) => this.getCardValue(card) === this.value)
 		);
 		const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
 		const next = cards[(currentIndex + (forward ? 1 : -1) + cards.length) % cards.length];
 
 		event.preventDefault();
-		this.value = next.getAttribute('value') ?? '';
+		this.value = this.getCardValue(next);
 		this.syncCards();
-		(next as HTMLElement).focus();
+		// The host is not focusable; the radio inside it is.
+		next.shadowRoot?.querySelector<HTMLElement>('.ml-radio-card')?.focus();
 
 		this.elementRef.dispatchEvent(
 			new CustomEvent('ml:change', {
@@ -131,14 +144,29 @@ export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy
 		);
 	};
 
+	/** The property first: `.value=${x}` never writes an attribute. */
+	private getCardValue(card: Element): string {
+		return (card as Element & { value?: string }).value ?? card.getAttribute('value') ?? '';
+	}
+
+	private isCardDisabled(card: Element, includeGroup = true): boolean {
+		return (
+			(card as Element & { disabled?: boolean }).disabled === true ||
+			card.hasAttribute('disabled') ||
+			(includeGroup && card.hasAttribute('group-disabled'))
+		);
+	}
+
 	private syncCards(): void {
 		const cards = this.elementRef.querySelectorAll('ml-radio-card');
 
 		// If no value set, check for initially-selected card
 		if (this.value === '') {
+			// Adopt a card's own initial `selected` once. Afterwards it only mirrors
+			// the group's value, and reading it back undid every reset.
 			for (const card of cards) {
-				if (card.hasAttribute('selected')) {
-					this.value = card.getAttribute('value') ?? '';
+				if (!this._knownCards.has(card) && card.hasAttribute('selected')) {
+					this.value = this.getCardValue(card);
 					break;
 				}
 			}
@@ -146,12 +174,12 @@ export class RadioCardGroupComponent implements IElementRef, OnCreate, OnDestroy
 
 		// The tab stop is the selected card, or the first enabled one when
 		// nothing is selected yet — one stop for the whole group.
-		const enabled = [...cards].filter((card) => !card.hasAttribute('disabled'));
-		const tabStopCard = enabled.find((card) => (card.getAttribute('value') ?? '') === this.value) ?? enabled[0];
+		const enabled = [...cards].filter((card) => !this.isCardDisabled(card, false));
+		const tabStopCard = enabled.find((card) => this.getCardValue(card) === this.value) ?? enabled[0];
 
 		cards.forEach((card) => {
-			const cardValue = card.getAttribute('value') ?? '';
-			const isSelected = cardValue === this.value;
+			this._knownCards.add(card);
+			const isSelected = this.value !== '' && this.getCardValue(card) === this.value;
 			card.toggleAttribute('selected', isSelected);
 			card.toggleAttribute('group-disabled', this.disabled);
 			card.toggleAttribute('tab-stop', card === tabStopCard);

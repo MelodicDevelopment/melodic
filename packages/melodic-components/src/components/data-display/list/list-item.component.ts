@@ -1,6 +1,6 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnRender } from '@melodicdev/core';
-import { watchSlotPresence } from '../../../functions/index.js';
+import type { IElementRef, OnConnect, OnRender } from '@melodicdev/core';
+import { watchSlots } from '../functions/watch-slots.function.js';
 import { listItemTemplate } from './list-item.template.js';
 import { listItemStyles } from './list-item.styles.js';
 
@@ -25,7 +25,7 @@ import { listItemStyles } from './list-item.styles.js';
 	styles: listItemStyles,
 	attributes: ['primary', 'secondary', 'disabled', 'interactive']
 })
-export class ListItemComponent implements IElementRef, OnCreate, OnRender {
+export class ListItemComponent implements IElementRef, OnConnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Primary text */
@@ -46,12 +46,12 @@ export class ListItemComponent implements IElementRef, OnCreate, OnRender {
 	/** Whether the trailing slot has content (kept in sync via slotchange) */
 	public hasTrailingSlot = false;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		const shadow = this.elementRef.shadowRoot;
 		if (shadow) {
 			// Slot presence is reactive: content added/removed after mount projects
 			// correctly instead of being frozen at first render.
-			watchSlotPresence(shadow, (name, hasContent) => {
+			watchSlots(shadow, (name, hasContent) => {
 				if (name === 'leading') this.hasLeadingSlot = hasContent;
 				else if (name === 'trailing') this.hasTrailingSlot = hasContent;
 			});

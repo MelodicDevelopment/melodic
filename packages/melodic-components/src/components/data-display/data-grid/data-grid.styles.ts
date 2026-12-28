@@ -63,6 +63,13 @@ export const dataGridStyles = () => css`
 	 * --ml-data-grid-page-btn-hover-bg: var(--ml-color-surface-sunken)
 	 * --ml-data-grid-page-btn-hover-color: var(--ml-color-text)
 	 * --ml-data-grid-page-btn-hover-border: var(--ml-color-border-strong)
+	 *
+	 * Data Grid: loading / empty state
+	 * --ml-data-grid-empty-color: var(--ml-color-text-muted)
+	 * --ml-data-grid-empty-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-data-grid-loading-color: var(--ml-color-text-muted)
+	 * --ml-data-grid-loading-padding: var(--ml-space-8) var(--ml-space-6)
+	 * --ml-data-grid-loading-opacity: 0.5
 	 */
 
 	:host {
@@ -336,6 +343,49 @@ export const dataGridStyles = () => css`
 
 	.ml-data-grid--striped.ml-data-grid--hoverable .ml-data-grid__row--even:hover {
 		background-color: var(--ml-data-grid-row-striped-hover-bg, var(--ml-color-surface-raised));
+	}
+
+	/* ── Loading / empty state ── */
+	/* Always rendered, and empty until used: a live region has to exist before
+	   its content changes for the change to be announced. */
+	.ml-data-grid__state {
+		position: sticky;
+		left: 0;
+	}
+
+	.ml-data-grid__empty,
+	.ml-data-grid__loading {
+		font-size: var(--ml-text-sm);
+		text-align: center;
+	}
+
+	.ml-data-grid__empty {
+		padding: var(--ml-data-grid-empty-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-data-grid-empty-color, var(--ml-color-text-muted));
+	}
+
+	.ml-data-grid__loading {
+		padding: var(--ml-data-grid-loading-padding, var(--ml-space-8) var(--ml-space-6));
+		color: var(--ml-data-grid-loading-color, var(--ml-color-text-muted));
+	}
+
+	.ml-data-grid__state--hidden {
+		display: none;
+	}
+
+	/* Rows already on screen stay, dimmed; the text is for screen readers. */
+	.ml-data-grid__state--sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.ml-data-grid--loading .ml-data-grid__row {
+		opacity: var(--ml-data-grid-loading-opacity, 0.5);
 	}
 
 	/* ── Data cells ── */

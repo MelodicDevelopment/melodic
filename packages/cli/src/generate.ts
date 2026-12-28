@@ -75,7 +75,7 @@ export const generateComponent = async (rootPath: string, rawName: string, dirNa
 	const files: PlannedFile[] = [
 		{
 			filePath: path.join(componentDir, `${base}.template.ts`),
-			contents: `import { html } from '@melodicdev/core/template';\nimport type { ${className} } from './${base}.component';\n\nexport const ${pascal}Template = (component: ${className}) => html\`\n\t<section>\n\t\t<h2>${pascal}</h2>\n\t</section>\n\`;\n`
+			contents: `import { html } from '@melodicdev/core/template';\n\n// To bind fields, take the component as a parameter: (component: ${className}) => ...\nexport const ${pascal}Template = () => html\`\n\t<section>\n\t\t<h2>${pascal}</h2>\n\t</section>\n\`;\n`
 		},
 		{
 			filePath: path.join(componentDir, `${base}.styles.ts`),

@@ -1,9 +1,10 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef } from '@melodicdev/core';
+import type { IElementRef, OnInit } from '@melodicdev/core';
 import type { Size } from '../../../types/index.js';
 import type { ButtonVariant, ButtonType } from './button.types.js';
 // Import spinner so it's registered
 import '../../feedback/spinner/spinner.component.js';
+import { getHostLabel } from '../host-label.js';
 import { buttonTemplate } from './button.template.js';
 import { buttonStyles } from './button.styles.js';
 
@@ -37,9 +38,9 @@ import { buttonStyles } from './button.styles.js';
 	selector: 'ml-button',
 	template: buttonTemplate,
 	styles: buttonStyles,
-	attributes: ['variant', 'size', 'type', 'disabled', 'loading', 'full-width', 'href', 'target', 'rel', 'download']
+	attributes: ['variant', 'size', 'type', 'disabled', 'loading', 'full-width', 'href', 'target', 'rel', 'download', 'aria-label']
 })
-export class ButtonComponent implements IElementRef {
+export class ButtonComponent implements IElementRef, OnInit {
 	public elementRef!: HTMLElement;
 
 	/** Button variant style */
@@ -74,6 +75,26 @@ export class ButtonComponent implements IElementRef {
 
 	private _internals: ElementInternals | null = null;
 	private _internalsAttached = false;
+
+	public onInit(): void {
+		// A disabled inner button takes no pointer events, so the browser targets
+		// the click at the host, and `@click` on a disabled or loading ml-button
+		// ran. Registered first and in the capture phase, this stops it before
+		// any other listener, as a disabled native button does.
+		this.elementRef.addEventListener('click', this.blockDisabledClick, true);
+	}
+
+	private readonly blockDisabledClick = (event: Event): void => {
+		if (this.isDisabled) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+		}
+	};
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
+	}
 
 	/** Whether the button is effectively disabled */
 	public get isDisabled(): boolean {

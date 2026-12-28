@@ -106,6 +106,7 @@ export class FormFieldComponent implements IElementRef, OnCreate, OnRender {
 		if (this._control && !this._control.isConnected) {
 			this._controlResolved = false;
 		}
+		const previous = this._control;
 
 		if (!this._controlResolved) {
 			const slot = this.elementRef.shadowRoot?.querySelector('slot:not([name])') as HTMLSlotElement | null;
@@ -116,6 +117,9 @@ export class FormFieldComponent implements IElementRef, OnCreate, OnRender {
 		}
 
 		const control = this._control;
+		if (previous && previous !== control) {
+			this.releaseControl(previous);
+		}
 		if (!control) return;
 
 		// Set ID if not present
@@ -133,14 +137,88 @@ export class FormFieldComponent implements IElementRef, OnCreate, OnRender {
 		this.syncAttribute(control, 'aria-required', this.required ? 'true' : null);
 		this.syncInnerControl(control);
 
-		// Mirror the field's disabled state onto the control, in BOTH
-		// directions — it used to be set to true and never cleared, so a field
-		// that started disabled could never be re-enabled.
-		if ('disabled' in control) {
-			(control as HTMLInputElement).disabled = this.disabled;
-		} else {
-			this.syncAttribute(control, 'aria-disabled', this.disabled ? 'true' : null);
+		this.syncLabel(control);
+		this.syncDisabled(control);
+	}
+
+	/** True while the control is disabled because THIS field disabled it. */
+	private _ownsDisabled = false;
+	/** The label text this field has put on the control, or null. */
+	private _ownedLabel: string | null = null;
+
+	/**
+	 * Carry the field's disabled state onto the control, and take back only
+	 * what was put there. Writing `false` on every render enabled controls that
+	 * were disabled in their own right or by their FormControl.
+	 */
+	private syncDisabled(control: HTMLElement): void {
+		if (!('disabled' in control)) {
+			if (this.disabled && control.getAttribute('aria-disabled') !== 'true') {
+				control.setAttribute('aria-disabled', 'true');
+				this._ownsDisabled = true;
+			} else if (!this.disabled && this._ownsDisabled) {
+				control.removeAttribute('aria-disabled');
+				this._ownsDisabled = false;
+			}
+			return;
 		}
+
+		const target = control as HTMLInputElement;
+		if (this.disabled) {
+			if (!target.disabled) {
+				target.disabled = true;
+				this._ownsDisabled = true;
+			}
+		} else if (this._ownsDisabled) {
+			this._ownsDisabled = false;
+			// `mf-disabled` is the bound FormControl saying it is disabled itself.
+			if (!target.classList.contains('mf-disabled')) {
+				target.disabled = false;
+			}
+		}
+	}
+
+	/**
+	 * Name the control after the field's label. The label is in this shadow
+	 * root, out of reach of an IDREF from the light DOM, so its text is copied.
+	 * `ml-*` controls forward `aria-label` to their inner control. A control
+	 * that is already named keeps its own name.
+	 */
+	private syncLabel(control: HTMLElement): void {
+		const current = control.getAttribute('aria-label');
+		const isOwn = this._ownedLabel !== null && current === this._ownedLabel;
+		const isNamed =
+			(current !== null && !isOwn) ||
+			control.hasAttribute('aria-labelledby') ||
+			((control as HTMLInputElement).labels?.length ?? 0) > 0 ||
+			(control.tagName.startsWith('ML-') && !!(control as HTMLElement & { label?: string }).label);
+
+		const label = isNamed ? '' : this.label;
+		if (label) {
+			if (current !== label) {
+				control.setAttribute('aria-label', label);
+			}
+			this._ownedLabel = label;
+		} else {
+			if (isOwn) {
+				control.removeAttribute('aria-label');
+			}
+			this._ownedLabel = null;
+		}
+	}
+
+	/** Undo the label and disabled state on a control that left the field. */
+	private releaseControl(control: HTMLElement): void {
+		if (this._ownedLabel !== null && control.getAttribute('aria-label') === this._ownedLabel) {
+			control.removeAttribute('aria-label');
+		}
+		if (this._ownsDisabled && !('disabled' in control)) {
+			control.removeAttribute('aria-disabled');
+		} else if (this._ownsDisabled && !control.classList.contains('mf-disabled')) {
+			(control as HTMLInputElement).disabled = false;
+		}
+		this._ownedLabel = null;
+		this._ownsDisabled = false;
 	}
 
 	/** The rendered error/hint elements that describe the control. */
@@ -171,7 +249,7 @@ export class FormFieldComponent implements IElementRef, OnCreate, OnRender {
 	 * what we added.
 	 */
 	private syncInnerControl(control: HTMLElement): void {
-		const inner = getFocusableControl(control);
+		const inner = this.findFocusTarget(control) ?? control;
 		const target = inner !== control ? inner : null;
 
 		if (this._innerControl && this._innerControl !== target) {
@@ -215,8 +293,34 @@ export class FormFieldComponent implements IElementRef, OnCreate, OnRender {
 	 */
 	public handleLabelClick = (event: Event): void => {
 		event.preventDefault();
-		this._control?.focus();
+		const control = this._control;
+		if (control) {
+			(this.findFocusTarget(control) ?? control).focus();
+		}
 	};
+
+	/**
+	 * The element inside an `ml-*` control that takes focus, or null when the
+	 * control takes it itself. Looks through nested components (the date input
+	 * of a date-time picker) and slotted ones (the radios of a group).
+	 */
+	private findFocusTarget(control: HTMLElement): HTMLElement | null {
+		const root = control.shadowRoot;
+		if (!root) return null;
+
+		// A multi-select lists its tags' remove buttons before the combobox.
+		const combobox = root.querySelector<HTMLElement>('[role="combobox"]');
+		if (combobox) return combobox;
+
+		const own = getFocusableControl(control);
+		if (own !== control) return own;
+
+		for (const child of [...root.querySelectorAll<HTMLElement>('*'), ...control.querySelectorAll<HTMLElement>('*')]) {
+			const target = child.shadowRoot ? this.findFocusTarget(child) : null;
+			if (target && target.tabIndex >= 0) return target;
+		}
+		return null;
+	}
 
 	private syncAttribute(el: HTMLElement, name: string, value: string | null): void {
 		if (value === null) {

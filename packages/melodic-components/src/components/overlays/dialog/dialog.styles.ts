@@ -77,7 +77,8 @@ export const dialogStyles = () => css`
 
 	dialog.ml-dialog[open] {
 		display: flex;
-		transform: scale(1) translateY(0);
+		/* Not scale(1): any transform re-anchors position: fixed descendants. */
+		transform: none;
 		opacity: 1;
 	}
 

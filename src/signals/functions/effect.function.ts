@@ -68,6 +68,12 @@ export function effect(fn: () => EffectCleanup, options: IEffectOptions = {}): I
 		runCleanup();
 		const result = fn();
 		cleanup = typeof result === 'function' ? result : null;
+
+		// `fn` destroyed this effect while it ran: destroy() has already been
+		// through the cleanup step, before this one existed.
+		if (destroyed) {
+			runCleanup();
+		}
 	}, options.name !== undefined ? { name: options.name } : undefined);
 
 	const ref: IEffectRef = {

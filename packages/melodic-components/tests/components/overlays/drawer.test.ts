@@ -172,3 +172,84 @@ describe('ml-drawer lifecycle events', () => {
 		expect(String(options.easing)).toContain('cubic-bezier');
 	});
 });
+
+describe('ml-drawer dismissal and re-attachment', () => {
+	let host: HTMLElement & { component: { open(): void; close(): void } };
+
+	const dialog = (): any => host.shadowRoot!.querySelector('dialog');
+	function stub(): void {
+		const el = dialog();
+		el.showModal = vi.fn(() => (el.open = true));
+		el.close = vi.fn(() => (el.open = false));
+		const panel = el.querySelector('.ml-drawer__panel');
+		panel.getAnimations = () => [];
+		panel.animate = () => {
+			const animation = { onfinish: null as (() => void) | null, cancel: () => undefined };
+			queueMicrotask(() => animation.onfinish?.());
+			return animation;
+		};
+	}
+
+	beforeEach(async () => {
+		host = document.createElement('ml-drawer') as typeof host;
+		host.innerHTML = '<input type="file" />';
+		document.body.appendChild(host);
+		await flush();
+		stub();
+		host.component.open();
+		await flush();
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	it('stays open when a press in the content is released on the backdrop', async () => {
+		dialog().querySelector('.ml-drawer__body').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		dialog().dispatchEvent(new Event('pointerup', { bubbles: true }));
+		dialog().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await flush();
+		expect(dialog().open).toBe(true);
+
+		dialog().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		dialog().dispatchEvent(new Event('pointerup', { bubbles: true }));
+		dialog().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await flush();
+		expect(dialog().open).toBe(false);
+	});
+
+	it('ignores the cancel event of a file input inside it', async () => {
+		dialog().querySelector('.ml-drawer__body').dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+		await flush();
+		expect(dialog().open).toBe(true);
+
+		dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+		await flush();
+		expect(dialog().open).toBe(false);
+	});
+
+	it('closes when it leaves the DOM while open, and opens again after the move', async () => {
+		const events: string[] = [];
+		for (const type of ['ml:close', 'ml:closed']) host.addEventListener(type, () => events.push(type));
+		const section = document.createElement('section');
+		document.body.appendChild(section);
+
+		section.appendChild(host);
+		expect(dialog().open).toBe(false);
+		expect(events).toEqual(['ml:close', 'ml:closed']);
+
+		host.component.open();
+		expect(dialog().open).toBe(true);
+	});
+
+	it('opens the dialog it renders after a teardown', async () => {
+		host.remove();
+		await flush();
+		document.body.appendChild(host);
+		await flush();
+		stub();
+
+		host.component.open();
+		expect(dialog().showModal).toHaveBeenCalledTimes(1);
+	});
+});

@@ -183,9 +183,9 @@ export const run = async (args: string[]): Promise<void> => {
 					throw new Error('Usage: melodic add <app|lib> <name>, melodic add config, or melodic add testing');
 				}
 				if (type === 'app') {
-					const location = await addApp(process.cwd(), name, options.dir ?? 'apps');
+					const { location, scriptName } = await addApp(process.cwd(), name, options.dir ?? 'apps');
 					console.log(`App created at ${location}`);
-					console.log(`Run it with: npm run dev:${path.basename(location)}`);
+					console.log(`Run it with: npm run dev:${scriptName}`);
 					break;
 				}
 				if (type === 'lib') {

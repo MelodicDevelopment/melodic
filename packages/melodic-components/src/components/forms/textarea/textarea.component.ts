@@ -32,7 +32,7 @@ registerAdapter<string>((el) => el.tagName === 'ML-TEXTAREA', {
 	selector: 'ml-textarea',
 	template: textareaTemplate,
 	styles: textareaStyles,
-	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'rows', 'max-length', 'disabled', 'readonly', 'required', 'resize', 'name']
+	attributes: ['value', 'placeholder', 'label', 'hint', 'error', 'size', 'rows', 'max-length', 'disabled', 'readonly', 'required', 'resize', 'name', 'aria-label']
 })
 export class TextareaComponent implements IElementRef {
 	public elementRef!: HTMLElement;
@@ -99,6 +99,7 @@ export class TextareaComponent implements IElementRef {
 				detail: { value: this.value }
 			})
 		);
+		this.syncWriteBack(target);
 	};
 
 	public handleChange = (event: Event): void => {
@@ -112,7 +113,20 @@ export class TextareaComponent implements IElementRef {
 				detail: { value: this.value }
 			})
 		);
+		this.syncWriteBack(target);
 	};
+
+	/**
+	 * A listener may have rewritten `value` (a digit filter, a length cap). When
+	 * the result equals the value last rendered, the template sees no change and
+	 * the rejected text would stay in the field.
+	 */
+	private syncWriteBack(target: HTMLTextAreaElement): void {
+		const value = String(this.value ?? '');
+		if (target.value !== value) {
+			target.value = value;
+		}
+	}
 
 	public handleFocus = (): void => {
 		this.focused = true;

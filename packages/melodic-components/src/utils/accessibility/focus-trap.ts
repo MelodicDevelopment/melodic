@@ -58,9 +58,12 @@ export function isDeepFocusWithin(container: Node): boolean {
  * A shallow query saw neither — with an `<ml-input>` and a `<button>` in a
  * popover, the button was both "first" and "last" and Tab could never reach
  * the input.
+ *
+ * Controls with a negative `tabindex` are left out: Tab never lands on them, so
+ * with one as "last" (an inactive tab) focus walked straight out of the trap.
  */
 function collectFocusables(container: HTMLElement): HTMLElement[] {
-	return getFocusableElements(container, { deep: true });
+	return getFocusableElements(container, { deep: true, tabbable: true });
 }
 
 /**

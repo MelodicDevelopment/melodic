@@ -1,5 +1,5 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
 import type { Size } from '../../../types/index.js';
 import type { SelectOption } from './select.types.js';
 import { OverlayPositioner } from '../../../utils/overlay/index.js';
@@ -13,6 +13,7 @@ import {
 	findLastEnabledIndex as lastEnabledIndex,
 	scrollOptionIntoView
 } from '../listbox-core/index.js';
+import { getHostLabel } from '../host-label.js';
 import { selectTemplate } from './select.template.js';
 import { selectStyles } from './select.styles.js';
 
@@ -57,9 +58,9 @@ const TYPEAHEAD_RESET_MS = 700;
 	selector: 'ml-select',
 	template: selectTemplate,
 	styles: selectStyles,
-	attributes: ['label', 'placeholder', 'hint', 'error', 'size', 'disabled', 'required', 'value', 'multiple']
+	attributes: ['label', 'placeholder', 'hint', 'error', 'size', 'disabled', 'required', 'value', 'multiple', 'aria-label']
 })
-export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
+export class SelectComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Label text */
@@ -104,6 +105,13 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Currently focused option index for keyboard navigation */
 	public focusedIndex = -1;
 
+	/**
+	 * Whether the option list has been rendered. It is built the first time the
+	 * dropdown opens: a page of closed selects used to carry the DOM of every
+	 * option of every one of them.
+	 */
+	public optionsRendered = false;
+
 	/** Bound event handlers for cleanup */
 	private readonly _handleKeyDown = this.onKeyDown.bind(this);
 	private readonly _handlePopoverToggle = this.onPopoverToggle.bind(this);
@@ -118,20 +126,38 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 	private readonly _valueSync = new ListboxValueSync(this);
 	private _typeaheadBuffer = '';
 	private _typeaheadLastTime = 0;
+	/** Scroll the focused option into view once the opened list has rendered. */
+	private _scrollOnRender = false;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		this.elementRef.addEventListener('keydown', this._handleKeyDown);
 		this.getDropdownEl()?.addEventListener('toggle', this._handlePopoverToggle);
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this.elementRef.removeEventListener('keydown', this._handleKeyDown);
-		this.stopPositioning();
 		this.getDropdownEl()?.removeEventListener('toggle', this._handlePopoverToggle);
+		// Leaving the document hides the popover without a `toggle` event.
+		this.resetOpenState();
+	}
+
+	public onRender(): void {
+		if (this._scrollOnRender) {
+			this._scrollOnRender = false;
+			this.scrollFocusedOptionIntoView();
+		}
 	}
 
 	public onPropertyChange(name: string, _: unknown, newValue: unknown): void {
+		if (name === 'disabled' && newValue && this.isOpen) {
+			this.close();
+		}
 		this._valueSync.handlePropertyChange(name, newValue);
+	}
+
+	/** Accessible name set through `aria-label` on the host. */
+	public get hostLabel(): string | undefined {
+		return getHostLabel(this.elementRef);
 	}
 
 	/** Get the currently selected option */
@@ -232,6 +258,7 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Open the dropdown */
 	public open = (): void => {
 		if (this.disabled || this.isOpen) return;
+		this.optionsRendered = true;
 		this.getDropdownEl()?.showPopover();
 	};
 
@@ -279,6 +306,7 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Handle click on option */
 	public handleOptionClick = (event: Event, option: SelectOption): void => {
 		event.stopPropagation();
+		if (this.disabled) return;
 		this.selectOption(option);
 	};
 
@@ -318,23 +346,31 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 		const toggleEvent = event as ToggleEvent;
 
 		if (toggleEvent.newState === 'open') {
+			this.optionsRendered = true;
 			this.isOpen = true;
 			this.focusedIndex = this.getInitialFocusIndex();
+			this._scrollOnRender = true;
 			this.startPositioning();
 			this.elementRef.dispatchEvent(
 				new CustomEvent('ml:open', { bubbles: true, composed: true })
 			);
 		} else {
-			this.isOpen = false;
-			this.focusedIndex = -1;
-			this.search = '';
-			this._typeaheadBuffer = '';
+			this.resetOpenState();
 			this._lastCloseTime = Date.now();
-			this.stopPositioning();
 			this.elementRef.dispatchEvent(
 				new CustomEvent('ml:close', { bubbles: true, composed: true })
 			);
 		}
+	}
+
+	/** Put every piece of open-dropdown state back to closed. */
+	private resetOpenState(): void {
+		this.isOpen = false;
+		this.focusedIndex = -1;
+		this.search = '';
+		this._typeaheadBuffer = '';
+		this._scrollOnRender = false;
+		this.stopPositioning();
 	}
 
 	/** Keep the dropdown positioned while open (repositions on scroll/resize). */
@@ -358,12 +394,19 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 	private onKeyDown(event: KeyboardEvent): void {
 		if (this.disabled) return;
 
-		const target = event.target as HTMLElement | null;
-		const isSearchInput = target?.classList?.contains('ml-select__search') ?? false;
+		// This listener is on the host, where `event.target` is retargeted to the
+		// host itself. Only the composed path names the element that was typed in.
+		const origin = event.composedPath()[0] as HTMLElement | undefined;
+		const isSearchInput = origin?.classList?.contains('ml-select__search') ?? false;
 
 		switch (event.key) {
 			case 'Enter':
 			case ' ':
+				// A tag's remove button handles its own activation.
+				if (origin?.classList?.contains('ml-select__tag-remove')) {
+					return;
+				}
+
 				// Space types a space in the search box, but Enter must commit
 				// the focused option from there too — in multiple mode the
 				// search input holds focus for the whole interaction, so Enter
@@ -461,7 +504,9 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 		const startIndex = this.isOpen
 			? this.focusedIndex
 			: options.findIndex((opt) => opt.value === this.value);
-		const matchIndex = this.findTypeaheadMatch(query, startIndex);
+		// A longer prefix may still match the current option, so refining a search
+		// starts AT it; a single (or repeated) letter moves on to the next match.
+		const matchIndex = this.findTypeaheadMatch(query, query.length > 1 ? startIndex - 1 : startIndex);
 		if (matchIndex < 0) return;
 
 		if (this.isOpen) {
@@ -472,15 +517,17 @@ export class SelectComponent implements IElementRef, OnCreate, OnDestroy {
 
 		if (this.multiple) return;
 
-		this.selectOption(options[matchIndex]);
+		if (options[matchIndex].value !== this.value) {
+			this.selectOption(options[matchIndex]);
+		}
 	}
 
-	/** Find the first enabled option whose label starts with query, searching forward from startIndex + 1 and wrapping */
+	/** Find the first enabled option whose label starts with query, searching forward from startIndex + 1 and wrapping. */
 	private findTypeaheadMatch(query: string, startIndex: number): number {
 		const options = this.getActiveOptions();
 
 		for (let offset = 1; offset <= options.length; offset++) {
-			const index = (startIndex + offset) % options.length;
+			const index = (Math.max(startIndex, -1) + offset) % options.length;
 			const option = options[index];
 			if (!option.disabled && option.label.toLowerCase().startsWith(query)) {
 				return index;

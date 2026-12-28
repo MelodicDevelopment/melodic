@@ -42,8 +42,8 @@ export const appShellStyles = () => css`
 		display: block;
 		height: 100%;
 
-		/* Viewport width below which the sidebar becomes a drawer. Kept in one
-		   place so the CSS media query and the component's matchMedia agree. */
+		/* Viewport width below which the sidebar becomes a drawer. Read by the
+		   component's matchMedia, which sets the --mobile class used below. */
 		--ml-app-shell-mobile-breakpoint: 768px;
 	}
 
@@ -183,60 +183,58 @@ export const appShellStyles = () => css`
 	}
 
 	/* ============================================
-	   MOBILE BACKDROP
+	   MOBILE: SIDEBAR AS A DRAWER
+
+	   Keyed on the class the component sets from its own media query, not on
+	   a second @media here: a different --ml-app-shell-mobile-breakpoint
+	   would leave the two out of step, with a visible but inert sidebar.
 	   ============================================ */
-	.ml-app-shell__backdrop {
-		display: none;
+	.ml-app-shell--mobile {
+		grid-template-columns: 1fr;
 	}
 
-	/* ============================================
-	   RESPONSIVE: MOBILE (<768px)
-	   ============================================ */
-	@media (max-width: 767px) {
-		.ml-app-shell {
-			grid-template-columns: 1fr;
-		}
+	.ml-app-shell--mobile .ml-app-shell__sidebar {
+		position: fixed;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		z-index: 50;
+		transform: translateX(-100%);
+		transition: transform var(--ml-app-shell-sidebar-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
+		border-right: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
+		background-color: var(--ml-app-shell-sidebar-bg, var(--ml-color-surface));
+	}
 
-		.ml-app-shell__sidebar {
-			position: fixed;
-			top: 0;
-			left: 0;
-			bottom: 0;
-			z-index: 50;
-			width: var(--ml-app-shell-sidebar-width, var(--ml-sidebar-width, 280px));
-			transform: translateX(-100%);
-			transition: transform var(--ml-app-shell-sidebar-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
-			border-right: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
-			background-color: var(--ml-app-shell-sidebar-bg, var(--ml-color-surface));
-		}
+	.ml-app-shell--mobile:not(.ml-app-shell--sidebar-collapsed) .ml-app-shell__sidebar {
+		width: var(--ml-app-shell-sidebar-width, var(--ml-sidebar-width, 280px));
+	}
 
-		.ml-app-shell--sidebar-right .ml-app-shell__sidebar {
-			left: auto;
-			right: 0;
-			transform: translateX(100%);
-			border-left: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
-			border-right: none;
-		}
+	.ml-app-shell--mobile.ml-app-shell--sidebar-right .ml-app-shell__sidebar {
+		left: auto;
+		right: 0;
+		transform: translateX(100%);
+		border-left: var(--ml-app-shell-border-width, var(--ml-border)) solid var(--ml-app-shell-border-color, var(--ml-color-border));
+		border-right: none;
+	}
 
-		.ml-app-shell__sidebar--mobile-open {
-			transform: translateX(0);
-		}
+	/* Both sides: the root's modifiers keep this above the closed state. */
+	.ml-app-shell--mobile.ml-app-shell--mobile-open .ml-app-shell__sidebar {
+		transform: none;
+	}
 
-		/* Backdrop */
-		.ml-app-shell__backdrop {
-			display: block;
-			position: fixed;
-			inset: 0;
-			z-index: 40;
-			background-color: var(--ml-app-shell-backdrop-bg, rgba(0, 0, 0, 0.4));
-			opacity: 0;
-			pointer-events: none;
-			transition: opacity var(--ml-app-shell-backdrop-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
-		}
+	/* Rendered on mobile only. */
+	.ml-app-shell__backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background-color: var(--ml-app-shell-backdrop-bg, rgba(0, 0, 0, 0.4));
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--ml-app-shell-backdrop-transition, var(--ml-duration-200)) var(--ml-ease-in-out);
+	}
 
-		.ml-app-shell__backdrop--visible {
-			opacity: 1;
-			pointer-events: auto;
-		}
+	.ml-app-shell__backdrop--visible {
+		opacity: 1;
+		pointer-events: auto;
 	}
 `;

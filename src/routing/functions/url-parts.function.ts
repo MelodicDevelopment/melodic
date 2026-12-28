@@ -79,5 +79,19 @@ export function toRootRelative(path: string): string | null {
 		}
 	}
 
-	return path.startsWith('/') ? path : `/${path}`;
+	const rooted = path.startsWith('/') ? path : `/${path}`;
+
+	try {
+		// URL parsers read `\` as `/` and drop tabs and newlines, so `/\host/x`
+		// is another origin even though it looks like a path.
+		// Compared by protocol and host: `file:` pages have no usable origin.
+		const url = new URL(rooted, window.location.href);
+		if (url.protocol !== window.location.protocol || url.host !== window.location.host) {
+			return null;
+		}
+	} catch {
+		// No usable base URL (about:blank): nothing to compare against.
+	}
+
+	return rooted;
 }

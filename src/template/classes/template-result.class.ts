@@ -32,6 +32,11 @@ const templateCache = new Map<string, ITemplateCache>();
 // never re-parsed just because more than 500 others were used since: the
 // string-keyed LRU now only de-duplicates distinct literals with equal text.
 const templateCacheByStrings = new WeakMap<TemplateStringsArray, ITemplateCache>();
+// The same for `svg` templates: equal strings parse to different elements.
+const svgTemplateCacheByStrings = new WeakMap<TemplateStringsArray, ITemplateCache>();
+
+/** `previousValue` of a part whose last commit threw: equal to no bound value. */
+const UNCOMMITTED = Symbol('uncommitted');
 
 // Attributes whose value the browser treats as a URL it may navigate to or load.
 const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
@@ -392,13 +397,18 @@ export class TemplateResult {
 		return getTemplateKey(this.strings);
 	}
 
+	/** True for `svg` templates, whose markup is parsed as children of an `<svg>`. */
+	protected get isSvg(): boolean {
+		return false;
+	}
+
 	/**
 	 * Optimized render for single-use containers (like repeat items).
 	 * Returns the rendered nodes directly.
 	 */
 	public renderOnce(container: DocumentFragment): Node[] {
 		const target = container as RenderedContainer<DocumentFragment>;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 		const cache = this.getTemplate(templateKey);
 		const clone = cache.element.content.cloneNode(true);
 		const parts = this.prepareParts(clone, cache);
@@ -414,7 +424,7 @@ export class TemplateResult {
 
 	public renderInto(container: Element | DocumentFragment): void {
 		const target = container as RenderedContainer<Element | DocumentFragment>;
-		const templateKey = getTemplateKey(this.strings);
+		const templateKey = this.templateKey;
 
 		// First render - clone and prepare
 		const existingKey = target.__templateKey;
@@ -475,7 +485,8 @@ export class TemplateResult {
 	}
 
 	private getTemplate(key: string): ITemplateCache {
-		const byStrings = templateCacheByStrings.get(this.strings);
+		const cacheByStrings = this.isSvg ? svgTemplateCacheByStrings : templateCacheByStrings;
+		const byStrings = cacheByStrings.get(this.strings);
 		if (byStrings) {
 			return byStrings;
 		}
@@ -487,7 +498,7 @@ export class TemplateResult {
 			// template, not the least recently created one.
 			templateCache.delete(key);
 			templateCache.set(key, cached);
-			templateCacheByStrings.set(this.strings, cached);
+			cacheByStrings.set(this.strings, cached);
 			return cached;
 		}
 
@@ -594,7 +605,12 @@ export class TemplateResult {
 		// it needs a policy-name contract with consumers and a fallback for
 		// browsers without the API, for no XSS-surface reduction here.
 		const element = document.createElement('template');
-		element.innerHTML = html;
+		element.innerHTML = this.isSvg ? `<svg>${html}</svg>` : html;
+		if (this.isSvg) {
+			// The wrapper is only there to put the parser in the SVG namespace.
+			const wrapper = element.content.firstChild as Element;
+			wrapper.replaceWith(...wrapper.childNodes);
+		}
 
 		// Pre-compute part paths by walking template DOM once
 		const partPaths: IPartPath[] = [];
@@ -748,7 +764,7 @@ export class TemplateResult {
 		this.stripMarkers(element.content, partPaths);
 
 		cached = { element, parts, partPaths };
-		templateCacheByStrings.set(this.strings, cached);
+		cacheByStrings.set(this.strings, cached);
 		if (templateCache.size >= 500) {
 			const oldestKey = templateCache.keys().next().value;
 			if (oldestKey) {
@@ -1123,7 +1139,7 @@ export class TemplateResult {
 		if (part.nestedContainer) {
 			const existingKey = (part.nestedContainer as RenderedContainer<DocumentFragment>).__templateKey;
 
-			if (existingKey === getTemplateKey(template.strings)) {
+			if (existingKey === template.templateKey) {
 				// Same structure — update existing DOM nodes in place
 				template.renderInto(part.nestedContainer);
 				return;
@@ -1501,192 +1517,210 @@ export class TemplateResult {
 	private commit(parts: ITemplatePart[]): void {
 		for (const part of parts) {
 			const value = this.values[part.index];
-			const isCompositeAttribute = part.type === 'attribute' && part.attributeIndices && part.attributeStrings;
 
-			// Skip unchanged values (but not for directives or action parts - they manage their own state)
-			// Action parts with index < 0 are static and have their own skip logic
-			if (!isCompositeAttribute && !isDirective(value) && part.type !== 'action' && part.previousValue === value) {
+			// Skip unchanged values, but not directives, composite attributes or
+			// action parts, which manage their own state.
+			if (part.previousValue === value && part.type !== 'action' && !part.attributeStrings && !isDirective(value)) {
 				continue;
 			}
 
-			switch (part.type) {
-				case 'node':
-					if (part.node) {
-						const wasDirective = isDirective(part.previousValue);
-						const nowDirective = isDirective(value);
+			try {
+				this.commitPart(part, value);
+			} catch (error) {
+				// The part may have let go of its old content already, so what it
+				// showed before is no longer true: returning to that value has to
+				// render, not be skipped as unchanged. Two parts keep their value:
+				// one still holding directive state (it marks whose state that is,
+				// and directives are never skipped), and a composite attribute,
+				// which records only what it has written.
+				if (part.directiveState === undefined && !part.attributeStrings) {
+					part.previousValue = UNCOMMITTED;
+				}
+				throw error;
+			}
+		}
+	}
 
-						// Transition from directive → non-directive: clean up directive DOM
-						if (wasDirective && !nowDirective && part.directiveState) {
+	private commitPart(part: ITemplatePart, value: unknown): void {
+		const isCompositeAttribute = part.type === 'attribute' && part.attributeIndices && part.attributeStrings;
+
+		switch (part.type) {
+			case 'node':
+				if (part.node) {
+					const wasDirective = isDirective(part.previousValue);
+					const nowDirective = isDirective(value);
+
+					// Transition from directive → non-directive: clean up directive DOM
+					if (wasDirective && !nowDirective && part.directiveState) {
+						this.clearDirectiveDOM(part);
+					}
+
+					// Transition from non-directive → directive: clean up rendered nodes
+					if (!wasDirective && nowDirective) {
+						this.clearRenderedNodes(part);
+					}
+
+					// Handle directives
+					if (nowDirective) {
+						// Transition between two DIFFERENT directive types: never hand
+						// one directive's state to another. Dispose the old directive's
+						// state and DOM, then let the new directive start fresh.
+						if (part.directiveState !== undefined && part.directiveType !== value.type) {
 							this.clearDirectiveDOM(part);
 						}
-
-						// Transition from non-directive → directive: clean up rendered nodes
-						if (!wasDirective && nowDirective) {
-							this.clearRenderedNodes(part);
-						}
-
-						// Handle directives
-						if (nowDirective) {
-							// Transition between two DIFFERENT directive types: never hand
-							// one directive's state to another. Dispose the old directive's
-							// state and DOM, then let the new directive start fresh.
-							if (part.directiveState !== undefined && part.directiveType !== value.type) {
-								this.clearDirectiveDOM(part);
-							}
-							part.directiveState = value.render(part.node, part.directiveState);
-							part.directiveType = value.type;
-						} else if (value instanceof TemplateResult) {
-							// Handle nested TemplateResult
-							this.renderNestedTemplate(part, value);
-						} else if (value instanceof Node) {
-							// Handle DOM Node
-							this.renderNode(part, value);
-						} else if (Array.isArray(value)) {
-							// Handle arrays of values
-							this.renderArray(part, value);
-						} else {
-							// Clear any previously rendered complex content
-							this.clearRenderedNodes(part);
-							part.node.textContent = String(value ?? '');
-						}
+						part.directiveState = value.render(part.node, part.directiveState);
+						part.directiveType = value.type;
+					} else if (value instanceof TemplateResult) {
+						// Handle nested TemplateResult
+						this.renderNestedTemplate(part, value);
+					} else if (value instanceof Node) {
+						// Handle DOM Node
+						this.renderNode(part, value);
+					} else if (Array.isArray(value)) {
+						// Handle arrays of values
+						this.renderArray(part, value);
+					} else {
+						// Clear any previously rendered complex content
+						this.clearRenderedNodes(part);
+						part.node.textContent = String(value ?? '');
 					}
-					break;
+				}
+				break;
 
-				case 'attribute':
-					if (part.node && part.name) {
-						const element = part.node as Element;
+			case 'attribute':
+				if (part.node && part.name) {
+					const element = part.node as Element;
 
-						// A composite attribute is handled as a whole — including when
-						// one of its segments is a directive. Checking `isDirective`
-						// first (as this used to) rendered the directive and dropped
-						// every static segment: `class="card ${classMap({active})}"`
-						// produced `class="active"`.
-						if (isCompositeAttribute) {
-							this.commitCompositeAttribute(part, element);
-							continue;
-						}
+					// A composite attribute is handled as a whole — including when
+					// one of its segments is a directive. Checking `isDirective`
+					// first (as this used to) rendered the directive and dropped
+					// every static segment: `class="card ${classMap({active})}"`
+					// produced `class="active"`.
+					if (isCompositeAttribute) {
+						this.commitCompositeAttribute(part, element);
+						return;
+					}
 
-						// Leaving a directive for a plain value: run its cleanup now,
-						// not whenever another directive happens to replace it.
-						if (!isDirective(value) && part.directiveState !== undefined) {
+					// Leaving a directive for a plain value: run its cleanup now,
+					// not whenever another directive happens to replace it.
+					if (!isDirective(value) && part.directiveState !== undefined) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = undefined;
+						part.directiveType = undefined;
+					}
+
+					// Handle directives
+					if (isDirective(value)) {
+						if (part.directiveState !== undefined && part.directiveType !== value.type) {
+							// Directive type switched — dispose the old state instead of
+							// passing it to a different directive.
 							disposeDirectiveState(part.directiveState);
 							part.directiveState = undefined;
-							part.directiveType = undefined;
 						}
-
-						// Handle directives
-						if (isDirective(value)) {
-							if (part.directiveState !== undefined && part.directiveType !== value.type) {
-								// Directive type switched — dispose the old state instead of
-								// passing it to a different directive.
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = undefined;
-							}
-							part.directiveState = value.render(element, part.directiveState, part.name);
-							part.directiveType = value.type;
-						} else if (typeof value === 'boolean' && part.name.startsWith('aria-')) {
-							// ARIA state attributes use the literal strings "true"/"false",
-							// never HTML boolean-attribute (present/absent) semantics.
-							element.setAttribute(part.name, String(value));
-						} else if (value === null || value === undefined || value === false) {
-							// Remove attribute for null, undefined, or false (boolean attributes)
-							element.removeAttribute(part.name);
-						} else if (value === true) {
-							// Boolean true sets empty attribute (e.g., disabled="")
-							element.setAttribute(part.name, '');
-						} else {
-							const text = String(value);
-							element.setAttribute(part.name, text);
-							warnScriptableAttribute(element, part.name, text);
-						}
+						part.directiveState = value.render(element, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else if (typeof value === 'boolean' && part.name.startsWith('aria-')) {
+						// ARIA state attributes use the literal strings "true"/"false",
+						// never HTML boolean-attribute (present/absent) semantics.
+						element.setAttribute(part.name, String(value));
+					} else if (value === null || value === undefined || value === false) {
+						// Remove attribute for null, undefined, or false (boolean attributes)
+						element.removeAttribute(part.name);
+					} else if (value === true) {
+						// Boolean true sets empty attribute (e.g., disabled="")
+						element.setAttribute(part.name, '');
+					} else {
+						const text = String(value);
+						element.setAttribute(part.name, text);
+						warnScriptableAttribute(element, part.name, text);
 					}
-					break;
+				}
+				break;
 
-				case 'boolean-attribute':
-					if (part.node && part.name) {
-						const element = part.node as Element;
-						if (value) {
-							element.setAttribute(part.name, '');
-						} else {
-							element.removeAttribute(part.name);
-						}
+			case 'boolean-attribute':
+				if (part.node && part.name) {
+					const element = part.node as Element;
+					if (value) {
+						element.setAttribute(part.name, '');
+					} else {
+						element.removeAttribute(part.name);
 					}
-					break;
+				}
+				break;
 
-				case 'property':
-					if (part.node && part.name) {
-						if (!isDirective(value) && part.directiveState !== undefined) {
+			case 'property':
+				if (part.node && part.name) {
+					if (!isDirective(value) && part.directiveState !== undefined) {
+						disposeDirectiveState(part.directiveState);
+						part.directiveState = undefined;
+						part.directiveType = undefined;
+					}
+
+					// Handle directives
+					if (isDirective(value)) {
+						if (part.directiveState !== undefined && part.directiveType !== value.type) {
 							disposeDirectiveState(part.directiveState);
 							part.directiveState = undefined;
-							part.directiveType = undefined;
 						}
+						part.directiveState = value.render(part.node as Element, part.directiveState, part.name);
+						part.directiveType = value.type;
+					} else {
+						if (part.name === 'innerHTML' || part.name === 'outerHTML') {
+							warnUnsafePropertyBinding(part.name);
+						}
+						(part.node as Element & Record<string, unknown>)[part.name] = value;
+					}
+				}
+				break;
 
-						// Handle directives
-						if (isDirective(value)) {
-							if (part.directiveState !== undefined && part.directiveType !== value.type) {
-								disposeDirectiveState(part.directiveState);
-								part.directiveState = undefined;
-							}
-							part.directiveState = value.render(part.node as Element, part.directiveState, part.name);
-							part.directiveType = value.type;
+			case 'event':
+				if (part.node && part.name) {
+					this.commitEventPart(part, value);
+				}
+				break;
+
+			case 'action':
+				if (part.node && part.name) {
+					const element = part.node as Element;
+
+					// Get directive value: dynamic (from values array) or static (from attribute)
+					const directiveValue = part.index >= 0 ? value : part.staticValue;
+
+					// Skip if value hasn't changed (for dynamic values)
+					if (part.index >= 0 && part.previousValue === directiveValue) {
+						return;
+					}
+
+					// For static directives, only run once (when actionCleanup is undefined)
+					if (part.index < 0 && part.actionCleanup !== undefined) {
+						return;
+					}
+
+					// Call previous cleanup if exists
+					if (part.actionCleanup) {
+						part.actionCleanup();
+						part.actionCleanup = undefined;
+					}
+
+					// Look up directive from registry
+					const directive = getAttributeDirective(part.name);
+					if (directive) {
+						const cleanup = directive(element, directiveValue, part.name);
+						if (typeof cleanup === 'function') {
+							part.actionCleanup = cleanup;
 						} else {
-							if (part.name === 'innerHTML' || part.name === 'outerHTML') {
-								warnUnsafePropertyBinding(part.name);
-							}
-							(part.node as Element & Record<string, unknown>)[part.name] = value;
+							// Mark as initialized even without cleanup
+							part.actionCleanup = () => {};
 						}
+					} else {
+						console.warn(`Attribute directive ':${part.name}' not found in registry`);
 					}
-					break;
-
-				case 'event':
-					if (part.node && part.name) {
-						this.commitEventPart(part, value);
-					}
-					break;
-
-				case 'action':
-					if (part.node && part.name) {
-						const element = part.node as Element;
-
-						// Get directive value: dynamic (from values array) or static (from attribute)
-						const directiveValue = part.index >= 0 ? value : part.staticValue;
-
-						// Skip if value hasn't changed (for dynamic values)
-						if (part.index >= 0 && part.previousValue === directiveValue) {
-							continue;
-						}
-
-						// For static directives, only run once (when actionCleanup is undefined)
-						if (part.index < 0 && part.actionCleanup !== undefined) {
-							continue;
-						}
-
-						// Call previous cleanup if exists
-						if (part.actionCleanup) {
-							part.actionCleanup();
-							part.actionCleanup = undefined;
-						}
-
-						// Look up directive from registry
-						const directive = getAttributeDirective(part.name);
-						if (directive) {
-							const cleanup = directive(element, directiveValue, part.name);
-							if (typeof cleanup === 'function') {
-								part.actionCleanup = cleanup;
-							} else {
-								// Mark as initialized even without cleanup
-								part.actionCleanup = () => {};
-							}
-						} else {
-							console.warn(`Attribute directive ':${part.name}' not found in registry`);
-						}
-					}
-					break;
-				default:
-					break;
-			}
-
-			part.previousValue = value;
+				}
+				break;
+			default:
+				break;
 		}
+
+		part.previousValue = value;
 	}
 }

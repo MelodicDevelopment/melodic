@@ -7,6 +7,7 @@ Melodic's template system provides an ultra-fast, declarative way to define comp
 - [Overview](#overview)
 - [The html Tag](#the-html-tag)
 - [The css Tag](#the-css-tag)
+- [The svg Tag](#the-svg-tag)
 - [The render Function](#the-render-function)
 - [Binding Types](#binding-types)
   - [Text Interpolation](#text-interpolation)
@@ -98,6 +99,27 @@ const styles = css`
 ```
 
 **Note:** The stylesheet text is used verbatim. `css` was once an alias of `html`, which sent styles through the HTML parser: entities were decoded and anything that looked like a tag was dropped, so `content: "&lt;b&gt;"` became `content: "<b>"`. That no longer happens. Interpolated values are inserted as text; another `css` result (for example a shared `resetStyles`) can be interpolated into a stylesheet.
+
+## The svg Tag
+
+```typescript
+import { svg } from '@melodicdev/core';
+```
+
+Use `svg` for a fragment that goes **inside** an `<svg>` element. `html` parses every template on its own, as HTML, so `` html`<circle>` `` creates an unknown HTML element that is never drawn, even when it ends up inside an `<svg>`.
+
+```typescript
+html`
+    <svg viewBox="0 0 100 20">
+        ${repeat(points, (p) => p.id, (p) => svg`<circle cx="${p.x}" cy="${p.y}" r="2" />`)}
+        ${when(showAxis, () => svg`<line x1="0" y1="19" x2="100" y2="19" />`)}
+    </svg>
+`
+```
+
+- The `<svg>` element itself, and anything written directly in the same template as it, stays in `html`
+- It returns a `TemplateResult` and takes the same bindings and directives as `html`; `svg` templates can be nested in each other
+- Quote the last attribute of a self-closing element: in `<circle r=${r}/>` the `/` becomes part of the unquoted value
 
 ## The render Function
 
@@ -717,7 +739,7 @@ export class LoginForm {
 ```typescript
 html`
     <div class="container">
-        <page-header .title=${pageTitle}></page-header>
+        <page-header .pageTitle=${pageTitle}></page-header>
 
         <main>
             ${items.map(item => html`
@@ -817,7 +839,7 @@ html`<p>Total=${total}</p>`;   // renders the value
 These positions still cannot carry a binding, and dev mode reports each one with the
 offending snippet:
 
-- inside a raw-text element (`<textarea>`, `<title>`)
+- inside a raw-text element (`<textarea>`, `<title>`, `<style>`)
 - in tag-name position (`` html`<${tag}>` ``)
 - inside an HTML comment
 

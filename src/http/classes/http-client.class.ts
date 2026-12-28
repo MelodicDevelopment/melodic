@@ -59,6 +59,27 @@ function createTimeoutSignal(ms: number): AbortSignal {
 	return controller.signal;
 }
 
+/**
+ * Merge header records by case-insensitive name; the later value wins. Two
+ * spellings of one name in the same record are sent as `old, new` by `fetch`.
+ */
+function mergeHeaders(...sources: Array<Record<string, string> | undefined>): Record<string, string> {
+	const merged = new Map<string, [string, string]>();
+
+	for (const source of sources) {
+		for (const [name, value] of Object.entries(source ?? {})) {
+			merged.set(name.toLowerCase(), [name, value]);
+		}
+	}
+
+	return Object.fromEntries(merged.values());
+}
+
+/** Whether an abort signal fired because of a timeout. */
+function isTimeout(signal: AbortSignal): boolean {
+	return signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+}
+
 export class HttpClient {
 	private _clientConfig: IHttpClientConfig;
 	private _requestManager = new RequestManager();
@@ -117,6 +138,12 @@ export class HttpClient {
 		let requestConfig: IRequestConfig = this.mergeConfig(config);
 		requestConfig = await this.executeRequestInterceptors(requestConfig);
 
+		// An interceptor may have added a header under another spelling. A
+		// `Headers` instance merges names itself, so it is passed through.
+		if (requestConfig.headers && !((requestConfig.headers as unknown) instanceof Headers)) {
+			requestConfig = { ...requestConfig, headers: mergeHeaders(requestConfig.headers) };
+		}
+
 		if (requestConfig.cancel?.cancelled) {
 			let cancelledResponse: IHttpResponse<T> = {
 				data: null as any,
@@ -134,10 +161,7 @@ export class HttpClient {
 		}
 
 		if (requestConfig.body instanceof FormData) {
-			const headers = { ...requestConfig.headers } as Record<string, string>;
-			delete headers['Content-Type'];
-			delete headers['content-type'];
-			requestConfig.headers = headers;
+			requestConfig.headers = Object.fromEntries(Object.entries(requestConfig.headers ?? {}).filter(([name]) => name.toLowerCase() !== 'content-type'));
 		} else if (this.shouldDefaultJsonContentType(requestConfig.body)) {
 			const headers = { ...requestConfig.headers } as Record<string, string>;
 			const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
@@ -200,7 +224,9 @@ export class HttpClient {
 			credentials: config.credentials,
 			mode: config.mode,
 			body: config.body,
-			responseType: config.responseType
+			responseType: config.responseType,
+			cache: config.cache,
+			redirect: config.redirect
 		});
 
 		let shared = this._requestManager.joinPendingRequest<T>(requestKey, callerSignal);
@@ -217,6 +243,7 @@ export class HttpClient {
 				...originalConfig,
 				signal: sharedController.signal,
 				abortController: undefined,
+				timeout: undefined,
 				deduplicate: false
 			};
 			const promise = this.executeRequest<T>(config, sharedController.signal)
@@ -252,8 +279,7 @@ export class HttpClient {
 		}
 
 		const toAbortError = (): AbortError => {
-			const timedOut = signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
-			return new AbortError(timedOut ? 'Request timed out' : 'Request aborted', config);
+			return new AbortError(isTimeout(signal) ? 'Request timed out' : 'Request aborted', config);
 		};
 
 		if (signal.aborted) {
@@ -307,8 +333,7 @@ export class HttpClient {
 
 				return this.internalRequest<T>({
 					...originalConfig,
-					_retryCount: retryCount + 1,
-					abortController: undefined
+					_retryCount: retryCount + 1
 				});
 			};
 
@@ -374,14 +399,24 @@ export class HttpClient {
 	}
 
 	private async executeRequest<T>(config: IRequestConfig, signal?: AbortSignal): Promise<IHttpResponse<T>> {
-		return fetch(config.url!, {
+		// `duplex` is required for a streaming body but missing from the DOM types.
+		const init: RequestInit & { duplex?: 'half' } = {
 			method: config.method,
 			headers: config.headers,
 			body: this.prepareBody(config.body),
 			credentials: config.credentials,
 			mode: config.mode,
+			cache: config.cache,
+			keepalive: config.keepalive,
+			redirect: config.redirect,
 			signal
-		})
+		};
+
+		if (config.body instanceof ReadableStream) {
+			init.duplex = 'half';
+		}
+
+		return fetch(config.url!, init)
 			.then(async (response) => {
 				const data = await this.parseResponse<T>(response, config.onProgress, config.responseType);
 
@@ -402,6 +437,11 @@ export class HttpClient {
 			.catch((error) => {
 				if (error instanceof HttpError) {
 					throw error;
+				}
+				// `fetch` rejects with whatever reason was given to `abort(reason)`,
+				// so ask the signal rather than the error.
+				if (signal?.aborted) {
+					throw new AbortError(isTimeout(signal) ? 'Request timed out' : 'Request aborted', config);
 				}
 				// A signal aborted via AbortSignal.timeout carries a TimeoutError
 				// DOMException as reason; fetch rejects with it directly.
@@ -455,7 +495,7 @@ export class HttpClient {
 			return {
 				...clientConfig,
 				...config,
-				headers: { ...config.headers },
+				headers: mergeHeaders(config.headers),
 				url
 			};
 		}
@@ -463,10 +503,7 @@ export class HttpClient {
 		return {
 			...this._clientConfig,
 			...config,
-			headers: {
-				...this._clientConfig.defaultHeaders,
-				...config.headers
-			},
+			headers: mergeHeaders(this._clientConfig.defaultHeaders, config.headers),
 			url
 		};
 	}
@@ -481,16 +518,20 @@ export class HttpClient {
 			return true;
 		}
 
-		const isAbsolute = ABSOLUTE_URL_PATTERN.test(url) || url.startsWith('//');
 		const pageHref = typeof location !== 'undefined' && typeof location.href === 'string' ? location.href : undefined;
 
-		if (!isAbsolute) {
-			// Resolved by fetch against the page: same origin by construction.
-			return true;
+		// Parsed the way fetch parses it, never judged by its spelling:
+		// `/\host/x`, `https:\\host/x` and ` https://host/x` all look relative
+		// but leave the origin.
+		let target: string;
+		try {
+			target = new URL(url, pageHref).origin;
+		} catch {
+			// A relative URL without a page to resolve it against.
+			return !ABSOLUTE_URL_PATTERN.test(url) && !url.startsWith('//');
 		}
 
 		try {
-			const target = new URL(url, pageHref).origin;
 			const baseUrl = this._clientConfig.baseURL;
 
 			if (baseUrl && (ABSOLUTE_URL_PATTERN.test(baseUrl) || baseUrl.startsWith('//')) && new URL(baseUrl, pageHref).origin === target) {
@@ -587,11 +628,11 @@ export class HttpClient {
 				chunks.push(value);
 				loaded += value.length;
 
-				onProgress({
-					loaded,
-					total: contentLength,
-					percentage: (loaded / contentLength) * 100
-				});
+				// `content-length` counts compressed bytes while the reader
+				// yields decompressed ones, so `loaded` can pass it.
+				const total = Math.max(contentLength, loaded);
+
+				onProgress({ loaded, total, percentage: (loaded / total) * 100 });
 			}
 
 			// Decode exactly like the non-progress path below — supplying

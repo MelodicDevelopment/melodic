@@ -33,6 +33,8 @@ export interface IRequestIdentity {
 	body?: HttpRequestBody;
 	/** How the body is decoded — a blob and a parsed object are not the same response. */
 	responseType?: string;
+	cache?: RequestCache;
+	redirect?: RequestRedirect;
 }
 
 export class RequestManager {
@@ -62,7 +64,9 @@ export class RequestManager {
 			identity.credentials ?? '',
 			identity.mode ?? '',
 			identity.body === undefined || identity.body === null ? '' : this.serializeBody(identity.body),
-			identity.responseType ?? ''
+			identity.responseType ?? '',
+			identity.cache ?? '',
+			identity.redirect ?? ''
 		]);
 	}
 

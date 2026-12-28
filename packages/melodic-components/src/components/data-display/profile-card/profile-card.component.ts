@@ -1,7 +1,8 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate } from '@melodicdev/core';
+import type { IElementRef, OnConnect } from '@melodicdev/core';
 import type { Size } from '../../../types/index.js';
-import { watchSlotPresence, defineLegacyAliases } from '../../../functions/index.js';
+import { defineLegacyAliases } from '../../../functions/index.js';
+import { watchSlots } from '../functions/watch-slots.function.js';
 import { profileCardTemplate } from './profile-card.template.js';
 import { profileCardStyles } from './profile-card.styles.js';
 
@@ -50,7 +51,7 @@ import { profileCardStyles } from './profile-card.styles.js';
 	styles: profileCardStyles,
 	attributes: ['name', 'subtitle', 'avatar', 'avatar-size']
 })
-export class ProfileCardComponent implements IElementRef, OnCreate {
+export class ProfileCardComponent implements IElementRef, OnConnect {
 	public elementRef!: HTMLElement;
 
 	/** Person name */
@@ -81,10 +82,10 @@ export class ProfileCardComponent implements IElementRef, OnCreate {
 			.slice(0, 2);
 	}
 
-	public onCreate(): void {
+	public onConnect(): void {
 		const shadow = this.elementRef.shadowRoot;
 		if (!shadow) return;
-		watchSlotPresence(shadow, (name, hasContent) => {
+		watchSlots(shadow, (name, hasContent) => {
 			if (name === 'details') this.hasDetails = hasContent;
 			else if (name === 'tags') this.hasTags = hasContent;
 			else if (name === 'actions') this.hasActions = hasContent;

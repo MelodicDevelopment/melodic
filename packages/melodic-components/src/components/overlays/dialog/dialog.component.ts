@@ -1,7 +1,7 @@
 import { MelodicComponent, Service } from '@melodicdev/core';
 import { dialogTemplate } from './dialog.template';
 import { dialogStyles } from './dialog.styles';
-import type { OnCreate, OnDestroy, OnRender, IElementRef } from '@melodicdev/core';
+import type { OnConnect, OnDisconnect, OnRender, IElementRef } from '@melodicdev/core';
 import { setCrossRootLabel } from '../../../utils/accessibility/cross-root-aria';
 import { newID, type UniqueID } from '../../../functions/new-id.function';
 import { DialogService } from './dialog.service';
@@ -13,7 +13,7 @@ import type { DialogRef } from './dialog-ref.class';
 	styles: dialogStyles,
 	attributes: ['label']
 })
-export class DialogComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class DialogComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/**
@@ -30,7 +30,7 @@ export class DialogComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 	private _dialogRef!: DialogRef;
 	private _registered = false;
 
-	public onCreate(): void {
+	public onConnect(): void {
 		this.registerDialog();
 		this.elementRef.shadowRoot?.addEventListener('slotchange', this.syncAccessibleName);
 		this.syncAccessibleName();
@@ -62,10 +62,12 @@ export class DialogComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 	};
 
 	private registerDialog(): void {
-		if (this._registered) return;
-
 		const dialogEl = this.elementRef.shadowRoot?.querySelector('dialog') as HTMLDialogElement;
 		if (!dialogEl) return;
+
+		// A plain move keeps the <dialog>, and so the DialogRef with the callbacks
+		// registered on it. Attached again after a teardown, it is a new element.
+		if (this._registered && this._dialogEl === dialogEl) return;
 
 		this._dialogEl = dialogEl;
 		this._dialogID = this.createDialogID();
@@ -74,13 +76,26 @@ export class DialogComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 		this._registered = true;
 	}
 
-	public onDestroy(): void {
-		// Only this element should be able to remove its own registration. On a
-		// re-render the new instance registers (same id) before this stale one
-		// tears down; passing our element lets the service ignore that delete.
+	public onDisconnect(): void {
 		this.elementRef.shadowRoot?.removeEventListener('slotchange', this.syncAccessibleName);
 		if (!this._registered) return;
-		this._dialogService.removeDialog(this._dialogID, this._dialogEl);
+
+		// A modal dialog that leaves the DOM drops out of the top layer but keeps
+		// its `open` attribute, and showModal() throws on it afterwards.
+		if (this._dialogEl.open) {
+			this._dialogRef.close();
+		}
+
+		// Deferred so that a plain move (reconnected in the same task) keeps the
+		// registration. onDestroy cannot do this: it runs once per component.
+		queueMicrotask(() => {
+			if (this.elementRef.isConnected || !this._registered) return;
+			this._registered = false;
+			// Only this element should be able to remove its own registration. On a
+			// re-render the new instance registers (same id) before this stale one
+			// tears down; passing our element lets the service ignore that delete.
+			this._dialogService.removeDialog(this._dialogID, this._dialogEl);
+		});
 	}
 
 	public open(): void {

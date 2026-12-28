@@ -4,6 +4,7 @@ import type { TabConfig } from './tabs.types.js';
 
 export function tabsTemplate(c: TabsComponent) {
 	const hasTabs = c.tabs.length > 0;
+	const tabStop = c.tabStop;
 
 	return html`
 		<div
@@ -28,7 +29,7 @@ export function tabsTemplate(c: TabsComponent) {
 							// active tab on every selection change, dropping keyboard
 							// focus to <body> mid arrow-navigation.
 							(tab) => tab.value,
-							(tab) => renderTabButton(c, tab)
+							(tab) => renderTabButton(c, tab, tab.value === tabStop)
 						)
 					: html`<slot name="tab" @slotchange=${c.handleTabSlotChange}></slot>`}
 			</div>
@@ -40,7 +41,7 @@ export function tabsTemplate(c: TabsComponent) {
 	`;
 }
 
-function renderTabButton(c: TabsComponent, tab: TabConfig) {
+function renderTabButton(c: TabsComponent, tab: TabConfig, isTabStop: boolean) {
 	const isActive = c.value === tab.value;
 
 	return html`
@@ -55,7 +56,7 @@ function renderTabButton(c: TabsComponent, tab: TabConfig) {
 			data-value=${tab.value}
 			aria-selected=${isActive}
 			aria-disabled=${tab.disabled || false}
-			tabindex=${isActive ? '0' : '-1'}
+			tabindex=${isTabStop ? '0' : '-1'}
 			?disabled=${tab.disabled}
 			@click=${() => c.handleTabClick(tab.value, tab.href)}
 		>

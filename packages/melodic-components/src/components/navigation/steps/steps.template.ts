@@ -5,6 +5,7 @@ import type { StepConfig } from './steps.types.js';
 export function stepsTemplate(c: StepsComponent) {
 	const hasSteps = c.steps.length > 0;
 	const isCompact = c.compact;
+	const tabStop = c.tabStop;
 
 	return html`
 		<div
@@ -28,7 +29,7 @@ export function stepsTemplate(c: StepsComponent) {
 							// destroys/recreates the focused step on selection change,
 							// dropping keyboard focus to <body> (see tabs.template).
 							(step) => step.value,
-							(step, index) => renderConfigStep(c, step, index)
+							(step, index) => renderConfigStep(c, step, index, step.value === tabStop)
 						)
 					: html`<slot name="step" @slotchange=${c.handleStepSlotChange}></slot>`}
 			</div>
@@ -46,7 +47,7 @@ export function stepsTemplate(c: StepsComponent) {
 	`;
 }
 
-function renderConfigStep(c: StepsComponent, step: StepConfig, index: number) {
+function renderConfigStep(c: StepsComponent, step: StepConfig, index: number, isTabStop: boolean) {
 	const allSteps = c.steps;
 	const isFirst = index === 0;
 	const isLast = index === allSteps.length - 1;
@@ -69,9 +70,10 @@ function renderConfigStep(c: StepsComponent, step: StepConfig, index: number) {
 			})}
 			role="tab"
 			data-value=${step.value}
+			aria-label=${isCompact && !isBar ? step.label : undefined}
 			aria-selected=${status === 'current'}
 			aria-disabled=${step.disabled || false}
-			tabindex=${status === 'current' ? '0' : '-1'}
+			tabindex=${isTabStop ? '0' : '-1'}
 			@click=${() => c.handleStepClick(step.value, step.href)}
 			@keydown=${(e: KeyboardEvent) => {
 				// A role="tab" div must activate on Enter/Space; arrows are

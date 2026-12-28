@@ -1,8 +1,9 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnCreate, OnDisconnect, OnRender } from '@melodicdev/core';
 import type { CalendarViewMode, CalendarEvent, CalendarDayCell, CalendarTimeColumn } from './calendar-view.types.js';
 import {
-	setCalendarLocale,
+	resolveCalendarLocale,
+	bucketEventsByDate,
 	toIsoDate,
 	parseDate,
 	addDays,
@@ -56,7 +57,7 @@ import { calendarViewStyles } from './calendar-view.styles.js';
 		'locale'
 	]
 })
-export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class CalendarViewComponent implements IElementRef, OnCreate, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Current view mode */
@@ -121,7 +122,14 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	public miniCalMonth = 0;
 	private _hasScrolledToTime = false;
 
-	private _boundCloseDropdown: ((e: Event) => void) | null = null;
+	/** Close the view dropdown on an outside click. */
+	private readonly _closeDropdown = (e: Event): void => {
+		if (!this.isViewDropdownOpen) return;
+		const dropdown = this.elementRef.shadowRoot?.querySelector('.ml-cv__view-dropdown');
+		if (dropdown && !e.composedPath().includes(dropdown)) {
+			this.isViewDropdownOpen = false;
+		}
+	};
 
 	// Current date object derived from the `date` attribute
 	private get _currentDate(): Date {
@@ -130,7 +138,6 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	}
 
 	public onCreate(): void {
-		setCalendarLocale(this.locale);
 		// Initialize date if not set
 		if (!this.date) {
 			const now = new Date();
@@ -140,32 +147,17 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 		const d = this._currentDate;
 		this.miniCalYear = d.getFullYear();
 		this.miniCalMonth = d.getMonth();
-
-		// Close dropdown on outside click
-		this._boundCloseDropdown = (e: Event) => {
-			if (!this.isViewDropdownOpen) return;
-			const path = e.composedPath();
-			const shadow = this.elementRef.shadowRoot;
-			if (!shadow) return;
-			const dropdown = shadow.querySelector('.ml-cv__view-dropdown');
-			if (dropdown && !path.includes(dropdown)) {
-				this.isViewDropdownOpen = false;
-			}
-		};
-		document.addEventListener('click', this._boundCloseDropdown, true);
 	}
 
-	public onDestroy(): void {
-		if (this._boundCloseDropdown) {
-			document.removeEventListener('click', this._boundCloseDropdown, true);
-		}
+	public onConnect(): void {
+		document.addEventListener('click', this._closeDropdown, true);
+	}
+
+	public onDisconnect(): void {
+		document.removeEventListener('click', this._closeDropdown, true);
 	}
 
 	public onRender(): void {
-		// Re-apply before every render, so a later `locale` write is picked up
-		// by the month/weekday getters the template is about to read.
-		setCalendarLocale(this.locale);
-
 		// Auto-scroll time grid to ~6 AM on initial load
 		if ((this.view === 'week' || this.view === 'day') && !this._hasScrolledToTime) {
 			const shadow = this.elementRef.shadowRoot;
@@ -182,7 +174,7 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	/* ── Header computed getters ── */
 
 	public get todayMonthAbbrev(): string {
-		return getMonthAbbrev(new Date());
+		return getMonthAbbrev(new Date(), this.locale);
 	}
 
 	public get todayDayNumber(): number {
@@ -190,7 +182,7 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	}
 
 	public get headerTitle(): string {
-		return formatMonthYear(this._currentDate);
+		return formatMonthYear(this._currentDate, this.locale);
 	}
 
 	public get weekNumber(): number {
@@ -204,10 +196,10 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 		if (this.view === 'week') {
 			const start = startOfWeek(this._currentDate, this.weekStartsOn);
 			const end = addDays(start, 6);
-			return formatDateRange(start, end);
+			return formatDateRange(start, end, this.locale);
 		}
 		// day view
-		return getDayName(this._currentDate);
+		return getDayName(this._currentDate, this.locale);
 	}
 
 	public get currentIsoDate(): string {
@@ -218,15 +210,16 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	/* ── Month view getters ── */
 
 	public get weekdayHeaders(): { short: string; full: string }[] {
-		return getWeekdayHeaders(this.weekStartsOn);
+		return getWeekdayHeaders(this.weekStartsOn, this.locale);
 	}
 
 	public get monthGrid(): CalendarDayCell[] {
 		const d = this._currentDate;
 		const grid = getMonthGrid(d.getFullYear(), d.getMonth(), this.weekStartsOn);
 		// Populate events for each day cell
+		const buckets = bucketEventsByDate(this.events, grid[0].iso, grid[grid.length - 1].iso);
 		for (const cell of grid) {
-			cell.events = getEventsForDate(this.events, cell.iso);
+			cell.events = buckets.get(cell.iso) ?? [];
 		}
 		return grid;
 	}
@@ -234,7 +227,7 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	/* ── Week view getters ── */
 
 	public get weekColumns(): CalendarTimeColumn[] {
-		return getWeekColumns(this._currentDate, this.weekStartsOn, this.events);
+		return getWeekColumns(this._currentDate, this.weekStartsOn, this.events, this.locale);
 	}
 
 	public get timeSlots(): { label: string; hour: number; minute: number }[] {
@@ -244,7 +237,7 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	/* ── Day view getters ── */
 
 	public get dayColumn(): CalendarTimeColumn {
-		return getDayColumn(this._currentDate, this.events);
+		return getDayColumn(this._currentDate, this.events, this.locale);
 	}
 
 	public get dayEvents(): CalendarEvent[] {
@@ -253,17 +246,17 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 
 	public get dayViewDateLabel(): string {
 		const d = this._currentDate;
-		return d.toLocaleDateString(this.locale || undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+		return d.toLocaleDateString(resolveCalendarLocale(this.locale), { weekday: 'long', month: 'long', day: 'numeric' });
 	}
 
 	/* ── Mini calendar getters (day view sidebar) ── */
 
 	public get miniCalendarTitle(): string {
-		return formatMonthYear(new Date(this.miniCalYear, this.miniCalMonth, 1));
+		return formatMonthYear(new Date(this.miniCalYear, this.miniCalMonth, 1), this.locale);
 	}
 
 	public get miniCalendarWeekdays(): string[] {
-		return getWeekdayHeaders(this.weekStartsOn).map((h) => h.short.charAt(0));
+		return getWeekdayHeaders(this.weekStartsOn, this.locale).map((h) => h.short.charAt(0));
 	}
 
 	public get miniCalendarGrid(): CalendarDayCell[] {
@@ -344,7 +337,11 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 	public rovingDay = '';
 
 	public get dayTabStop(): string {
-		const grid = this.monthGrid;
+		return this.dayTabStopIn(this.monthGrid);
+	}
+
+	/** `dayTabStop` for a grid already at hand; building one walks every event. */
+	public dayTabStopIn(grid: CalendarDayCell[]): string {
 		if (grid.length === 0) {
 			return '';
 		}
@@ -358,6 +355,8 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 
 	public handleDayKeyDown = (iso: string, event: KeyboardEvent): void => {
 		if (event.key === 'Enter' || event.key === ' ') {
+			// The cell holds buttons ("+N more", "+") that own these keys.
+			if (event.target !== event.currentTarget) return;
 			event.preventDefault();
 			this.handleDateClick(iso);
 			return;
@@ -381,6 +380,14 @@ export class CalendarViewComponent implements IElementRef, OnCreate, OnDestroy, 
 
 		const cell = this.elementRef.shadowRoot?.querySelector<HTMLElement>(`.ml-cv__day-cell[data-key="${next.iso}"]`);
 		cell?.focus();
+	};
+
+	/** Enter/Space on an event rendered as a `role="button"` element. */
+	public handleEventKeyDown = (event: CalendarEvent, keyboardEvent: KeyboardEvent): void => {
+		if (keyboardEvent.key !== 'Enter' && keyboardEvent.key !== ' ') return;
+		keyboardEvent.preventDefault();
+		keyboardEvent.stopPropagation();
+		this.handleEventClick(event);
 	};
 
 	public handleDateClick = (iso: string): void => {

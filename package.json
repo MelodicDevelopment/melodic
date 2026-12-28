@@ -109,6 +109,7 @@
 		"smoke:cdn": "node scripts/cdn-smoke-check.mjs",
 		"smoke:apps": "npm run build && npm run build:demo && node scripts/app-smoke-check.mjs",
 		"smoke:bundle": "node scripts/bundle-smoke-check.mjs",
+		"smoke:components": "node scripts/component-smoke-check.mjs",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
 		"test": "vitest",

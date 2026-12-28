@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { html, render, when } from '@melodicdev/core/template';
 // Importing the directive registers `:tooltip` and the ml-tooltip element.
 import { tooltipDirective } from '../../src/directives/tooltip.directive';
+import '../../src/components/forms/button/button.component';
 import { flush } from '../helpers/component-test-utils';
 
 describe(':tooltip directive', () => {
@@ -233,5 +234,30 @@ describe(':tooltip directive', () => {
 			expect(() => tooltipDirective(el, null)).not.toThrow();
 			expect(document.querySelector('ml-tooltip')).toBeNull();
 		});
+	});
+});
+
+describe(':tooltip on ml-button', () => {
+	it('describes the button inside it and removes the description with the directive', async () => {
+		const container = document.createElement('div');
+		document.body.appendChild(container);
+		const view = (tip: string) => html`<ml-button :tooltip=${tip}>Save</ml-button>`;
+		const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+		render(view('Tip'), container);
+		await settle();
+		const host = container.querySelector('ml-button')!;
+		const button = host.shadowRoot!.querySelector('button')!;
+		expect(button.getAttribute('aria-description')).toBe('Tip');
+		expect(host.hasAttribute('aria-description')).toBe(false);
+
+		render(view('Other'), container);
+		await settle();
+		expect(button.getAttribute('aria-description')).toBe('Other');
+
+		render(view(''), container);
+		await settle();
+		expect(button.hasAttribute('aria-description')).toBe(false);
+		document.body.innerHTML = '';
 	});
 });

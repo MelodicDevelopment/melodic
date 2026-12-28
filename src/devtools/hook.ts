@@ -70,7 +70,7 @@ declare global {
 
 const HOOK_KEY = '__MELODIC_DEVTOOLS_HOOK__';
 
-let hook: IMelodicDevtoolsHook | null | undefined;
+let hook: IMelodicDevtoolsHook | undefined;
 
 function createHook(): IMelodicDevtoolsHook {
 	const listeners = new Map<HookEventType | '*', Set<(event: IHookEvent) => void>>();
@@ -121,19 +121,20 @@ function createHook(): IMelodicDevtoolsHook {
 }
 
 /**
- * The hook, or `null` outside dev mode / outside a browser. Resolved once —
+ * The hook, or `null` outside dev mode / outside a browser. Once resolved it is kept —
  * an extension that installs `window.__MELODIC_DEVTOOLS_HOOK__` before page
  * scripts run wins, which is how a DevTools panel captures the very first
  * component definition.
  */
 export function getHook(): IMelodicDevtoolsHook | null {
-	if (hook !== undefined) {
+	if (hook) {
 		return hook;
 	}
 
+	// Not remembered: signals created while modules load ask before
+	// `bootstrap({ devMode: true })` has had a chance to turn dev mode on.
 	if (typeof window === 'undefined' || !isDevMode()) {
-		hook = null;
-		return hook;
+		return null;
 	}
 
 	hook = window[HOOK_KEY] ?? createHook();

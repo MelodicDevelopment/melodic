@@ -1,8 +1,8 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect } from '@melodicdev/core';
 import type { Placement } from '../../../types/index.js';
 import type { DropdownItemComponent } from './dropdown-item.component.js';
-import { OverlayPositioner, ToggleDismissGuard } from '../../../utils/overlay/index.js';
+import { OverlayPositioner, ToggleDismissGuard, isPopoverOpen } from '../../../utils/overlay/index.js';
 import { isDeepFocusWithin } from '../../../utils/accessibility/focus-trap.js';
 import { dropdownTemplate } from './dropdown.template.js';
 import { dropdownStyles } from './dropdown.styles.js';
@@ -34,7 +34,7 @@ type DropdownItemElement = HTMLElement & DropdownItemComponent;
 	styles: dropdownStyles,
 	attributes: ['placement', 'offset', 'arrow']
 })
-export class DropdownComponent implements IElementRef, OnCreate, OnDestroy {
+export class DropdownComponent implements IElementRef, OnConnect, OnDisconnect {
 	public elementRef!: HTMLElement;
 
 	/** Menu placement relative to trigger */
@@ -64,7 +64,9 @@ export class DropdownComponent implements IElementRef, OnCreate, OnDestroy {
 	// never yanked away from an element the user just clicked outside the menu.
 	private _restoreFocusOnClose = false;
 
-	public onCreate(): void {
+	// Listeners follow every connect: the menu element is rendered anew when the
+	// component is attached again after a teardown.
+	public onConnect(): void {
 		const menuEl = this.getMenuEl();
 		if (menuEl) {
 			menuEl.addEventListener('toggle', this.handleToggle);
@@ -76,8 +78,7 @@ export class DropdownComponent implements IElementRef, OnCreate, OnDestroy {
 		this.syncTriggerAria();
 	}
 
-	public onDestroy(): void {
-		this._positioner.stop();
+	public onDisconnect(): void {
 		const menuEl = this.getMenuEl();
 		if (menuEl) {
 			menuEl.removeEventListener('toggle', this.handleToggle);
@@ -85,12 +86,22 @@ export class DropdownComponent implements IElementRef, OnCreate, OnDestroy {
 		this.elementRef.removeEventListener('ml:item-select', this.handleItemSelect as EventListener);
 		this.elementRef.removeEventListener('keydown', this.handleKeyDown);
 		this.elementRef.shadowRoot?.removeEventListener('slotchange', this.syncTriggerAria);
+
+		// Leaving the DOM hides an open popover without a `toggle` event.
+		if (this.isOpen) {
+			this.markClosed();
+		}
+		this._positioner.stop();
+	}
+
+	private isMenuOpen(menuEl: HTMLElement): boolean {
+		return isPopoverOpen(menuEl, this.isOpen);
 	}
 
 	/** Open the menu */
 	public open(): void {
 		const menuEl = this.getMenuEl();
-		if (menuEl && !this.isOpen) {
+		if (menuEl && !this.isMenuOpen(menuEl)) {
 			menuEl.showPopover();
 		}
 	}
@@ -98,54 +109,70 @@ export class DropdownComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Close the menu */
 	public close(): void {
 		const menuEl = this.getMenuEl();
-		if (menuEl && this.isOpen) {
+		if (menuEl && this.isMenuOpen(menuEl)) {
 			menuEl.hidePopover();
 		}
 	}
 
 	/** Toggle the menu */
 	public toggle = (): void => {
-		// A click on the trigger that just light-dismissed the open menu would
-		// otherwise reopen it. Swallow that one toggle.
-		if (this._dismissGuard.shouldSkipToggle()) {
-			return;
-		}
+		this.getMenuEl()?.togglePopover();
+	};
+
+	public handleTriggerPress = (): void => {
 		const menuEl = this.getMenuEl();
-		if (menuEl) {
-			menuEl.togglePopover();
+		this._dismissGuard.pressed(menuEl !== null && this.isMenuOpen(menuEl));
+	};
+
+	public handleTriggerClick = (event: MouseEvent): void => {
+		const menuEl = this.getMenuEl();
+		// The click that just light-dismissed the open menu must not reopen it.
+		if (menuEl && !this._dismissGuard.shouldSkipClick(event, this.isMenuOpen(menuEl))) {
+			this.toggle();
 		}
 	};
 
 	private readonly handleToggle = (event: Event): void => {
 		const toggleEvent = event as ToggleEvent;
 		if (toggleEvent.newState === 'open') {
+			const menuEl = this.getMenuEl();
+			// The event is queued: the menu may have left the DOM since.
+			if (!menuEl || !isPopoverOpen(menuEl, true)) return;
+
+			// close() then open() in one task arrives as a single "open" event:
+			// restore position and focus, but nothing was closed to report.
+			const wasOpen = this.isOpen;
 			this.isOpen = true;
 			this.startPositioning();
 			this.focusFirstItem();
-			this.elementRef.dispatchEvent(
-				new CustomEvent('ml:open', { bubbles: true, composed: true })
-			);
-		} else {
-			this.isOpen = false;
-			// Guard the immediately-following trigger click (if this dismiss was
-			// caused by clicking the trigger).
-			this._dismissGuard.dismissed();
+			if (!wasOpen) {
+				this.elementRef.dispatchEvent(
+					new CustomEvent('ml:open', { bubbles: true, composed: true })
+				);
+			}
+		} else if (this.isOpen) {
 			// Restore trigger focus only for keyboard dismissals or when focus is
 			// still inside the dropdown (e.g. an item was clicked). A pointer
 			// light-dismiss that moved focus elsewhere must not steal it back.
-			const shouldRestoreFocus = this._restoreFocusOnClose || isDeepFocusWithin(this.elementRef);
-			this._restoreFocusOnClose = false;
-			this.clearFocus();
-			this._positioner.stop();
-			if (shouldRestoreFocus) {
-				this.returnFocusToTrigger();
-			}
-			this.elementRef.dispatchEvent(
-				new CustomEvent('ml:close', { bubbles: true, composed: true })
-			);
+			this.markClosed(this._restoreFocusOnClose || isDeepFocusWithin(this.elementRef));
 		}
+		this._restoreFocusOnClose = false;
 		this.syncTriggerAria();
 	};
+
+	/** Reset the open state and report the close. */
+	private markClosed(restoreFocus = false): void {
+		this.isOpen = false;
+		this.clearFocus();
+		this._positioner.stop();
+		if (restoreFocus) {
+			this.returnFocusToTrigger();
+		}
+		this.syncTriggerAria();
+		this.elementRef.dispatchEvent(
+			new CustomEvent('ml:close', { bubbles: true, composed: true })
+		);
+	}
 
 	private readonly handleItemSelect = (event: CustomEvent): void => {
 		event.stopPropagation();

@@ -1,3 +1,45 @@
+# Migration Guide — Unreleased
+
+Nothing is removed. These are the places where corrected behaviour can differ from what an
+app relied on.
+
+## @melodicdev/core
+
+- **`onCreate` / `onConnect` run after a failed first render.** The render error is still
+  thrown, after the hooks.
+- **An observed attribute on a signal field writes into the signal.** On a form-control field
+  it is ignored, with a dev warning.
+- **`refreshGlobalStyles()` removes** global styles whose element is gone.
+- **`navigate('?x')` and `navigate('#x')` stay on the current page** instead of going to `/`.
+- **During back/forward, a guard's `currentPath`** is the page being left, not the target.
+- **Nested `patchValue` accepts partial objects** instead of throwing.
+- **`reset()` clears a group's own touched and dirty flags.**
+- **An aborted request always rejects with `AbortError`**, whatever reason was given.
+
+## @melodicdev/components
+
+- **Disabled or loading `ml-button`s do not fire `click`**, and do not open an overlay they
+  trigger.
+- **Popovers move focus into their content** on open and trap Tab, as documented.
+- **Removing or moving an open overlay closes it** and fires its close events.
+- **`ml-card clickable` is a tab stop** with `role="button"`, activated by Enter and Space.
+- **Typed times outside `min` / `max` are not committed.** `min` later than `max` spans
+  midnight.
+- **Date pickers show Gregorian years** in every locale. `ml-date-picker` with `locale` set
+  also localises its calendar.
+- **`ml-date-time-picker`: a date-only value clears the time.**
+- **Changing sort, filters or page from code clears index-based selection.** Set `row-key` to
+  keep it.
+- **Replacing `columns` on `ml-data-grid` keeps the user's order and widths** and drops
+  filters of removed columns. `server-side` no longer resets `currentPage` with new rows.
+- **Calendar events appear on every day they cover**; a date-only `end` is inclusive.
+- **`setCalendarLocale` is deprecated**; set `locale` on the component.
+- **Select and autocomplete options are not in the DOM until first open.** Tests that query
+  them must open the list first.
+- **`--ml-app-shell-mobile-breakpoint`** now moves the styles as well as the behaviour.
+
+---
+
 # Migration Guide — 4.1.0 (from 4.0.x)
 
 Changes in 4.1.0. Nothing is removed; these are the places where

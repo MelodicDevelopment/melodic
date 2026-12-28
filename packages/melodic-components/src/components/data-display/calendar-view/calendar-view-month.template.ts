@@ -1,9 +1,10 @@
 import { html, repeat, when, classMap } from '@melodicdev/core';
 import type { CalendarViewComponent } from './calendar-view.component.js';
 import type { CalendarDayCell, CalendarEvent } from './calendar-view.types.js';
-import { formatTime } from './calendar-view.utils.js';
+import { formatTime, getEventDays } from './calendar-view.utils.js';
 
-function renderEventPill(c: CalendarViewComponent, event: CalendarEvent) {
+/** An event as a pill, on day `iso` (it may have started on an earlier one). */
+export function renderEventPill(c: CalendarViewComponent, event: CalendarEvent, iso: string) {
 	const color = event.color || 'blue';
 	// A click-only <div> is invisible to keyboard and assistive tech; give the
 	// pill a button role, a tab stop and Enter/Space activation.
@@ -17,14 +18,9 @@ function renderEventPill(c: CalendarViewComponent, event: CalendarEvent) {
 			tabindex="0"
 			aria-label=${event.title}
 			@click=${(e: Event) => { e.stopPropagation(); c.handleEventClick(event); }}
-			@keydown=${(e: KeyboardEvent) => {
-				if (e.key !== 'Enter' && e.key !== ' ') return;
-				e.preventDefault();
-				e.stopPropagation();
-				c.handleEventClick(event);
-			}}
+			@keydown=${(e: KeyboardEvent) => c.handleEventKeyDown(event, e)}
 		>
-			${when(!event.allDay, () => html`
+			${when(!event.allDay && getEventDays(event).first === iso, () => html`
 				<span class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
 			`)}
 			<span class="ml-cv__event-pill-title">${event.title}</span>
@@ -35,26 +31,30 @@ function renderEventPill(c: CalendarViewComponent, event: CalendarEvent) {
 export function renderMonthView(c: CalendarViewComponent) {
 	const headers = c.weekdayHeaders;
 	const grid = c.monthGrid;
+	// Once per render: this was read per cell, rebuilding the grid 42 times.
+	const tabStop = c.dayTabStopIn(grid);
+	const weeks = Array.from({ length: grid.length / 7 }, (_, i) => grid.slice(i * 7, i * 7 + 7));
 	const today = new Date();
 	const todayDayIndex = today.getDay();
 	const weekStartsOn = c.weekStartsOn;
 
 	return html`
-		<div class="ml-cv__month">
-			<div class="ml-cv__weekday-header">
+		<div class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
+			<div class="ml-cv__weekday-header" role="row">
 				${repeat(headers, (h: { short: string; full: string }) => h.short, (h: { short: string; full: string }, i: number) => {
 					const dayIndex = (weekStartsOn + i) % 7;
 					return html`
 						<div class=${classMap({
 							'ml-cv__weekday': true,
 							'ml-cv__weekday--today': dayIndex === todayDayIndex
-						})}>${h.short}</div>
+						})} role="columnheader" aria-label=${h.full}>${h.short}</div>
 					`;
 				})}
 			</div>
 
-			<div class="ml-cv__month-grid">
-				${repeat(grid, (day: CalendarDayCell) => day.iso, (day: CalendarDayCell) => {
+			<div class="ml-cv__month-grid" role="rowgroup">
+				${repeat(weeks, (week: CalendarDayCell[]) => week[0].iso, (week: CalendarDayCell[]) => html`<div class="ml-cv__week-row" role="row">
+				${repeat(week, (day: CalendarDayCell) => day.iso, (day: CalendarDayCell) => {
 					const visible = day.events.slice(0, c.maxVisibleEvents);
 					const overflow = day.events.length - c.maxVisibleEvents;
 
@@ -65,7 +65,7 @@ export function renderMonthView(c: CalendarViewComponent) {
 								'ml-cv__day-cell--other-month': !day.isCurrentMonth
 							})}
 							role="gridcell"
-							tabindex=${day.iso === c.dayTabStop ? '0' : '-1'}
+							tabindex=${day.iso === tabStop ? '0' : '-1'}
 							data-key=${day.iso}
 							aria-label=${day.iso}
 							@click=${() => c.handleDateClick(day.iso)}
@@ -77,7 +77,7 @@ export function renderMonthView(c: CalendarViewComponent) {
 							})}>${day.date}</div>
 
 							<div class="ml-cv__day-events">
-								${repeat(visible, (e: CalendarEvent) => e.id, (e: CalendarEvent) => renderEventPill(c, e))}
+								${repeat(visible, (e: CalendarEvent) => e.id, (e: CalendarEvent) => renderEventPill(c, e, day.iso))}
 								${when(overflow > 0, () => html`
 									<button
 										type="button"
@@ -96,6 +96,7 @@ export function renderMonthView(c: CalendarViewComponent) {
 						</div>
 					`;
 				})}
+				</div>`)}
 			</div>
 		</div>
 	`;

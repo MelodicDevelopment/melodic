@@ -2,9 +2,12 @@ import { html, classMap, repeat, when } from '@melodicdev/core';
 import type { CalendarComponent, CalendarDay, CalendarMonth, CalendarYear } from './calendar.component.js';
 
 function dayGrid(c: CalendarComponent) {
+	// Rebuilds the month's days, so read it once rather than per cell.
+	const dayTabStop = c.dayTabStop;
+
 	return html`
 		<div class="ml-calendar__weekdays" role="row">
-			${repeat(c.weekdays, (d: string) => d, (d: string) => html`
+			${repeat(c.weekdays, (_: string, index: number) => index, (d: string) => html`
 				<span class="ml-calendar__weekday" role="columnheader">${d}</span>
 			`)}
 		</div>
@@ -22,9 +25,9 @@ function dayGrid(c: CalendarComponent) {
 					})}
 					?disabled=${day.isDisabled || !day.isCurrentMonth}
 					data-key=${day.iso}
-					tabindex=${day.iso === c.dayTabStop ? '0' : '-1'}
+					tabindex=${day.iso === dayTabStop ? '0' : '-1'}
 					aria-selected=${day.isSelected ? 'true' : 'false'}
-					aria-label=${day.iso}
+					aria-label=${c.dayLabel(day)}
 					@click=${() => c.selectDay(day)}
 				>
 					<span class="ml-calendar__day-number">${day.date}</span>

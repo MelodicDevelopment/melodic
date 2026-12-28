@@ -19,9 +19,10 @@ export function stepTemplate(c: StepComponent) {
 				'ml-step--compact': isCompact
 			})}
 			role="tab"
+			aria-label=${isCompact && !isBar && c.label ? c.label : undefined}
 			aria-selected=${c.status === 'current'}
 			aria-disabled=${c.disabled}
-			tabindex=${c.status === 'current' ? '0' : '-1'}
+			tabindex=${c.tabStop || (c.status === 'current' && !c.disabled) ? '0' : '-1'}
 			@click=${c.handleClick}
 			@keydown=${(e: KeyboardEvent) => {
 				if (e.key !== 'Enter' && e.key !== ' ') return;

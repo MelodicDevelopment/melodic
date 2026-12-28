@@ -60,8 +60,8 @@ export const dashboardPageStyles = () => css`
 		gap: var(--ml-dashboard-body-gap, var(--ml-space-6));
 	}
 
-	/* Default layout: 2/3 main + 1/3 aside */
-	.ml-dashboard--default .ml-dashboard__body {
+	/* Default layout with an aside: 2/3 main + 1/3 aside */
+	.ml-dashboard--with-aside .ml-dashboard__body {
 		grid-template-columns: 2fr 1fr;
 	}
 
@@ -99,7 +99,7 @@ export const dashboardPageStyles = () => css`
 	   RESPONSIVE
 	   ============================================ */
 	@media (max-width: 1024px) {
-		.ml-dashboard--default .ml-dashboard__body {
+		.ml-dashboard--with-aside .ml-dashboard__body {
 			grid-template-columns: 1fr;
 		}
 	}

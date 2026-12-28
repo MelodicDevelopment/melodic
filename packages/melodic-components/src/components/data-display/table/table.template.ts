@@ -12,7 +12,8 @@ export function tableTemplate(c: TableComponent) {
 			'ml-table--hoverable': c.hoverable,
 			'ml-table--row-clickable': c.clickableRows,
 			'ml-table--sticky-header': c.stickyHeader,
-			'ml-table--virtual': c.virtual
+			'ml-table--virtual': c.virtual,
+			'ml-table--loading': c.loading
 		})}>
 			${when(!!c.tableTitle || !!c.description, () => html`
 				<div class="ml-table__header">
@@ -25,9 +26,9 @@ export function tableTemplate(c: TableComponent) {
 			`)}
 
 			<div class="ml-table__wrapper">
-				<table>
+				<table aria-rowcount=${c.virtual ? c.sortedRows.length + 1 : undefined} aria-busy=${c.loading ? 'true' : undefined}>
 					<thead>
-						<tr>
+						<tr aria-rowindex=${c.virtual ? 1 : undefined}>
 							${when(c.selectable, () => html`
 								<th class="ml-table__check-cell">
 									<input
@@ -88,6 +89,7 @@ export function tableTemplate(c: TableComponent) {
 										'ml-table__row': true,
 										'ml-table__row--selected': c.isRowSelected(absoluteIndex)
 									})}
+									aria-rowindex=${c.virtual ? absoluteIndex + 2 : undefined}
 									tabindex=${c.clickableRows ? '0' : undefined}
 									@click=${() => c.handleRowClick(row, absoluteIndex)}
 									@keydown=${(e: KeyboardEvent) => c.handleRowKeyDown(row, absoluteIndex, e)}
@@ -125,6 +127,17 @@ export function tableTemplate(c: TableComponent) {
 						`)}
 					</tbody>
 				</table>
+				<div class="ml-table__state" role="status">
+					<div class=${classMap({
+						'ml-table__loading': true,
+						'ml-table__state--hidden': !c.loading,
+						'ml-table__state--sr-only': c.loading && c.sortedRows.length > 0
+					})}><slot name="loading">${c.loadingText}</slot></div>
+					<div class=${classMap({
+						'ml-table__empty': true,
+						'ml-table__state--hidden': !c.showEmpty
+					})}><slot name="empty">${c.emptyText}</slot></div>
+				</div>
 			</div>
 
 			<div class=${classMap({

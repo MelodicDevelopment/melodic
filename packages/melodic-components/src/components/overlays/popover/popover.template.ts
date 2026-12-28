@@ -4,7 +4,7 @@ import type { PopoverComponent } from './popover.component.js';
 export function popoverTemplate(c: PopoverComponent) {
 	return html`
 		<div class="ml-popover">
-			<div class="ml-popover__trigger" @click=${c.toggle}>
+			<div class="ml-popover__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div

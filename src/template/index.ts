@@ -20,7 +20,7 @@ export {
 export type * from './directives';
 
 // Functions
-export { html, css } from './functions/html.function';
+export { html, css, svg } from './functions/html.function';
 export { render } from './functions/render.function';
 export { disposePart, disposeParts, disposeContainerParts, disposeDirectiveState } from './functions/dispose.functions';
 

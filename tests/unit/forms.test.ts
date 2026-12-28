@@ -8,8 +8,7 @@ import {
 	createFormGroup,
 	createFormArray,
 	Validators,
-	createValidator,
-	registerDefaultMessages
+	createValidator
 } from '../../src/forms';
 import '../../src/forms/directives/form-control.directive';
 

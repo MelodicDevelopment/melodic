@@ -1,5 +1,118 @@
 # Changelog
 
+## Unreleased
+
+A review-driven pass (December 2026) over all three packages; findings and IDs are in
+`docs/REVIEW_2026-12-28.md`. No export, attribute, event, token or CLI command was removed.
+Behaviour changes are listed in `MIGRATION.md`.
+
+### @melodicdev/core
+
+#### Security
+
+- `HttpClient` no longer sends `defaultHeaders` and `credentials` to another origin when its
+  URL is disguised as a relative one (`/\host/x`, `https:\\host/x`, leading whitespace).
+
+#### Added
+
+- `svg` template tag for SVG fragments in nested templates.
+- `onError(error, phase)` component hook; return `true` to mark the error handled.
+- `Validators.requiredTrue`, and `valueAs: 'number'` for numeric model values from number
+  inputs (empty is `null`).
+- `signal` on guard and resolver contexts; it aborts when the navigation is superseded.
+- `cache`, `keepalive` and `redirect` request options.
+- `FormArray.push()` and `insert()` accept several controls, in one update.
+- `defineConfig` types accept partial nested overrides and overrides of inherited keys.
+
+#### Fixed: rendering and signals
+
+- `onCreate` and `onConnect` run even when the first render throws.
+- A value bound to a getter/setter property before the element upgraded was lost; rewriting
+  an accessor's last value now re-renders if its backing field had changed.
+- `refreshGlobalStyles()` replaces the global sheets instead of accumulating them.
+- `repeat()` rows and bindings recover after a template throws; duplicate keys keep order.
+- An observed attribute updates a signal field instead of replacing the signal.
+- A circular effect no longer cancels other queued effects.
+- Signal subscribers no longer inherit the writer's tracking or component ownership.
+- An effect that destroys itself runs its last cleanup.
+- Fake timers no longer cause false render-loop errors in later tests.
+- Dev mode warns about signal and function fields named after native properties.
+
+#### Fixed: routing
+
+- URL and view stay in sync when back/forward is redirected, blocked or superseded; a
+  blocked Forward can no longer reload the page.
+- `navigate('?page=2')` and `navigate('#top')` target the current page.
+- `navigate()` never rejects, and retries a page that failed to load.
+- Percent-encoded static paths match; `navigateByName` keeps `*` in values; router links put
+  the query before the hash; relative redirects work under pathless layouts.
+- Stale nested views are cleared, and Back from a `#hash` restores the scroll position.
+
+#### Fixed: HTTP, forms, state, config
+
+- Header names merge case-insensitively (an override used to send both values).
+- Any abort reason gives `AbortError`; `ReadableStream` bodies work; shared retries do not
+  inherit another caller's timeout; progress never exceeds 100%.
+- A failing async validator on a group or array no longer re-runs forever.
+- Nested `patchValue` accepts partial objects; `reset()` clears a group's own touched and
+  dirty flags; native selects follow the model when their options change.
+- `store.dispatch()` inside an effect no longer subscribes it to reducer reads; a handler
+  that throws synchronously no longer stops the others.
+- `defineConfig` keeps `Date`, `Map` and `URL` values intact.
+- The Vite styles plugin resolves relative `@import` and `url()`.
+
+### @melodicdev/components
+
+#### Added
+
+- `ml-table` / `ml-data-grid`: selection by `row-key` (`selectedKeys`), `loading`,
+  `empty-text`, `loading-text`, and `empty` / `loading` slots.
+- `ml-data-grid`: `total-rows`, which makes `server-side` paging work.
+- `ml-calendar`, `ml-date-picker`, `ml-date-time-picker`: `locale` and `week-starts-on`.
+- `getFocusableElements` accepts `{ tabbable: true }`.
+- The CDN bundle now includes autocomplete, file-upload, time-picker and date-time-picker.
+
+#### Fixed
+
+- Dropdown and popover close when their trigger is clicked again; the popover focus trap
+  works; back-to-back `open()` / `close()` calls are honoured; overlays follow scrolling
+  inside `ml-app-shell` and `ml-drawer`.
+- `disableClose` dialogs survive repeated Escape; dragging a text selection onto the backdrop
+  no longer closes dialogs and drawers.
+- The multi-select search box can be typed in; time picker fields can be typed in.
+- Disabled and loading `ml-button`s no longer fire `click`.
+- Virtual tables no longer go blank when rows shrink while scrolled.
+- `ml-calendar-view`: month navigation no longer skips months, multi-day and all-day events
+  appear, short events are sized correctly, and each instance has its own locale.
+- Overlays, pickers, selects, tabs, steps, sidebar and other components keep working after
+  being removed and re-attached.
+- `ml-form-field` and radio groups no longer enable controls that were disabled themselves;
+  radio groups and multiple selects can be reset; async autocomplete keeps its selections.
+- Date pickers always use Gregorian dates (`th-TH`, `fa-IR` corrupted them).
+- Disabled sidebar links do not navigate; routed tabs and steps honour the initial URL.
+- The mobile sidebar opens with `sidebar-position="right"`; tooltips are positioned correctly
+  inside dialogs and popovers.
+- `NaN` sorts last; `.tar.gz`-style `accept` values work.
+- Accessibility: names, descriptions, roles and keyboard access across form, navigation,
+  table, calendar, card and tooltip components.
+
+#### Performance
+
+- `ml-calendar-view` month render with 1,000 events: 252 ms to 3 ms.
+- `ml-data-grid` render with 60 columns: 8.2 ms to 3.5 ms.
+- `ml-select` and `ml-autocomplete` create their options on first open.
+
+### @melodicdev/cli
+
+- `add lib` refuses a package name that already exists; a second app with the same name gets
+  its own script names; `add` checks project files before writing anything.
+- Generated components pass the scaffold's lint.
+
+### Repository
+
+- `npm run lint` is clean and blocks CI. `npm run smoke:components` drives the component
+  bundle in headless Chrome with real mouse and keyboard input.
+
 ## 4.2.0 (`@melodicdev/components` only)
 
 - `ml-input` exposes two new field tokens: `--ml-input-text-align` (default `start`) and

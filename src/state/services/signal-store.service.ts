@@ -9,6 +9,7 @@ import { type ReadonlySignal, type Signal, batch, computed, untracked } from '..
 import { getActiveComponent } from '../../components/functions/active-component.functions';
 import { getSelectorCacheKey } from '../functions/selector-cache-key.function';
 import { getComponentCachedSelect } from '../functions/component-select-cache.function';
+import { runEffect } from '../functions/run-effect.function';
 import { devtoolsListening, emitDevtools } from '../../devtools/hook';
 
 type ReducerIndexEntry<S> = { key: keyof S; reducer: ActionReducer<S[keyof S], Action> };
@@ -100,6 +101,12 @@ export class SignalStoreService<S> {
 	public dispatch<T extends ActionIdentifier, P extends ActionPayload>(action: TypedAction<T, P>): void;
 	public dispatch<K extends keyof S, T extends ActionIdentifier, P extends ActionPayload>(key: K, action: TypedAction<T, P>): void;
 	public dispatch<K extends keyof S, T extends ActionIdentifier, P extends ActionPayload>(x: K | TypedAction<T, P>, y?: TypedAction<T, P>): void {
+		// A dispatch inside an `effect()` or a render must not subscribe the
+		// caller to the slices its reducers read, or it re-runs itself.
+		untracked(() => this.runDispatch(x, y));
+	}
+
+	private runDispatch<K extends keyof S, T extends ActionIdentifier, P extends ActionPayload>(x: K | TypedAction<T, P>, y?: TypedAction<T, P>): void {
 		const key = typeof x === 'string' ? x : undefined;
 		const action: TypedAction<T, P> = (typeof x === 'string' ? y : x) as TypedAction<T, P>;
 
@@ -182,8 +189,7 @@ export class SignalStoreService<S> {
 	 */
 	private runEffects<T extends ActionIdentifier, P extends ActionPayload>(actionEffects: ActionEffect[], action: TypedAction<T, P>): void {
 		actionEffects.forEach((effect) => {
-			effect
-				.effect(action)
+			runEffect(effect, action)
 				.then((newAction) => {
 					if (newAction === undefined) {
 						return;

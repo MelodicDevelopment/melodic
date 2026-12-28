@@ -8,7 +8,10 @@ const ignorePatterns = [
 	'**/lib/**',
 	'**/node_modules/**',
 	'**/coverage/**',
-	'**/.vite/**'
+	'**/.vite/**',
+	// Generated output that is committed to the repo.
+	'bundle/**',
+	'packages/melodic-components/assets/**'
 ];
 
 export default [
@@ -30,7 +33,8 @@ export default [
 			'brace-style': ['error', '1tbs'],
 			'curly': ['error', 'all'],
 			'default-case': 'error',
-			'eqeqeq': ['error', 'always'],
+			// `x == null` is the idiomatic null-or-undefined check.
+			'eqeqeq': ['error', 'always', { null: 'ignore' }],
 			'no-fallthrough': 'error',
 			'no-var': 'error',
 			'one-var': ['error', 'never'],
@@ -49,8 +53,11 @@ export default [
 				{ selector: 'function', modifiers: ['exported'], format: ['camelCase', 'PascalCase'] },
 				{ selector: 'variable', modifiers: ['exported', 'const'], format: ['camelCase', 'PascalCase', 'UPPER_CASE'] },
 				{ selector: 'classMethod', format: ['camelCase'] },
+				// `private readonly _onClick = () => …` and `_onClick()` are both in use.
+				{ selector: 'classMethod', modifiers: ['private'], format: ['camelCase'], leadingUnderscore: 'allow' },
 				{ selector: 'function', format: ['camelCase'] },
-				{ selector: 'parameter', format: ['camelCase'] },
+				// `_event`: an intentionally unused parameter that keeps its name.
+				{ selector: 'parameter', format: ['camelCase'], leadingUnderscore: 'allow' },
 				{ selector: 'variable', modifiers: ['const'], format: ['camelCase', 'PascalCase', 'UPPER_CASE'] },
 				{ selector: 'variable', format: ['camelCase', 'PascalCase'] },
 				{ selector: 'classProperty', modifiers: ['private'], format: ['camelCase'], leadingUnderscore: 'require' },
@@ -64,11 +71,19 @@ export default [
 			'@typescript-eslint/no-unused-vars': [
 				'error',
 				{
-					argsIgnorePattern: '^_+$',
+					argsIgnorePattern: '^_',
 					caughtErrorsIgnorePattern: '^_+$',
 					varsIgnorePattern: '^_+$'
 				}
 			]
+		}
+	},
+	{
+		// Fixtures, demo apps and scaffolds are written the way the docs show
+		// application code: public members without the keyword.
+		files: ['tests/**', '**/tests/**', 'web/**', 'packages/cli/templates/**'],
+		rules: {
+			'@typescript-eslint/explicit-member-accessibility': 'off'
 		}
 	},
 	prettierConfig

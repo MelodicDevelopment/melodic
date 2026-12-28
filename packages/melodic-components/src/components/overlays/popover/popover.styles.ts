@@ -62,7 +62,8 @@ export const popoverStyles = () => css`
 
 	.ml-popover__content:popover-open {
 		opacity: 1;
-		transform: scale(1);
+		/* Not scale(1): any transform re-anchors position: fixed descendants. */
+		transform: none;
 	}
 
 	@starting-style {

@@ -94,7 +94,8 @@ Every write is two-phase. First the written signal **invalidates** its dependent
 
 - **No glitches.** An effect that reads two computeds derived from the same source never observes one updated and the other stale, whether or not the write happened inside a batch.
 - **Failures are isolated.** If a subscriber or effect throws, every other queued subscriber and effect still runs; the error (or an `AggregateError` when several threw) is rethrown to the writer afterwards.
-- **Loops are bounded.** An effect that keeps writing a signal it reads is stopped after 100 re-runs in one flush with a "Circular dependency" error, inside a batch or not.
+- **Loops are bounded.** An effect that keeps writing a signal it reads is stopped after 100 re-runs in one flush with a "Circular dependency" error, inside a batch or not. Only that effect is dropped; everything else queued still runs.
+- **Subscribers are independent of the writer.** Work run by a flush is not tracked by the effect that wrote the signal, and what it creates is not owned by the component that wrote it.
 - **Destroy wins.** An effect destroyed while queued does not run.
 
 ## Computed Signals
@@ -144,7 +145,8 @@ ref.destroy(); // stop
 `effect()` returns a ref with `run()` (re-run the body), `destroy()` and a `destroyed`
 flag. The first run is synchronous, even when the effect is created inside a `batch()`.
 
-Returning a function registers a cleanup, run before each re-run and once on destroy:
+Returning a function registers a cleanup, run before each re-run and once on destroy (including when
+the effect destroys itself while running):
 
 ```typescript
 effect(() => {

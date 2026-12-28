@@ -29,6 +29,15 @@ export function findChrome() {
 	);
 }
 
+/** Keys `keyboard.press()` knows by name; anything else is typed as a character. */
+const KEYS = {
+	Escape: { code: 'Escape', keyCode: 27 },
+	Tab: { code: 'Tab', keyCode: 9 },
+	Enter: { code: 'Enter', keyCode: 13, text: '\r' },
+	ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+	ArrowUp: { code: 'ArrowUp', keyCode: 38 }
+};
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Launch headless Chrome with a throwaway profile and an open debugging port. */
@@ -215,8 +224,51 @@ export async function openPage(wsUrl, url, { settleMs = 1200 } = {}) {
 		return result.result.value;
 	};
 
+	/** Real (trusted) mouse input at viewport coordinates. */
+	const mouseEvent = (type, x, y, extra = {}) => browser.send('Input.dispatchMouseEvent', { type, x, y, ...extra }, sessionId);
+	const mouse = {
+		move: (x, y) => mouseEvent('mouseMoved', x, y),
+		down: (x, y) => mouseEvent('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 }),
+		up: (x, y) => mouseEvent('mouseReleased', x, y, { button: 'left', clickCount: 1 }),
+		click: async (x, y) => {
+			await mouse.move(x, y);
+			await mouse.down(x, y);
+			await mouse.up(x, y);
+		},
+		/** Press at one point, move, release at another. */
+		drag: async (from, to) => {
+			await mouse.move(from.x, from.y);
+			await mouse.down(from.x, from.y);
+			await mouseEvent('mouseMoved', to.x, to.y, { button: 'left', buttons: 1 });
+			await mouse.up(to.x, to.y);
+		}
+	};
+
+	/** Real (trusted) keyboard input: a named key from KEYS, or one character. */
+	const press = async (key) => {
+		const named = KEYS[key];
+		const params = named
+			? { key, code: named.code, windowsVirtualKeyCode: named.keyCode, text: named.text }
+			: { key, text: key, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
+		await browser.send('Input.dispatchKeyEvent', { type: params.text ? 'keyDown' : 'rawKeyDown', ...params }, sessionId);
+		await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: params.key, code: params.code, windowsVirtualKeyCode: params.windowsVirtualKeyCode }, sessionId);
+	};
+	const keyboard = {
+		press,
+		type: async (text) => {
+			for (const character of text) await press(character);
+		}
+	};
+
 	return {
 		evaluate,
+		mouse,
+		keyboard,
+		/** Resize the viewport (CSS pixels). */
+		setViewport: (width, height) =>
+			browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
+		/** Treat the page as focused, so focus and focus events behave as in a foreground tab. */
+		emulateFocus: () => browser.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId),
 		/** Let pending renders and timers run. */
 		settle: (ms = 250) => sleep(ms),
 		consoleErrors,

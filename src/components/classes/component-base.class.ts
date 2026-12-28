@@ -1,6 +1,7 @@
 import type { ComponentMeta } from '../types/component-meta.type';
 import { attributeNames, attributeTypes } from '../types/component-meta.type';
 import type { Component } from '../types/component.type';
+import type { ComponentErrorPhase } from '../types/component-error-phase.type';
 import { render } from '../../template/functions/render.function';
 import type { Unsubscriber } from '../../signals/types/unsubscriber.type';
 import type { Signal } from '../../signals/types/signal.type';
@@ -29,6 +30,12 @@ import { devtoolsListening, emitDevtools, getHook } from '../../devtools/hook';
  */
 const MAX_RENDERS_PER_TASK = 25;
 
+// The timers this module was loaded with. The guard below measures real tasks;
+// a fake `setTimeout` armed in one test and never fired left it armed for good,
+// and every later test that rendered 25 times was reported as a render loop.
+const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
+
 /**
  * A counter that advances once per macrotask in which any component rendered.
  *
@@ -43,7 +50,7 @@ let renderTaskEpochArmed = false;
 function currentRenderTaskEpoch(): number {
 	if (!renderTaskEpochArmed) {
 		renderTaskEpochArmed = true;
-		setTimeout(() => {
+		nativeSetTimeout(() => {
 			renderTaskEpochArmed = false;
 			renderTaskEpoch++;
 		}, 0);
@@ -204,7 +211,11 @@ export abstract class ComponentBase extends HTMLElement {
 				this.observe();
 
 				if (this._component.onInit) {
-					this._component.onInit();
+					try {
+						this._component.onInit();
+					} catch (error) {
+						this.handleError(error, 'onInit');
+					}
 				}
 			});
 		} finally {
@@ -297,8 +308,32 @@ export abstract class ComponentBase extends HTMLElement {
 		emitDevtools('component:connect', () => ({ id: this.devtoolsId(), selector: this._meta.selector }));
 
 		this.subscribeReactiveSources();
-		this.render();
 
+		// A render that throws must not cost the component its connect hooks: a
+		// later render can recover (the data arrives), and `onCreate` is often
+		// what fetches it. The error is still reported, after they have run.
+		let renderFailure: { error: unknown } | null = null;
+		try {
+			this.render();
+		} catch (error) {
+			renderFailure = { error };
+		}
+
+		try {
+			this.runConnectHooks();
+		} catch (error) {
+			if (!renderFailure) {
+				throw error;
+			}
+			console.error(`[Melodic] <${this._meta.selector}> connect hook failed after its render had failed:`, error);
+		}
+
+		if (renderFailure) {
+			throw renderFailure.error;
+		}
+	}
+
+	private runConnectHooks(): void {
 		const prev = getActiveComponent();
 		setActiveComponent(this);
 		try {
@@ -306,10 +341,18 @@ export abstract class ComponentBase extends HTMLElement {
 				// onCreate fires exactly once, the first time the element enters the DOM.
 				if (!this._created) {
 					this._created = true;
-					this._component.onCreate?.();
+					try {
+						this._component.onCreate?.();
+					} catch (error) {
+						this.handleError(error, 'onCreate');
+					}
 				}
 				// onConnect fires on every connect (including the first).
-				this._component.onConnect?.();
+				try {
+					this._component.onConnect?.();
+				} catch (error) {
+					this.handleError(error, 'onConnect');
+				}
 			});
 		} finally {
 			setActiveComponent(prev);
@@ -330,6 +373,8 @@ export abstract class ComponentBase extends HTMLElement {
 
 		try {
 			untracked(() => this._component.onDisconnect?.());
+		} catch (error) {
+			this.handleError(error, 'onDisconnect');
 		} finally {
 			// Defer destruction of owned resources (forms/signals/directives) to a
 			// microtask. A transient move (remove + re-add) reconnects first and
@@ -353,6 +398,16 @@ export abstract class ComponentBase extends HTMLElement {
 		const component = this._component as unknown as Record<string, unknown>;
 
 		const current = component[prop];
+
+		if (isSignal(current) || current instanceof AbstractControl) {
+			// Same rule as a `.prop=` binding: a plain value goes INTO the signal.
+			// Assigning it replaced the signal with a string, and the next
+			// `this.count()` was not a function.
+			this.writeAttributeToSource(prop, newVal as string | null, current);
+			this.runAttributeHook(attribute, oldVal, newVal);
+			return;
+		}
+
 		const value = this.coerceAttributeValue(prop, newVal as string | null, current);
 
 		// Skip the assignment and re-render when the reflected value is
@@ -362,8 +417,63 @@ export abstract class ComponentBase extends HTMLElement {
 			this.scheduleRender();
 		}
 
+		this.runAttributeHook(attribute, oldVal, newVal);
+	}
+
+	private runAttributeHook(attribute: string, oldVal: unknown, newVal: unknown): void {
 		if (this._component.onAttributeChange !== undefined) {
-			untracked(() => this._component.onAttributeChange!(attribute, oldVal, newVal));
+			try {
+				untracked(() => this._component.onAttributeChange!(attribute, oldVal, newVal));
+			} catch (error) {
+				this.handleError(error, 'onAttributeChange');
+			}
+		}
+	}
+
+	private runPropertyHook(prop: string, oldVal: unknown, newVal: unknown): void {
+		if (this._component.onPropertyChange !== undefined) {
+			try {
+				// untracked: a parent's render effect can be active while it writes
+				// this property; the hook's reads belong to the component, not to it.
+				untracked(() => this._component.onPropertyChange!(prop, oldVal, newVal));
+			} catch (error) {
+				this.handleError(error, 'onPropertyChange');
+			}
+		}
+	}
+
+	/** An observed attribute whose property holds a signal or a form control. */
+	private writeAttributeToSource(prop: string, raw: string | null, source: Signal<unknown> | AbstractControl<unknown>): void {
+		let current: unknown;
+		if (isSignal(source)) {
+			try {
+				current = untracked(() => source());
+			} catch {
+				// Destroyed, or a computed that throws: the write below reports it.
+				current = undefined;
+			}
+
+			// Remember the type, as observe() does for plain fields: removing the
+			// attribute can leave `null` behind, which says nothing about it.
+			if (typeof current === 'number') {
+				this._numberProperties.add(prop);
+			} else if (typeof current === 'boolean') {
+				this._booleanProperties.add(prop);
+			}
+		}
+
+		this.writeFromHost(prop, this.coerceAttributeValue(prop, raw, current));
+	}
+
+	/**
+	 * Offer an error to the component's `onError` hook; rethrow it unless the
+	 * hook returned `true`. Without the hook this is a plain rethrow.
+	 */
+	private handleError(error: unknown, phase: ComponentErrorPhase): void {
+		const component = this._component;
+
+		if (typeof component.onError !== 'function' || untracked(() => component.onError!(error, phase)) !== true) {
+			throw error;
 		}
 	}
 
@@ -415,7 +525,7 @@ export abstract class ComponentBase extends HTMLElement {
 		}
 
 		if (this._renderBurstReset !== null) {
-			clearTimeout(this._renderBurstReset);
+			nativeClearTimeout(this._renderBurstReset);
 			this._renderBurstReset = null;
 		}
 		this._renderCatchingUp = false;
@@ -450,6 +560,8 @@ export abstract class ComponentBase extends HTMLElement {
 				this._onDestroyRan = true;
 				untracked(() => this._component.onDestroy!());
 			}
+		} catch (error) {
+			this.handleError(error, 'onDestroy');
 		} finally {
 			if (this._disposables.size > 0) {
 				this._ownedResourcesDestroyed = true;
@@ -623,28 +735,44 @@ export abstract class ComponentBase extends HTMLElement {
 		this._rendering = true;
 		this._selectEpoch++;
 		try {
-			if (this._meta.template) {
-				// Only build the attribute snapshot when the template actually
-				// declares the parameter — nearly none do, and it allocated an
-				// object plus an attribute walk on every render of every component.
-				const templateResult = this._meta.template(this._component, this._meta.template.length > 1 ? this.getAttributeValues() : undefined);
-				render(templateResult, this._root);
-
-				if (this._style && this._style.parentNode !== this._root) {
-					this._root.appendChild(this._style);
-				}
+			if (this._meta.template && !this.renderContent(this._meta.template)) {
+				return;
 			}
 
 			if (this._component.onRender !== undefined) {
 				// onRender is user code, not part of the template: reads made
 				// here must not subscribe the render.
-				untracked(() => this._component.onRender!());
+				try {
+					untracked(() => this._component.onRender!());
+				} catch (error) {
+					this.handleError(error, 'onRender');
+				}
 			}
 		} finally {
 			this._rendering = false;
 			setActiveComponent(prev);
 			this.sweepRenderScopedSelects();
 		}
+	}
+
+	/** Run the template and commit it. Returns false when `onError` handled a failure. */
+	private renderContent(template: NonNullable<ComponentMeta['template']>): boolean {
+		try {
+			// Only build the attribute snapshot when the template actually
+			// declares the parameter — nearly none do, and it allocated an
+			// object plus an attribute walk on every render of every component.
+			const templateResult = template(this._component, template.length > 1 ? this.getAttributeValues() : undefined);
+			render(templateResult, this._root);
+		} catch (error) {
+			this.handleError(error, 'render');
+			return false;
+		}
+
+		if (this._style && this._style.parentNode !== this._root) {
+			this._root.appendChild(this._style);
+		}
+
+		return true;
 	}
 
 	/**
@@ -680,7 +808,7 @@ export abstract class ComponentBase extends HTMLElement {
 		// unrelated change. Grant ONE catch-up render after the task ends. A
 		// real loop trips the guard again during it and is then left stopped.
 		if (this._renderBurstReset === null && !this._renderCatchingUp) {
-			this._renderBurstReset = setTimeout(() => {
+			this._renderBurstReset = nativeSetTimeout(() => {
 				this._renderBurstReset = null;
 
 				if (!this._dirty || !this.isConnected || this._destroyed) {
@@ -691,7 +819,7 @@ export abstract class ComponentBase extends HTMLElement {
 				this._renderCatchingUp = true;
 				this.scheduleRender();
 				// Runs after the catch-up render's microtasks have settled.
-				this._renderBurstReset = setTimeout(() => {
+				this._renderBurstReset = nativeSetTimeout(() => {
 					this._renderBurstReset = null;
 					this._renderCatchingUp = false;
 					this._renderLoopReported = false;
@@ -819,6 +947,10 @@ export abstract class ComponentBase extends HTMLElement {
 			this.observeReactiveSource(prop);
 		}
 
+		// Values bound to accessor properties before the upgrade, delivered to
+		// their setters once every property is reactive.
+		const boundAccessors: Array<[deliver: (value: unknown) => void, value: unknown]> = [];
+
 		for (const [prop, descriptor] of dataProps) {
 			// Check if wrapper already has a value set (from property binding before observe ran)
 			const wrapperValue = Object.getOwnPropertyDescriptor(this, prop)?.value;
@@ -836,9 +968,7 @@ export abstract class ComponentBase extends HTMLElement {
 			let componentGetter = () => value;
 			let componentSetter = (newVal: unknown) => {
 				if (!Object.is(value, newVal)) {
-					// untracked: a parent's render effect can be active while it writes
-					// this property; the hook's reads belong to the component, not to it.
-					untracked(() => this._component.onPropertyChange?.(prop, value, newVal));
+					this.runPropertyHook(prop, value, newVal);
 					value = newVal;
 					this.scheduleRender();
 				}
@@ -855,10 +985,30 @@ export abstract class ComponentBase extends HTMLElement {
 			if (descriptor?.set) {
 				const originalSetter = descriptor.set;
 				const baseSetter = componentSetter;
+				const currentGetter = componentGetter;
 				componentSetter = (newVal) => {
+					if (!Object.is(value, newVal)) {
+						originalSetter.call(this._component, newVal);
+						baseSetter(newVal);
+						return;
+					}
+
+					// The value last written is written again. Normally nothing
+					// changed, but the component may have moved its backing field
+					// since (a `clear()`), and then the DOM is out of date.
+					const before = untracked(currentGetter);
 					originalSetter.call(this._component, newVal);
-					baseSetter(newVal);
+					if (!Object.is(before, newVal) && !Object.is(before, untracked(currentGetter))) {
+						this.runPropertyHook(prop, before, newVal);
+						this.scheduleRender();
+					}
 				};
+
+				// The getter below reads the backing field, so a value picked up
+				// from the element is lost unless the setter stores it.
+				if (wrapperValue !== undefined) {
+					boundAccessors.push([(bound) => originalSetter.call(this._component, bound), wrapperValue]);
+				}
 			}
 
 			// Make the component's property reactive
@@ -875,12 +1025,7 @@ export abstract class ComponentBase extends HTMLElement {
 			// `el.setAttribute('hidden', '')` left `el.hidden === false` and the
 			// element stayed visible.
 			if (isNativeElementProperty(prop)) {
-				devWarn(
-					`native-prop:${this._meta.selector}:${prop}`,
-					`<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. ` +
-						`The native behaviour is kept on the element; the component's field is still reactive internally, ` +
-						`but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`
-				);
+				this.warnNativeProperty(prop);
 			} else {
 				Object.defineProperty(this, prop, {
 					get: componentGetter,
@@ -889,6 +1034,10 @@ export abstract class ComponentBase extends HTMLElement {
 					configurable: true
 				});
 			}
+		}
+
+		for (const [deliver, value] of boundAccessors) {
+			deliver(value);
 		}
 
 		// Mirror public computed getters onto the host so `el.prop` reads the live
@@ -913,10 +1062,10 @@ export abstract class ComponentBase extends HTMLElement {
 		// `.value=${x}` on a signal field and `.open=${true}` on an observed
 		// attribute with no initializer all landed as a plain property on the
 		// element — no error, no warning, and the component never saw the value.
-		for (const prop of functionFields) {
-			this.exposePassthrough(prop);
-		}
-		for (const prop of sourceProps) {
+		for (const prop of [...functionFields, ...sourceProps]) {
+			if (isNativeElementProperty(prop)) {
+				this.warnNativeProperty(prop);
+			}
 			this.exposePassthrough(prop);
 		}
 		for (const attribute of attributeNames(this._meta.attributes)) {
@@ -929,6 +1078,16 @@ export abstract class ComponentBase extends HTMLElement {
 		}
 
 		this.warnAboutUnknownHostProperties();
+	}
+
+	/** Dev-only: a field the element cannot expose because the platform owns the name. */
+	private warnNativeProperty(prop: string): void {
+		devWarn(
+			`native-prop:${this._meta.selector}:${prop}`,
+			`<${this._meta.selector}> declares a property "${prop}", which is also a native HTMLElement property. ` +
+				`The native behaviour is kept on the element; the component's field still works internally, ` +
+				`but \`element.${prop}\` reads the platform value. Rename the field to avoid the collision.`
+		);
 	}
 
 	/**
@@ -1145,7 +1304,7 @@ export abstract class ComponentBase extends HTMLElement {
 					return;
 				}
 
-				untracked(() => this._component.onPropertyChange?.(prop, current, newVal));
+				this.runPropertyHook(prop, current, newVal);
 				current = newVal;
 
 				// Swap the render subscription to the new source.

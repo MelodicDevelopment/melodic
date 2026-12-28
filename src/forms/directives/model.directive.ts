@@ -1,7 +1,9 @@
 import { registerAttributeDirective } from '../../template/directives/functions/attribute-directive.functions';
 import type { AttributeDirectiveCleanupFunction } from '../../template/directives/types/attribute-directive-cleanup-function.type';
 import { getAdapter } from '../adapters/adapter-registry';
+import { observeSelectOptions } from '../functions/observe-select-options.function';
 import { isSignal } from '../../signals/functions/is-signal.function';
+import { untracked } from '../../signals/functions/untracked.function';
 import type { Signal } from '../../signals/types/signal.type';
 import { devWarn } from '../../devtools/dev-mode';
 
@@ -72,9 +74,11 @@ function modelDirective(element: Element, value: unknown, name: string): Attribu
 
 	pushToElement(model());
 	const unsubscribe = model.subscribe(pushToElement);
+	const stopObserving = observeSelectOptions(element, () => pushToElement(untracked(() => model())));
 	element.addEventListener(adapter.inputEvent, handleInput);
 
 	return () => {
+		stopObserving();
 		unsubscribe();
 		element.removeEventListener(adapter.inputEvent, handleInput);
 	};

@@ -1,7 +1,7 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender, OnPropertyChange } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender, OnPropertyChange } from '@melodicdev/core';
 import type { TableColumn, SortDirection } from './table.types.js';
-import { watchSlotPresence } from '../../../functions/index.js';
+import { watchSlots } from '../functions/watch-slots.function.js';
 import { tableTemplate } from './table.template.js';
 import { tableStyles } from './table.styles.js';
 import { TableCore, memoOn, resolveRowKey } from '../table-core/index.js';
@@ -31,18 +31,22 @@ import type { TableRowKey } from '../table-core/index.js';
  *   `selectedRows` contains the selected row OBJECTS and `selectedIndices` their indices
  *   in the original `rows` array (consumer order, independent of the current sort).
  *   BREAKING (2.x): `selectedRows` previously contained sorted-order indices.
+ *   With `row-key` set, the detail also has `selectedKeys`, and the selection survives
+ *   sorting and `rows` replacement.
  * @fires ml:row-click - Emitted when a row is clicked. Detail: { row, index }
  *
  * @slot footer - Content for the table footer area (e.g. pagination)
  * @slot header-actions - Actions placed in the header next to title/description
+ * @slot empty - Shown when there are no rows (or set `empty-text`)
+ * @slot loading - Shown while `loading` is set and there are no rows (or set `loading-text`)
  */
 @MelodicComponent({
 	selector: 'ml-table',
 	template: tableTemplate,
 	styles: tableStyles,
-	attributes: ['selectable', 'striped', 'hoverable', 'size', 'table-title', 'description', 'sticky-header', 'virtual', 'manual-sort', 'clickable-rows', 'row-key']
+	attributes: ['selectable', 'striped', 'hoverable', 'size', 'table-title', 'description', 'sticky-header', 'virtual', 'manual-sort', 'clickable-rows', 'row-key', 'loading', 'loading-text', 'empty-text']
 })
-export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRender, OnPropertyChange {
+export class TableComponent implements IElementRef, OnConnect, OnDisconnect, OnRender, OnPropertyChange {
 	public elementRef!: HTMLElement;
 
 	/**
@@ -97,7 +101,8 @@ export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 	 * Row identity: a property name (attribute `row-key="id"`) or a function
 	 * `(row, index) => key`. Optional. When set, each rendered row's DOM
 	 * follows its record across sorting instead of being reused by position,
-	 * so state held inside custom cells stays with the right row.
+	 * so state held inside custom cells stays with the right row, and
+	 * selection follows the record (see `selectedKeys`).
 	 */
 	public rowKey: TableRowKey | null = null;
 
@@ -112,6 +117,25 @@ export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 
 	/** Indices of selected rows */
 	public selectedIndices: number[] = [];
+
+	/**
+	 * Keys of the selected rows. Used only with a `rowKey`: selection then
+	 * survives sorting and `rows` replacement (paging, live updates). Write it
+	 * to set or clear the selection.
+	 */
+	public selectedKeys: unknown[] = [];
+
+	/** Data is being loaded: marks the table busy and announces `loadingText` */
+	public loading = false;
+
+	/** Text for the loading state (the `loading` slot replaces it) */
+	public loadingText = 'Loading…';
+
+	/** Text shown when there are no rows; nothing is shown while empty (the `empty` slot replaces it) */
+	public emptyText = '';
+
+	/** Whether the empty slot has content */
+	public hasEmptySlot = false;
 
 	// ── Virtual scroll state ─────────────────────────────────────────────────────
 
@@ -134,7 +158,7 @@ export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 
 	// ── Lifecycle ─────────────────────────────────────────────────────────────────
 
-	public onPropertyChange(name: string, _oldVal: unknown, _newVal: unknown): void {
+	public onPropertyChange(name: string, _oldVal: unknown, newVal: unknown): void {
 		if (name === 'columns') {
 			this._core.invalidateScroller();
 		}
@@ -145,23 +169,43 @@ export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 			// after the new value commits — same behavior as ml-data-grid.
 			this._core.handleRowsChange();
 		}
+
+		if (name === 'manualSort' || ((name === 'sortKey' || name === 'sortDirection') && !this.manualSort)) {
+			this._core.handleDisplayChange();
+		}
+
+		if (name === 'virtual' || name === 'size') {
+			this._core.recomputeAfterCommit();
+		}
+
+		if (name === 'selectedIndices') {
+			this._core.handleIndicesWrite(newVal);
+		}
+
+		if (name === 'rowKey') {
+			this._core.handleRowKeyChange(newVal);
+		}
 	}
 
-	public onCreate(): void {
-		const shadow = this.elementRef.shadowRoot;
-		if (!shadow) return;
-		watchSlotPresence(shadow, (name, hasContent) => {
+	public onConnect(): void {
+		watchSlots(this.elementRef.shadowRoot, (name, hasContent) => {
 			if (name === 'footer') this.hasFooter = hasContent;
 			else if (name === 'header-actions') this.hasHeaderActions = hasContent;
+			else if (name === 'empty') this.hasEmptySlot = hasContent;
 		});
 		this._core.attachScroller();
 	}
 
 	public onRender(): void {
+		// The host rule that bounds the scroll height matches the attribute. With
+		// only the property set the wrapper grew to fit, and every row rendered.
+		if (this.elementRef.hasAttribute('virtual') !== this.virtual) {
+			this.elementRef.toggleAttribute('virtual', this.virtual);
+		}
 		this._core.syncRenderWindow();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
 		this._core.detach();
 	}
 
@@ -193,6 +237,11 @@ export class TableComponent implements IElementRef, OnCreate, OnDestroy, OnRende
 
 	public get colCount(): number {
 		return this.columns.length + (this.selectable ? 1 : 0);
+	}
+
+	/** Whether the empty state is shown (opt-in: needs `emptyText` or the slot) */
+	public get showEmpty(): boolean {
+		return !this.loading && this.sortedRows.length === 0 && (!!this.emptyText || this.hasEmptySlot);
 	}
 
 	public get allSelected(): boolean {

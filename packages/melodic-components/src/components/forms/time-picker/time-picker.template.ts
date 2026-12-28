@@ -11,7 +11,7 @@ export function timePickerTemplate(c: TimePickerComponent) {
 			'ml-time-picker--open': c.isOpen
 		})}>
 			${when(!!c.label, () => html`
-				<label class="ml-time-picker__label">
+				<label id="label" class="ml-time-picker__label">
 					${c.label}
 					${when(c.required, () => html`<span class="ml-time-picker__required">*</span>`)}
 				</label>
@@ -28,9 +28,14 @@ export function timePickerTemplate(c: TimePickerComponent) {
 					placeholder=${c.placeholder}
 					?disabled=${c.disabled}
 					?required=${c.required}
+					aria-labelledby=${c.label ? 'label' : undefined}
+					aria-label=${c.label ? undefined : c.hostLabel}
+					aria-describedby=${c.error ? 'error' : c.hint ? 'hint' : undefined}
+					aria-invalid=${c.error ? 'true' : undefined}
 					aria-haspopup="dialog"
 					aria-expanded=${c.isOpen ? 'true' : 'false'}
 					@change=${c.handleTimeInput}
+					@blur=${c.handleTimeBlur}
 					@click=${c.handleInputClick}
 					@keydown=${c.handleKeyDown}
 				/>
@@ -132,8 +137,8 @@ export function timePickerTemplate(c: TimePickerComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-time-picker__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-time-picker__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" class="ml-time-picker__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-time-picker__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

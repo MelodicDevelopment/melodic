@@ -1,5 +1,6 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnDisconnect, OnRender } from '@melodicdev/core';
+import { BackdropPress } from '../../../utils/overlay/index.js';
 import { setCrossRootLabel } from '../../../utils/accessibility/cross-root-aria.js';
 import { drawerTemplate } from './drawer.template.js';
 import { drawerStyles } from './drawer.styles.js';
@@ -35,7 +36,7 @@ type DrawerSize = 'sm' | 'md' | 'lg' | 'xl';
 	styles: drawerStyles,
 	attributes: ['side', 'size', 'show-close', 'label']
 })
-export class DrawerComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class DrawerComponent implements IElementRef, OnConnect, OnDisconnect, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Which side the drawer slides from */
@@ -58,6 +59,7 @@ export class DrawerComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 
 	/** True while the slide-out animation is running (the dialog is still open). */
 	private _closing = false;
+	private readonly _backdropPress = new BackdropPress();
 
 	/** Off-screen transform for the current side. */
 	private get _offscreen(): string {
@@ -97,9 +99,14 @@ export class DrawerComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 		}
 	}
 
-	public onCreate(): void {
+	// Queried on every connect: the shadow DOM is rendered anew when the
+	// component is attached again after a teardown.
+	public onConnect(): void {
 		this._dialogEl = this.elementRef.shadowRoot?.querySelector('dialog') as HTMLDialogElement;
 		this._panelEl = this._dialogEl?.querySelector('.ml-drawer__panel') as HTMLElement;
+		if (this._dialogEl) {
+			this._backdropPress.attach(this._dialogEl);
+		}
 		this._dialogEl?.addEventListener('click', this.handleBackdropClick);
 		this._dialogEl?.addEventListener('cancel', this.handleDialogCancel);
 		this.elementRef.shadowRoot?.addEventListener('slotchange', this.syncAccessibleName);
@@ -110,10 +117,24 @@ export class DrawerComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 		this.syncAccessibleName();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
+		this._backdropPress.detach();
 		this._dialogEl?.removeEventListener('click', this.handleBackdropClick);
 		this._dialogEl?.removeEventListener('cancel', this.handleDialogCancel);
 		this.elementRef.shadowRoot?.removeEventListener('slotchange', this.syncAccessibleName);
+
+		// A modal dialog that leaves the DOM drops out of the top layer but keeps
+		// its `open` attribute, and showModal() throws on it afterwards.
+		if (this._dialogEl?.open) {
+			const wasClosing = this._closing;
+			this.cancelAnimations();
+			this._closing = false;
+			this._dialogEl.close();
+			if (!wasClosing) {
+				this.elementRef.dispatchEvent(new CustomEvent('ml:close', { bubbles: true, composed: true }));
+			}
+			this.elementRef.dispatchEvent(new CustomEvent('ml:closed', { bubbles: true, composed: true }));
+		}
 	}
 
 	/**
@@ -186,12 +207,15 @@ export class DrawerComponent implements IElementRef, OnCreate, OnDestroy, OnRend
 	};
 
 	private readonly handleBackdropClick = (event: Event): void => {
-		if (event.target === this._dialogEl) {
+		if (this._backdropPress.isBackdropClick(event)) {
 			this.close();
 		}
 	};
 
 	private readonly handleDialogCancel = (event: Event): void => {
+		// A file input's `cancel` (picker dismissed) bubbles up here too.
+		if (event.target !== this._dialogEl) return;
+
 		event.preventDefault();
 		this.close();
 	};

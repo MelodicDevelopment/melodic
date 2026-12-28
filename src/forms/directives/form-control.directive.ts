@@ -1,7 +1,10 @@
 import { registerAttributeDirective } from '../../template/directives/functions/attribute-directive.functions';
 import type { AttributeDirectiveCleanupFunction } from '../../template/directives/types/attribute-directive-cleanup-function.type';
 import { AbstractControl } from '../classes/abstract-control.class';
+import { FormControl } from '../classes/form-control.class';
 import { getAdapter } from '../adapters/adapter-registry';
+import { observeSelectOptions } from '../functions/observe-select-options.function';
+import { toNumberOrNull } from '../functions/to-number-or-null.function';
 
 function formControlDirective(element: Element, value: unknown, _: string): AttributeDirectiveCleanupFunction | void {
 	if (!(value instanceof AbstractControl)) {
@@ -18,9 +21,16 @@ function formControlDirective(element: Element, value: unknown, _: string): Attr
 	}
 
 	const cleanupFns: (() => void)[] = [];
+	const asNumber = control instanceof FormControl && control.valueAs === 'number';
+	// The number being written from the element. Echoing it back would rewrite
+	// the text under the caret: "1." reads as 1, and "1" would replace it.
+	let writing: { value: unknown } | null = null;
+	// The user changed the element but `updateOn` has not written it yet.
+	let hasPendingInput = false;
 
 	const syncElementValue = (val: unknown): void => {
 		if (control.destroyed) return;
+		if (writing && Object.is(writing.value, val)) return;
 		adapter.setValue(element, val);
 	};
 
@@ -59,7 +69,9 @@ function formControlDirective(element: Element, value: unknown, _: string): Attr
 	const writeToModel = (onlyIfChanged: boolean = false): void => {
 		if (control.destroyed) return;
 
-		const next = adapter.getValue(element);
+		hasPendingInput = false;
+		const raw = adapter.getValue(element);
+		const next = asNumber ? toNumberOrNull(raw) : raw;
 
 		// Deferred writes (blur / submit) fire whether or not the user typed
 		// anything: tabbing through a field must not dirty it.
@@ -68,7 +80,12 @@ function formControlDirective(element: Element, value: unknown, _: string): Attr
 		}
 
 		// User input dirties the control; setValue itself no longer auto-dirties.
-		control.setValue(next);
+		writing = asNumber ? { value: next } : null;
+		try {
+			control.setValue(next);
+		} finally {
+			writing = null;
+		}
 		control.markAsDirty();
 	};
 
@@ -83,6 +100,8 @@ function formControlDirective(element: Element, value: unknown, _: string): Attr
 		// 'submit' only changed when validation ran, not when the value moved.
 		if (control.updateOn === 'change') {
 			writeToModel();
+		} else {
+			hasPendingInput = true;
 		}
 	};
 
@@ -110,6 +129,14 @@ function formControlDirective(element: Element, value: unknown, _: string): Attr
 	cleanupFns.push(control.disabled.subscribe((d) => syncDisabled(d)));
 	cleanupFns.push(control.state.subscribe(() => syncClasses()));
 	cleanupFns.push(control.state.subscribe(() => syncError()));
+
+	cleanupFns.push(
+		observeSelectOptions(element, () => {
+			if (!hasPendingInput && !control.destroyed) {
+				syncElementValue(control.value());
+			}
+		})
+	);
 
 	element.addEventListener(adapter.inputEvent, handleInput);
 	element.addEventListener(adapter.blurEvent, handleBlur);

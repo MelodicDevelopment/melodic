@@ -287,7 +287,7 @@ import '@melodicdev/components/stat-card';
   trend="-3.1%"
   trend-direction="down"
   icon="users"
-  icon-color="primary"
+  icon-color="var(--ml-color-primary)"
 ></ml-stat-card>
 
 <!-- Neutral trend, sans value font -->
@@ -299,9 +299,9 @@ import '@melodicdev/components/stat-card';
 | `label` | `string` | `''` | Metric label text |
 | `value` | `string` | `''` | Metric value text |
 | `trend` | `string` | `''` | Trend text (e.g. "+12.5%") |
-| `trend-direction` | `'up'` \| `'down'` \| `'neutral'` | `'neutral'` | Direction of the trend (controls color and arrow) |
+| `trend-direction` | `'up'` \| `'down'` \| `'neutral'` | `'neutral'` | Direction of the trend (controls the trend text color) |
 | `icon` | `string` | `''` | Optional Phosphor icon |
-| `icon-color` | `string` | `''` | Icon background color (semantic or CSS color) |
+| `icon-color` | `string` | `''` | CSS color for the icon |
 | `value-font` | `'serif'` \| `'sans'` | `'serif'` | Font family for the value text |
 
 **CSS custom properties:**
@@ -444,10 +444,15 @@ interface TableColumn {
 | `clickable-rows` | `boolean` | `false` | Pointer/hover affordance for rows, and makes each row a tab stop that fires `ml:row-click` on Enter / Space. Set it whenever you listen for `ml:row-click` |
 | `row-key` | `string` \| `(row, index) => unknown` | `null` | Row identity — a property name (attribute or property) or a function (property `rowKey`). See below |
 | `manual-sort` | `boolean` | `false` | Skip client-side sorting: `rows` render in the order given, while header clicks still update `sortKey` / `sortDirection` and fire `ml:sort` (server-side sorting) |
+| `loading` | `boolean` | `false` | Marks the table busy and shows / announces `loading-text` |
+| `loading-text` | `string` | `'Loading…'` | Text for the loading state |
+| `empty-text` | `string` | `''` | Text shown when there are no rows; nothing is shown while it is empty |
+| `selectedIndices` | `number[]` | `[]` | Selected rows, as positions in the displayed order (property) |
+| `selectedKeys` | `unknown[]` | `[]` | Keys of the selected rows; used with `row-key` (property) |
 | `sortKey` | `string` | `''` | Currently sorted column key (property) |
 | `sortDirection` | `'asc'` \| `'desc'` | `'asc'` | Current sort direction (property) |
 
-**Slots:** `footer` (pagination, etc.), `header-actions` (buttons next to the title)
+**Slots:** `footer` (pagination, etc.), `header-actions` (buttons next to the title), `empty`, `loading`
 
 **CSS parts:** `header-cell`, `row`, `cell`
 
@@ -458,15 +463,27 @@ interface TableColumn {
 <ml-table .rowKey=${(row) => `${row.tenant}:${row.id}`} .columns=${columns} .rows=${rows}></ml-table>
 ```
 
-Keys must be unique within the rendered rows. Selection is still positional and is cleared by a sort.
+Keys must be unique within the rows.
 
-**Sorting:** numbers sort numerically, `Date` values chronologically, and everything else as text in natural order (`"item 2"` before `"item 10"`). `null` / `undefined` always sort last.
+**Selection by key:** selection is positional by default: sorting or replacing `rows` clears it, also when done in code. With `row-key` it follows the record instead and survives all of these. `selectedKeys` holds the keys and can be written. Select-all adds or removes only the rows on display.
+
+```html
+<ml-table selectable row-key="id" .columns=${columns} .rows=${rows} @ml:select=${(e) => (this.ids = e.detail.selectedKeys)}></ml-table>
+```
+
+**Empty and loading states:** nothing is shown for an empty table unless you set `empty-text` or fill the `empty` slot. `loading` sets `aria-busy` and announces `loading-text` (or the `loading` slot): with no rows the text is visible, with rows on screen they stay, dimmed.
+
+```html
+<ml-table ?loading=${this.loading} empty-text="No members yet" .columns=${columns} .rows=${rows}></ml-table>
+```
+
+**Sorting:** numbers sort numerically, `Date` values chronologically, and everything else as text in natural order (`"item 2"` before `"item 10"`). `null`, `undefined`, `NaN` and invalid dates always sort last.
 
 **Keyboard:** sortable headers are tab stops (Enter / Space sorts). With `clickable-rows`, rows are tab stops (Enter / Space fires `ml:row-click`).
 
 **Events:**
 - `ml:sort` `{ key, direction: 'asc' | 'desc' }`
-- `ml:select` `{ selectedRows, selectedIndices, allSelected }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting clears a non-empty selection; replacing `rows` clears the selection without an event
+- `ml:select` `{ selectedRows, selectedIndices, allSelected }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting clears a non-empty selection; replacing `rows`, or changing the sort in code, clears the selection without an event. With `row-key`, the detail also has `selectedKeys`, and the selection is kept
 - `ml:row-click` `{ row, index }` — `index` is the row's position in the rendered (sorted) order
 
 > **Virtual scrolling:** When `virtual` is set, the table wrapper becomes the scroll container. The parent element **must have a defined height** (e.g. `height: 500px` or `height: 100%` inside a flex/grid). Row heights are fixed (`44px` for `md`, `36px` for `sm`).
@@ -487,6 +504,9 @@ Keys must be unique within the rendered rows. Selection is still positional and 
 | `--ml-table-row-hover-border-left-color` | `transparent` | Left border color on row hover |
 | `--ml-table-cell-color` | `var(--ml-color-text)` | Cell text color |
 | `--ml-table-row-focus-outline-color` | `var(--ml-color-primary)` | Keyboard focus outline on a clickable row |
+| `--ml-table-empty-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Empty state text |
+| `--ml-table-loading-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Loading state text |
+| `--ml-table-loading-opacity` | `0.5` | Opacity of the rows while `loading` |
 
 ---
 
@@ -551,19 +571,36 @@ interface DataGridColumn {
 | `description` | `string` | `''` | Description in the toolbar |
 | `page-size` | `number` | `50` | Rows per page |
 | `server-side` | `boolean` | `false` | Disables client-side sort/filter/pagination |
+| `total-rows` | `number` | – | With `server-side`: rows in the whole dataset, so the grid can page. Property `totalRows`; without `server-side` it reads as the filtered row count and writes have no effect |
+| `loading` | `boolean` | `false` | Marks the grid busy and shows / announces `loading-text` |
+| `loading-text` | `string` | `'Loading…'` | Text for the loading state |
+| `empty-text` | `string` | `''` | Text shown when no rows match; nothing is shown while it is empty |
 | `clickable-rows` | `boolean` | `false` | Makes each row a tab stop that fires `ml:row-click` on Enter / Space. Set it whenever you listen for `ml:row-click` |
 | `row-key` | `string` \| `(row, index) => unknown` | `null` | Row identity — a property name or a function (property `rowKey`). Keeps each record on its own row element across sort / filter / paging; see `ml-table` |
 
-**State properties:** `sortKey` (`''`), `sortDirection` (`'asc'`), `filters` (`Record<string, string>`, `{}`), `currentPage` (`1`), `colWidths` (`Record<string, number>`), `colOrder` (`string[]`).
+**State properties:** `sortKey` (`''`), `sortDirection` (`'asc'`), `filters` (`Record<string, string>`, `{}`), `currentPage` (`1`), `colWidths` (`Record<string, number>`), `colOrder` (`string[]`), `selectedIndices` (`number[]`), `selectedKeys` (`unknown[]`, with `row-key`).
+
+Setting a new `columns` array keeps the user's column order and widths, unless the new array itself reorders the columns or changes a column's `width`. The filter of a removed column is dropped.
 
 **Methods:** `goToPage(page: number)`, `moveColumn(key: string, delta: number)`, `resizeColumnBy(key: string, delta: number)` (delta in px; respects `minWidth` and `resizable: false`; fires `ml:column-resize`) — callable on the element or on `el.component`
 
-**Slots:** `toolbar-actions` (buttons placed in the toolbar)
+**Slots:** `toolbar-actions` (buttons placed in the toolbar), `empty`, `loading`
+
+**Server-side paging:** set `total-rows` and replace `rows` on `ml:page-change`:
+
+```html
+<ml-data-grid server-side .totalRows=${this.total} page-size="25" .rows=${this.page} .columns=${columns} @ml:page-change=${(e) => this.load(e.detail.page)}></ml-data-grid>
+```
+
+**Selection by key:** selection is positional by default: sorting, filtering, paging or replacing `rows` clears it, also when done in code. With `row-key` it follows the record instead and survives all of these. `selectedKeys` holds the keys and can be written. Select-all adds or removes only the rows on display.
+With `server-side`, `selectedRows` also includes selected rows from pages loaded earlier.
+
+**Empty and loading states:** nothing is shown for an empty table unless you set `empty-text` or fill the `empty` slot. `loading` sets `aria-busy` and announces `loading-text` (or the `loading` slot): with no rows the text is visible, with rows on screen they stay, dimmed.
 
 **Events:**
 - `ml:sort` `{ key, direction }`
 - `ml:filter` `{ filters: Record<string, string> }`
-- `ml:select` `{ selectedRows, selectedIndices, allSelected }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting, filtering or paging clears a non-empty selection; replacing `rows` clears the selection without an event
+- `ml:select` `{ selectedRows, selectedIndices, allSelected }` — `selectedRows` are the selected row objects, `selectedIndices` their indices in the original `rows` array. Also fired when sorting, filtering or paging clears a non-empty selection; replacing `rows`, or changing the sort, filters or page in code, clears the selection without an event. With `row-key`, the detail also has `selectedKeys`, and the selection is kept
 - `ml:row-click` `{ row, index }` — `index` is the row's position on the current page
 - `ml:column-resize` `{ key, width }`
 - `ml:column-reorder` `{ order: string[] }`
@@ -573,13 +610,16 @@ Column interactions: drag headers to reorder, drag resize handles to resize, cli
 
 **Keyboard:** with a column header focused — Enter / Space sorts, Ctrl/Cmd + ←/→ moves the column, Shift + ←/→ resizes it by 16px (respecting `minWidth`, and firing `ml:column-resize`). With `clickable-rows`, Enter / Space on a focused row fires `ml:row-click`.
 
-**Semantics:** the grid is exposed as a table (`role="table"` / `row` / `columnheader` / `cell`, with `aria-rowcount` and `aria-rowindex` so virtualised and paged rows report their real position).
+**Semantics:** the grid is exposed as a table (`role="table"` / `row` / `columnheader` / `cell`, with `aria-rowcount` and `aria-rowindex` so virtualised and paged rows report their real position; with `server-side`, positions are relative to the rows supplied unless `total-rows` is set).
 
 Column `key`s may contain any characters (`user.name`, `first name`); sorting follows the same rules as `ml-table`.
 
 | CSS Custom Property | Default | Description |
 |----------|---------|-------------|
 | `--ml-data-grid-row-focus-outline-color` | `var(--ml-color-primary)` | Keyboard focus outline on a row |
+| `--ml-data-grid-empty-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Empty state text |
+| `--ml-data-grid-loading-color` / `-padding` | `var(--ml-color-text-muted)` / `var(--ml-space-8) var(--ml-space-6)` | Loading state text |
+| `--ml-data-grid-loading-opacity` | `0.5` | Opacity of the rows while `loading` |
 
 ---
 
@@ -608,7 +648,7 @@ interface CalendarEvent {
   id: string;
   title: string;
   start: string;  // ISO datetime
-  end: string;
+  end: string;    // ISO datetime, or a date: the last day, inclusive
   color?: 'gray' | 'blue' | 'purple' | 'green' | 'pink' | 'orange' | 'yellow';
   allDay?: boolean;
   description?: string;
@@ -631,7 +671,7 @@ interface CalendarEvent {
 | `hide-view-selector` | `boolean` | `false` | Hide the view dropdown |
 | `hide-add-button` | `boolean` | `false` | Hide the add event button |
 
-**Slots:** `header-left` (custom content before the title), `header-actions` (custom content after the add button)
+**Slots:** `header-left`, `header-actions` — each replaces the default header content on its side when used
 
 **Events:**
 - `ml:view-change` `{ view }` — emitted when the user switches views
@@ -640,6 +680,8 @@ interface CalendarEvent {
 - `ml:date-click` `{ date }` — emitted when a date cell is clicked
 - `ml:add-event` — `{}` from the header add button, `{ date }` from a day cell's add button
 
-**Keyboard (month view):** the day grid is one tab stop; arrow keys move between the days shown, and Enter / Space fires `ml:date-click`. Event pills are focusable and activate on Enter / Space.
+**Keyboard (month view):** the day grid is one tab stop; arrow keys move between the days shown, and Enter / Space fires `ml:date-click`. Events are focusable in every view and activate on Enter / Space.
+
+**Multi-day events** appear on each day they cover, in all views; one that ends exactly at midnight ends on the day before. `allDay` events are listed above the time grid in week view, and beside it in day view.
 
 Clicking "more events" in month view automatically switches to day view for that date.

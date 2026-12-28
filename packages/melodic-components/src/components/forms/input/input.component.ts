@@ -56,7 +56,8 @@ registerAdapter<string>((el) => el.tagName === 'ML-INPUT', {
 		'max',
 		'step',
 		'pattern',
-		'inputmode'
+		'inputmode',
+		'aria-label'
 	]
 })
 export class InputComponent implements IElementRef {
@@ -144,6 +145,7 @@ export class InputComponent implements IElementRef {
 				detail: { value: this.value }
 			})
 		);
+		this.syncWriteBack(target);
 	};
 
 	public handleChange = (event: Event): void => {
@@ -157,7 +159,21 @@ export class InputComponent implements IElementRef {
 				detail: { value: this.value }
 			})
 		);
+		this.syncWriteBack(target);
 	};
+
+	/**
+	 * A listener may have rewritten `value` (a digit filter, a length cap). When
+	 * the result equals the value last rendered, the template sees no change and
+	 * the rejected text would stay in the field.
+	 */
+	private syncWriteBack(target: HTMLInputElement): void {
+		const value = String(this.value ?? '');
+		if (target.value === value) return;
+		// "1.0" on the way to "1.05" is the same number: do not cut it short.
+		if (this.type === 'number' && value !== '' && target.value !== '' && Number(target.value) === Number(value)) return;
+		target.value = value;
+	}
 
 	public handleFocus = (): void => {
 		this.focused = true;

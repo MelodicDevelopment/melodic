@@ -84,7 +84,7 @@ const reducers = {
 
 ## Effects
 
-Effects let you respond to actions with async work and optionally dispatch follow-up actions. A handler returns a promise of one action, an array of actions, or nothing; whatever it returns is dispatched. A rejected handler is logged with `console.error` and does not stop other effects.
+Effects let you respond to actions with async work and optionally dispatch follow-up actions. A handler returns a promise of one action, an array of actions, or nothing; whatever it returns is dispatched. A handler that rejects or throws is logged with `console.error` and does not stop other effects.
 
 ```typescript
 import { Injectable } from '@melodicdev/core/injection';

@@ -1,5 +1,5 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy } from '@melodicdev/core';
+import type { IElementRef, OnConnect } from '@melodicdev/core';
 import type { BadgeColor } from './sidebar.types.js';
 import { sidebarItemTemplate } from './sidebar-item.template.js';
 import { sidebarItemStyles } from './sidebar-item.styles.js';
@@ -29,7 +29,7 @@ import { defineLegacyAliases } from '../../../functions/index.js';
 	styles: sidebarItemStyles,
 	attributes: ['icon', 'icon-format', 'label', 'value', 'href', 'active', 'disabled', 'badge', 'badge-color', 'external', 'expanded', 'collapsed', 'level']
 })
-export class SidebarItemComponent implements IElementRef, OnCreate, OnDestroy {
+export class SidebarItemComponent implements IElementRef, OnConnect {
 	public elementRef!: HTMLElement;
 
 	/** Icon name */
@@ -71,33 +71,31 @@ export class SidebarItemComponent implements IElementRef, OnCreate, OnDestroy {
 	/** Indentation level for nested items */
 	public level = '0';
 
-	/** Track slotted children */
-	private _hasChildren = false;
+	/** Whether sub-items are slotted. Reactive: it decides link or toggle button, and the chevron. */
+	public hasSubItems = false;
 
 	/** Check if default slot has children */
 	public get hasChildren(): boolean {
-		return this._hasChildren;
+		return this.hasSubItems;
 	}
 
-	public onCreate(): void {
-		// Check for slotted children
-		this._hasChildren = this.elementRef.querySelector('ml-sidebar-item') !== null;
-	}
-
-	public onDestroy(): void {
-		// cleanup if needed
+	public onConnect(): void {
+		this.hasSubItems = this.elementRef.querySelector('ml-sidebar-item') !== null;
 	}
 
 	/** Handle default slot change to detect children */
 	public handleSlotChange = (event: Event): void => {
 		const slot = event.target as HTMLSlotElement;
 		const assigned = slot.assignedElements({ flatten: true });
-		this._hasChildren = assigned.some((el) => el.tagName === 'ML-SIDEBAR-ITEM');
+		this.hasSubItems = assigned.some((el) => el.tagName === 'ML-SIDEBAR-ITEM' || el.querySelector('ml-sidebar-item') !== null);
 	};
 
 	/** Handle click on item */
 	public handleClick = (event: Event): void => {
-		if (this.disabled) return;
+		if (this.disabled) {
+			event.preventDefault();
+			return;
+		}
 
 		if (this.hasChildren) {
 			event.preventDefault();

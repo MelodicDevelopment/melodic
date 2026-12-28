@@ -43,7 +43,7 @@ export function deactivate(): void {
 }
 
 class MelodicTemplateCompletionProvider implements vscode.CompletionItemProvider {
-	provideCompletionItems(
+	public provideCompletionItems(
 		document: vscode.TextDocument,
 		position: vscode.Position
 	): vscode.CompletionList | vscode.CompletionItem[] | undefined {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { Injector } from '@melodicdev/core';
+import { Injector, MelodicComponent, html } from '@melodicdev/core';
 import { DialogService } from '../../../src/components/overlays/dialog/dialog.service';
 // Importing the component registers the <ml-dialog> custom element.
 import '../../../src/components/overlays/dialog/dialog.component';
@@ -273,5 +273,118 @@ describe('ml-dialog accessible name', () => {
 		await flush();
 
 		expect(host.shadowRoot!.querySelector('dialog')!.hasAttribute('aria-label')).toBe(false);
+	});
+});
+
+describe('service-mounted dialogs', () => {
+	class ServiceDialog {
+		static selector = 'test-service-dialog';
+	}
+
+	let service: DialogService;
+	const mounted = (): number => document.querySelectorAll('test-service-dialog').length;
+	const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+	beforeAll(() => {
+		MelodicComponent({ selector: 'test-service-dialog', template: () => html`<ml-dialog>Body</ml-dialog>` })(ServiceDialog as any);
+	});
+
+	beforeEach(() => {
+		service = Injector.get(DialogService);
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	it('stays mounted when it is closed and opened again in the same task', async () => {
+		const ref = service.open(ServiceDialog)!;
+		const dialogEl = document.querySelector('test-service-dialog')!.shadowRoot!.querySelector('ml-dialog')!.shadowRoot!.querySelector('dialog')!;
+		// Browsers queue the close event; happy-dom fires it inside close().
+		dialogEl.close = () => {
+			dialogEl.open = false;
+			setTimeout(() => dialogEl.dispatchEvent(new Event('close')), 0);
+		};
+
+		ref.close();
+		ref.open();
+		await settle();
+		expect(mounted()).toBe(1);
+
+		ref.close();
+		await settle();
+		expect(mounted()).toBe(0);
+	});
+
+	it('unmounts both when a dialog with a fixed id is opened twice', async () => {
+		// happy-dom's HTML parser drops `#same`, so the wrapper is built by hand.
+		class FixedIdDialog extends HTMLElement {
+			static selector = 'test-fixed-id-dialog';
+			component = {};
+			connectedCallback(): void {
+				const dialog = document.createElement('ml-dialog');
+				dialog.setAttribute('#same', '');
+				this.attachShadow({ mode: 'open' }).appendChild(dialog);
+			}
+		}
+		customElements.define(FixedIdDialog.selector, FixedIdDialog);
+		const mounted = (): number => document.querySelectorAll(FixedIdDialog.selector).length;
+
+		const first = service.open(FixedIdDialog)!;
+		const second = service.open(FixedIdDialog)!;
+		expect(mounted()).toBe(2);
+		expect([first.dialogID, second.dialogID]).toEqual(['same', 'same']);
+
+		second.close();
+		first.close();
+		await settle();
+		expect(mounted()).toBe(0);
+	});
+});
+
+describe('inline <ml-dialog> re-attachment', () => {
+	let service: DialogService;
+	let host: HTMLElement;
+	const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+	beforeEach(async () => {
+		service = Injector.get(DialogService);
+		host = createComponent('ml-dialog', { attributes: { '#again': '' } });
+		await flush();
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	it('is registered again each time it is attached, and removed each time it goes', async () => {
+		for (let cycle = 0; cycle < 2; cycle++) {
+			host.remove();
+			await settle();
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			expect(service.open('again')).toBeUndefined();
+			warn.mockRestore();
+
+			document.body.appendChild(host);
+			await settle();
+			const ref = service.open('again');
+			expect(ref).toBeDefined();
+			expect(host.shadowRoot!.querySelector('dialog')!.open).toBe(true);
+			ref!.close();
+		}
+	});
+
+	it('closes when moved while open, and keeps its DialogRef and callbacks', async () => {
+		const ref = service.open('again')!;
+		const closed = vi.fn();
+		ref.afterClosed(closed);
+		const section = document.createElement('section');
+		document.body.appendChild(section);
+
+		section.appendChild(host);
+		await settle();
+		expect(closed).toHaveBeenCalledTimes(1);
+		expect(host.shadowRoot!.querySelector('dialog')!.open).toBe(false);
+		expect(service.open('again')).toBe(ref);
 	});
 });

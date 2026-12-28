@@ -35,8 +35,8 @@ import '@melodicdev/components/card';
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `variant` | `'default'` \| `'outlined'` \| `'elevated'` \| `'filled'` | `'default'` | Visual style |
-| `hoverable` | `boolean` | `false` | Subtle background change on hover |
-| `clickable` | `boolean` | `false` | Pointer cursor + click event |
+| `hoverable` | `boolean` | `false` | Stronger border color and a shadow on hover |
+| `clickable` | `boolean` | `false` | Pointer cursor + `ml:click`. The card is a button in the tab order (`role="button"`), activated by click, Enter or Space. Keys pressed in a control inside the card are left to that control |
 
 **Slots:** `header`, `default` (body), `footer`
 

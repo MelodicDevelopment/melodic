@@ -3,16 +3,34 @@
  * immediately reopening it (popover, dropdown).
  *
  * With the Popover API, clicking the trigger of an open light-dismiss overlay
- * fires the dismissal first (pointerdown outside the popover) and THEN the
- * trigger's click handler — which would toggle the overlay straight back
- * open. Components call `dismissed()` from their close path and gate their
- * toggle handler on `shouldSkipToggle()`, which consumes the guard.
+ * hides it on `pointerup` and THEN runs the trigger's click handler, which
+ * would toggle the overlay straight back open. The popover's `toggle` event is
+ * no help: it arrives on a later task, after the click. Components therefore
+ * record on the trigger's `pointerdown` whether the overlay was open
+ * (`pressed()`) and ask `shouldSkipClick()` when the click arrives.
  *
- * The guard self-clears on the next macrotask, so it only ever swallows the
- * click belonging to the dismissal itself.
+ * `dismissed()` / `shouldSkipToggle()` remain for close paths that are known
+ * synchronously; that guard self-clears on the next macrotask.
  */
 export class ToggleDismissGuard {
 	private _justDismissed = false;
+	private _openAtPress = false;
+
+	/** Record, on the trigger's `pointerdown`, whether the overlay is open. */
+	public pressed(isOpen: boolean): void {
+		this._openAtPress = isOpen;
+	}
+
+	/**
+	 * True when `event` ends a press that began with the overlay open and has
+	 * already closed it. Clicks without a pointer (keyboard, `el.click()`) have
+	 * `detail` 0 and are never skipped. Consumes the recorded press.
+	 */
+	public shouldSkipClick(event: MouseEvent, isOpen: boolean): boolean {
+		const skip = this._openAtPress && !isOpen && event.detail !== 0;
+		this._openAtPress = false;
+		return skip;
+	}
 
 	/** Record that the overlay just light-dismissed. */
 	public dismissed(): void {

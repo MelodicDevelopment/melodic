@@ -369,6 +369,11 @@ export const calendarViewStyles = () => css`
 		grid-template-columns: repeat(7, minmax(0, 1fr));
 	}
 
+	/* Rows exist for assistive tech; the cells stay items of the month grid. */
+	.ml-cv__week-row {
+		display: contents;
+	}
+
 	.ml-cv__day-cell {
 		position: relative;
 		min-height: var(--ml-calendar-view-cell-min-height, 120px);
@@ -491,7 +496,8 @@ export const calendarViewStyles = () => css`
 		line-height: 1;
 	}
 
-	.ml-cv__day-cell:hover .ml-cv__day-add {
+	.ml-cv__day-cell:hover .ml-cv__day-add,
+	.ml-cv__day-cell:focus-within .ml-cv__day-add {
 		display: flex;
 	}
 
@@ -557,6 +563,33 @@ export const calendarViewStyles = () => css`
 		border-radius: var(--ml-radius-full);
 	}
 
+	/* All-day events of the week, above the time grid (only when there are any) */
+	.ml-cv__all-day {
+		display: grid;
+		grid-template-columns: 60px repeat(7, minmax(0, 1fr));
+		border-bottom: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-label {
+		padding: var(--ml-space-1) var(--ml-space-2);
+		font-size: 0.625rem;
+		text-align: right;
+		color: var(--ml-calendar-view-weekday-color, var(--ml-color-text-muted));
+		border-right: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-cell {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		padding: var(--ml-space-0-5);
+		border-right: var(--ml-calendar-view-border-width, var(--ml-border)) solid var(--ml-calendar-view-border-color, var(--ml-color-border));
+	}
+
+	.ml-cv__all-day-cell:last-child {
+		border-right: none;
+	}
+
 	.ml-cv__time-scroll {
 		overflow-y: auto;
 		max-height: 720px;
@@ -617,6 +650,12 @@ export const calendarViewStyles = () => css`
 		cursor: pointer;
 		z-index: 1;
 		transition: opacity var(--ml-duration-150) var(--ml-ease-in-out);
+	}
+
+	.ml-cv__time-event:focus-visible,
+	.ml-cv__sidebar-event:focus-visible {
+		outline: none;
+		box-shadow: var(--ml-calendar-view-focus-ring, var(--ml-shadow-focus-ring));
 	}
 
 	.ml-cv__time-event:hover {

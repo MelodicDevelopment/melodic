@@ -1,8 +1,9 @@
 import { MelodicComponent } from '@melodicdev/core';
-import type { IElementRef, OnCreate, OnDestroy, OnRender } from '@melodicdev/core';
+import type { IElementRef, OnConnect, OnCreate, OnDisconnect, OnPropertyChange, OnRender } from '@melodicdev/core';
 import type { SidebarVariant, SidebarNavGroup, SidebarNavItem } from './sidebar.types.js';
 import { sidebarTemplate } from './sidebar.template.js';
 import { sidebarStyles } from './sidebar.styles.js';
+import { hasModifier } from '../functions/tablist.function.js';
 import { watchLightSlots, hasLightSlot } from '../../../utils/directives/watch-light-slots.js';
 
 /**
@@ -39,7 +40,7 @@ import { watchLightSlots, hasLightSlot } from '../../../utils/directives/watch-l
 	styles: sidebarStyles,
 	attributes: ['variant', 'active']
 })
-export class SidebarComponent implements IElementRef, OnCreate, OnDestroy, OnRender {
+export class SidebarComponent implements IElementRef, OnCreate, OnConnect, OnDisconnect, OnPropertyChange, OnRender {
 	public elementRef!: HTMLElement;
 
 	/** Visual variant */
@@ -79,12 +80,29 @@ export class SidebarComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 
 	private _slotWatcherCleanup: (() => void) | null = null;
 
+	/** Items added later inside a group do not fire our own slotchange. */
+	private _itemObserver: MutationObserver | null = null;
+
 	public onCreate(): void {
 		// Set initial collapsed state based on variant
 		if (this.variant === 'slim') {
 			this.collapsed = true;
 		}
+	}
 
+	public onPropertyChange(name: string, oldVal: unknown, newVal: unknown): void {
+		if (name !== 'variant') return;
+		if (newVal === 'slim') {
+			this.collapsed = true;
+		} else if (oldVal === 'slim') {
+			// Nothing else can expand it: only the slim variant reacts to hover.
+			this.clearHoverTimer();
+			this.collapsed = false;
+		}
+	}
+
+	public onConnect(): void {
+		this._slotWatcherCleanup?.();
 		this._slotWatcherCleanup = watchLightSlots(this.elementRef, () => {
 			this.hasSearch = hasLightSlot(this.elementRef, 'search');
 			this.hasFeature = hasLightSlot(this.elementRef, 'feature');
@@ -94,26 +112,34 @@ export class SidebarComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 		// Listen for item click events from children
 		this.elementRef.addEventListener('ml:sidebar-item-click', this._handleItemClick as EventListener);
 
-		// Set up hover for slim variant
-		if (this.variant === 'slim') {
-			this.elementRef.addEventListener('mouseenter', this._handleMouseEnter);
-			this.elementRef.addEventListener('mouseleave', this._handleMouseLeave);
-		}
+		// Hover for the slim variant; the handlers check the variant, which can change.
+		this.elementRef.addEventListener('mouseenter', this._handleMouseEnter);
+		this.elementRef.addEventListener('mouseleave', this._handleMouseLeave);
+
+		this._itemObserver ??= new MutationObserver(() => this.updateItemStates());
+		this._itemObserver.observe(this.elementRef, { childList: true, subtree: true, attributes: true, attributeFilter: ['value'] });
+		this.updateItemStates();
 	}
 
 	public onRender(): void {
 		this.updateItemStates();
 	}
 
-	public onDestroy(): void {
+	public onDisconnect(): void {
+		this._itemObserver?.disconnect();
 		this._slotWatcherCleanup?.();
 		this._slotWatcherCleanup = null;
 		this.elementRef.removeEventListener('ml:sidebar-item-click', this._handleItemClick as EventListener);
 		this.elementRef.removeEventListener('mouseenter', this._handleMouseEnter);
 		this.elementRef.removeEventListener('mouseleave', this._handleMouseLeave);
 
+		this.clearHoverTimer();
+	}
+
+	private clearHoverTimer(): void {
 		if (this._hoverTimer) {
 			clearTimeout(this._hoverTimer);
+			this._hoverTimer = null;
 		}
 	}
 
@@ -140,6 +166,7 @@ export class SidebarComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 
 	/** Keyboard navigation */
 	public handleKeyDown = (event: KeyboardEvent): void => {
+		if (hasModifier(event)) return;
 		const focusable = this.getFocusableItems();
 		if (focusable.length === 0) return;
 
@@ -148,6 +175,10 @@ export class SidebarComponent implements IElementRef, OnCreate, OnDestroy, OnRen
 		// match against either the focusable element or its host.
 		const target = event.target as HTMLElement;
 		const currentIndex = focusable.findIndex((entry) => entry.el === target || entry.host === target);
+
+		// Keys typed elsewhere in the sidebar (a search box, a user menu) belong
+		// to that control: Home in the search field moved focus to the first item.
+		if (currentIndex === -1 && !target.matches('ml-sidebar-item, .ml-sidebar__item-link')) return;
 
 		let newIndex = currentIndex;
 

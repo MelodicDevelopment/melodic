@@ -69,3 +69,45 @@ describe('ml-card slot reactivity', () => {
 		expect(shadowQuery<HTMLElement>(el, '.ml-card__header')!.classList.contains('ml-card__header--hidden')).toBe(true);
 	});
 });
+
+describe('ml-card clickable keyboard access', () => {
+	let el: any;
+
+	afterEach(() => removeComponent(el));
+
+	const press = (target: Element, key: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+		const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+		target.dispatchEvent(event);
+		return event;
+	};
+
+	it('is a button in the tab order only when clickable', async () => {
+		el = createComponent('ml-card');
+		await settle();
+		const card = shadowQuery(el, '.ml-card')!;
+		expect(card.hasAttribute('role')).toBe(false);
+		expect(card.hasAttribute('tabindex')).toBe(false);
+
+		el.clickable = true;
+		await settle();
+		expect(card.getAttribute('role')).toBe('button');
+		expect(card.getAttribute('tabindex')).toBe('0');
+	});
+
+	it('emits ml:click for Enter and Space, but not for keys in a control inside it', async () => {
+		el = createComponent('ml-card', { attributes: { clickable: '' } });
+		await settle();
+		const card = shadowQuery(el, '.ml-card')!;
+		let clicks = 0;
+		el.addEventListener('ml:click', () => clicks++);
+
+		press(card, 'Enter');
+		expect(press(card, ' ').defaultPrevented).toBe(true);
+		expect(clicks).toBe(2);
+
+		press(card, 'Enter', { repeat: true });
+		press(card, 'a');
+		press(shadowQuery(el, '.ml-card__body')!, 'Enter');
+		expect(clicks).toBe(2);
+	});
+});

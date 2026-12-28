@@ -1,6 +1,7 @@
 import type { UniqueID } from '../../../functions';
 import type { IDialogConfig } from './dialog-config.interface';
 import { devWarn } from '@melodicdev/core';
+import { BackdropPress } from '../../../utils/overlay/index.js';
 
 /** Registered-callback count at which the accumulation warning fires. */
 const RUNAWAY_CALLBACK_COUNT = 20;
@@ -21,6 +22,7 @@ export class DialogRef<TResult = unknown, TData = unknown> {
 	// Tracks whether close() already dismissed descendant popovers this cycle,
 	// so the native-close path doesn't dismiss them a second time.
 	private _popoversDismissed = false;
+	private readonly _backdropPress = new BackdropPress();
 	private readonly _handleCancel = this.onCancel.bind(this);
 	private readonly _handleBackdropClick = this.onBackdropClick.bind(this);
 	private readonly _handleClose = this.onClose.bind(this);
@@ -30,6 +32,7 @@ export class DialogRef<TResult = unknown, TData = unknown> {
 		private readonly _dialogEl: HTMLDialogElement
 	) {
 		this._dialogEl.addEventListener('cancel', this._handleCancel);
+		this._backdropPress.attach(this._dialogEl);
 		this._dialogEl.addEventListener('click', this._handleBackdropClick);
 		// Listen to the native close event so Escape-dismiss (cancel → close)
 		// and any other native close path also fire afterClosed callbacks.
@@ -55,6 +58,13 @@ export class DialogRef<TResult = unknown, TData = unknown> {
 
 		if (config.disableClose !== undefined) {
 			this._disableClose = config.disableClose;
+			// Chrome lets a repeated Escape through with a `cancel` event that
+			// cannot be prevented; `closedby="none"` turns close requests off.
+			if (config.disableClose) {
+				this._dialogEl.setAttribute('closedby', 'none');
+			} else {
+				this._dialogEl.removeAttribute('closedby');
+			}
 		}
 
 		if (config.size && config.size !== 'auto') {
@@ -143,18 +153,22 @@ export class DialogRef<TResult = unknown, TData = unknown> {
 	}
 
 	private onCancel(event: Event): void {
-		if (this._disableClose) {
+		if (this._disableClose && event.target === this._dialogEl) {
 			event.preventDefault();
 		}
 	}
 
 	private onBackdropClick(event: MouseEvent): void {
-		if (event.target === this._dialogEl && !this._disableClose) {
+		if (this._backdropPress.isBackdropClick(event) && !this._disableClose) {
 			this.close();
 		}
 	}
 
 	private onClose(): void {
+		// The native event is queued: after close() followed by open() it arrives
+		// with the dialog showing again, and that close was already reported.
+		if (this._dialogEl.open) return;
+
 		this.notifyClosed();
 	}
 
@@ -175,19 +189,30 @@ export class DialogRef<TResult = unknown, TData = unknown> {
 		this._dialogEl.dispatchEvent(new CustomEvent('ml:close', { bubbles: true, composed: true, detail: { result } }));
 	}
 
-	private _dismissDescendantPopovers(root: Element | ShadowRoot): void {
-		const children = root.querySelectorAll('*');
-		children.forEach((el) => {
-			if (el.hasAttribute('popover')) {
-				try {
-					(el as HTMLElement).hidePopover();
-				} catch {
-					// Not currently in the top layer — safe to ignore
-				}
+	private _dismissDescendantPopovers(root: Element | ShadowRoot, seen = new Set<Element>()): void {
+		root.querySelectorAll('*').forEach((el) => this._dismissPopover(el, seen));
+	}
+
+	private _dismissPopover(el: Element, seen: Set<Element>): void {
+		if (seen.has(el)) return;
+		seen.add(el);
+
+		if (el.hasAttribute('popover')) {
+			try {
+				(el as HTMLElement).hidePopover();
+			} catch {
+				// Not currently in the top layer — safe to ignore
 			}
-			if (el.shadowRoot) {
-				this._dismissDescendantPopovers(el.shadowRoot);
+		}
+		if (el.shadowRoot) {
+			this._dismissDescendantPopovers(el.shadowRoot, seen);
+		}
+		// The dialog's content is slotted: it is not a DOM descendant.
+		if (el instanceof HTMLSlotElement) {
+			for (const assigned of el.assignedElements()) {
+				this._dismissPopover(assigned, seen);
+				this._dismissDescendantPopovers(assigned, seen);
 			}
-		});
+		}
 	}
 }
