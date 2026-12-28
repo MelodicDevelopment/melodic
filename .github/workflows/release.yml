@@ -1,0 +1,76 @@
+# Publishes one package to npm when its release tag is pushed:
+#
+#   vX.Y.Z             @melodicdev/core
+#   components-vX.Y.Z  @melodicdev/components
+#   cli-vX.Y.Z         @melodicdev/cli
+#
+# Uses npm trusted publishing (OIDC): there is no token to store. Each package's
+# settings on npmjs.com name this repository and THIS FILE NAME, so renaming the
+# file breaks publishing. Release core first when several packages go out together.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*', 'components-v*', 'cli-v*']
+
+permissions:
+  contents: read
+  id-token: write # npm exchanges this for a short-lived publish credential
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  publish:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # No dependency cache: a release must not install from one another run wrote.
+      # Trusted publishing needs npm 11.5.1 or later, which Node 24 includes.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Resolve the package and check the tag
+        id: package
+        run: |
+          case "$TAG" in
+            components-v*) dir=packages/melodic-components; version="${TAG#components-v}" ;;
+            cli-v*)        dir=packages/cli;                version="${TAG#cli-v}" ;;
+            v*)            dir=.;                           version="${TAG#v}" ;;
+          esac
+          actual="$(node -p "require('./$dir/package.json').version")"
+          if [ "$actual" != "$version" ]; then
+            echo "::error::Tag $TAG does not match $dir/package.json, which is at $actual"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG is not on main"
+            exit 1
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build core lib (dependency of the components build)
+        run: npm run build:lib
+
+      - name: Unit tests
+        run: npm run test:all
+
+      # `prepublishOnly` builds the package.
+      - name: Publish
+        working-directory: ${{ steps.package.outputs.dir }}
+        run: npm publish --access public
