@@ -3,20 +3,21 @@ import type { DateTimePickerComponent } from './date-time-picker.component.js';
 
 export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-date-time-picker': true,
 			[`ml-date-time-picker--${c.size}`]: true,
 			'ml-date-time-picker--error': !!c.error,
 			'ml-date-time-picker--disabled': c.disabled
 		})}>
 			${when(!!c.label, () => html`
-				<label id="label" class="ml-date-time-picker__label">
+				<label id="label" part="label" class="ml-date-time-picker__label">
 					${c.label}
-					${when(c.required, () => html`<span class="ml-date-time-picker__required">*</span>`)}
+					${when(c.required, () => html`<span part="required" class="ml-date-time-picker__required">*</span>`)}
 				</label>
 			`)}
 
 			<div
+				part="row"
 				class="ml-date-time-picker__row"
 				role="group"
 				aria-labelledby=${c.label ? 'label' : undefined}
@@ -36,7 +37,7 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 					placeholder="Select date"
 				></ml-date-picker>
 
-				<span class="ml-date-time-picker__divider"></span>
+				<span part="divider" class="ml-date-time-picker__divider"></span>
 
 				<ml-time-picker
 					.value=${c.timeValue}
@@ -51,18 +52,18 @@ export function dateTimePickerTemplate(c: DateTimePickerComponent) {
 				></ml-time-picker>
 
 				${when(!!c.tzLabelText, () => html`
-					<span class="ml-date-time-picker__tz-label" aria-label="Timezone">${c.tzLabelText}</span>
+					<span part="tz-label" class="ml-date-time-picker__tz-label" aria-label="Timezone">${c.tzLabelText}</span>
 				`)}
 			</div>
 
 			${when(c.showViewerHint, () => html`
-				<span class="ml-date-time-picker__viewer-hint">${c.viewerHintText}</span>
+				<span part="viewer-hint" class="ml-date-time-picker__viewer-hint">${c.viewerHintText}</span>
 			`)}
 
 			${when(
 				!!c.error,
-				() => html`<span id="error" class="ml-date-time-picker__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" part="error" class="ml-date-time-picker__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

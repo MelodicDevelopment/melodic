@@ -10,6 +10,7 @@ export function appShellTemplate(c: AppShellComponent) {
 
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-app-shell': true,
 				'ml-app-shell--sidebar-right': sidebarRight,
@@ -22,6 +23,7 @@ export function appShellTemplate(c: AppShellComponent) {
 		>
 			${when(isMobile, () => html`
 				<div
+					part="backdrop"
 					class=${classMap({
 						'ml-app-shell__backdrop': true,
 						'ml-app-shell__backdrop--visible': mobileOpen
@@ -32,6 +34,7 @@ export function appShellTemplate(c: AppShellComponent) {
 
 			<aside
 				id="app-shell-sidebar"
+				part="sidebar"
 				class=${classMap({
 					'ml-app-shell__sidebar': true,
 					'ml-app-shell__sidebar--mobile-open': mobileOpen
@@ -42,10 +45,11 @@ export function appShellTemplate(c: AppShellComponent) {
 				<slot name="sidebar"></slot>
 			</aside>
 
-			<div class="ml-app-shell__main">
-				<header class="ml-app-shell__header">
+			<div part="main" class="ml-app-shell__main">
+				<header part="header" class="ml-app-shell__header">
 					${when(isMobile, () => html`
 						<button
+							part="menu-btn"
 							class="ml-app-shell__menu-btn"
 							type="button"
 							aria-label="Toggle navigation"
@@ -61,7 +65,7 @@ export function appShellTemplate(c: AppShellComponent) {
 					<slot name="header"></slot>
 				</header>
 
-				<div class="ml-app-shell__content">
+				<div part="content" class="ml-app-shell__content">
 					<slot></slot>
 				</div>
 			</div>

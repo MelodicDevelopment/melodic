@@ -3,8 +3,9 @@ import type { PaginationComponent, PaginationPage } from './pagination.component
 
 export function paginationTemplate(c: PaginationComponent) {
 	return html`
-		<nav class="ml-pagination" aria-label="Pagination">
+		<nav part="base" class="ml-pagination" aria-label="Pagination">
 			<button
+				part="btn"
 				class=${classMap({
 					'ml-pagination__btn': true,
 					'ml-pagination__btn--nav': true,
@@ -18,16 +19,17 @@ export function paginationTemplate(c: PaginationComponent) {
 				Previous
 			</button>
 
-			<div class="ml-pagination__pages">
+			<div part="pages" class="ml-pagination__pages">
 				${repeat(
 					c.pages,
 					(p: PaginationPage, i: number) => p.type === 'page' ? `page-${p.value}` : `ellipsis-${i}`,
 					(p: PaginationPage) => {
 						if (p.type === 'ellipsis') {
-							return html`<span class="ml-pagination__ellipsis">...</span>`;
+							return html`<span part="ellipsis" class="ml-pagination__ellipsis">...</span>`;
 						}
 						return html`
 							<button
+								part="btn"
 								class=${classMap({
 									'ml-pagination__btn': true,
 									'ml-pagination__btn--page': true,
@@ -45,6 +47,7 @@ export function paginationTemplate(c: PaginationComponent) {
 			</div>
 
 			<button
+				part="btn"
 				class=${classMap({
 					'ml-pagination__btn': true,
 					'ml-pagination__btn--nav': true,

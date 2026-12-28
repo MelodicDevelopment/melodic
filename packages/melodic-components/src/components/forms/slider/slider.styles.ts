@@ -43,6 +43,11 @@ export const sliderStyles = () => css`
 	 * Transition
 	 * --ml-slider-transition-duration: var(--ml-duration-150)
 	 * --ml-slider-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-slider-sm-track-height: 4px
+	 * --ml-slider-md-track-height: 6px
+	 * --ml-slider-lg-track-height: 8px
 	 */
 
 	:host {
@@ -92,15 +97,15 @@ export const sliderStyles = () => css`
 	}
 
 	.ml-slider--sm .ml-slider__track::before {
-		height: 4px;
+		height: var(--ml-slider-track-height, var(--ml-slider-sm-track-height, 4px));
 	}
 
 	.ml-slider--md .ml-slider__track::before {
-		height: 6px;
+		height: var(--ml-slider-track-height, var(--ml-slider-md-track-height, 6px));
 	}
 
 	.ml-slider--lg .ml-slider__track::before {
-		height: 8px;
+		height: var(--ml-slider-track-height, var(--ml-slider-lg-track-height, 8px));
 	}
 
 	.ml-slider__fill {
@@ -113,15 +118,15 @@ export const sliderStyles = () => css`
 	}
 
 	.ml-slider--sm .ml-slider__fill {
-		height: 4px;
+		height: var(--ml-slider-track-height, var(--ml-slider-sm-track-height, 4px));
 	}
 
 	.ml-slider--md .ml-slider__fill {
-		height: 6px;
+		height: var(--ml-slider-track-height, var(--ml-slider-md-track-height, 6px));
 	}
 
 	.ml-slider--lg .ml-slider__fill {
-		height: 8px;
+		height: var(--ml-slider-track-height, var(--ml-slider-lg-track-height, 8px));
 	}
 
 	.ml-slider--error .ml-slider__fill {

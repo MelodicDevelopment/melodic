@@ -1,7 +1,21 @@
-# Migration Guide — Unreleased
+# Migration Guide — core 4.2.0, components 4.3.0, CLI 4.2.0
 
 Nothing is removed. These are the places where corrected behaviour can differ from what an
 app relied on.
+
+## Style overrides: check how your app looks
+
+- **Component tokens that were ignored now take effect.** Search your styles for tokens set on
+  components with variants or sizes: `ml-button` (colors, height, padding, font size, radius,
+  shadow), `ml-badge`, `ml-card` (shadow, background, border color), `ml-toggle`,
+  `ml-checkbox`, `ml-radio`, `ml-icon`, `ml-spinner`, `ml-progress`, `ml-slider`, `ml-avatar`,
+  `ml-form-field`, and padding and font size on the inputs and pickers. Remove any you do not
+  want.
+- **A token on `:root` or a wrapper now reaches all variants.** For one variant, use its own
+  token: `--ml-button-primary-bg`.
+- **`melodic-styles` rules win at equal specificity for every component**, not only for those
+  created before the sheet loaded. Check global class names that a component of yours also
+  uses.
 
 ## @melodicdev/core
 

@@ -4,6 +4,7 @@ import type { AvatarComponent } from './avatar.component.js';
 export function avatarTemplate(c: AvatarComponent) {
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 				'ml-avatar': true,
 				[`ml-avatar--${c.size}`]: true,
@@ -14,12 +15,12 @@ export function avatarTemplate(c: AvatarComponent) {
 		>
 			${when(
 				!!c.src && !c.imageError,
-				() => html` <img class="ml-avatar__image" src="${c.src}" alt="${c.alt}" @error=${c.handleImageError} /> `,
+				() => html` <img part="image" class="ml-avatar__image" src="${c.src}" alt="${c.alt}" @error=${c.handleImageError} /> `,
 				() => html`${when(
 						!!c.initials,
-						() => html`<span class="ml-avatar__initials">${c.getInitials()}</span>`,
+						() => html`<span part="initials" class="ml-avatar__initials">${c.getInitials()}</span>`,
 						() => html`
-							<span class="ml-avatar__fallback">
+							<span part="fallback" class="ml-avatar__fallback">
 								<slot>
 									<ml-icon icon="user" format="fill"></ml-icon>
 								</slot>

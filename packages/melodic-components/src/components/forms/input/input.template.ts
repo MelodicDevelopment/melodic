@@ -4,6 +4,7 @@ import type { InputComponent } from './input.component.js';
 export function inputTemplate(c: InputComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-input': true,
 				[`ml-input--${c.size}`]: true,
@@ -16,17 +17,18 @@ export function inputTemplate(c: InputComponent) {
 			${when(
 				!!c.label,
 				() => html`
-					<label class="ml-input__label" for="input">
+					<label part="label" class="ml-input__label" for="input">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-input__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-input__required">*</span>`)}
 					</label>
 				`
 			)}
 
-			<div class="ml-input__wrapper">
+			<div part="wrapper" class="ml-input__wrapper">
 				<slot name="prefix"></slot>
 				<input
 					id="input"
+					part="field"
 					class="ml-input__field"
 					type="${c.type}"
 					.value=${c.value}
@@ -56,8 +58,8 @@ export function inputTemplate(c: InputComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span id="error" class="ml-input__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-input__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" part="error" class="ml-input__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-input__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

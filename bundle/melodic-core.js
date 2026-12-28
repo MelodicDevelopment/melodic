@@ -3038,8 +3038,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		this._disposables = pending?.disposables ?? /* @__PURE__ */ new Set();
 		this._selectCache = pending?.selectCache ?? /* @__PURE__ */ new Map();
 		this._root = this.attachShadow({ mode: "open" });
-		applyGlobalStyles(this._root);
 		this._style = this.renderStyles();
+		applyGlobalStyles(this._root);
 		const prevActive = getActiveComponent();
 		setActiveComponent(this);
 		try {
@@ -3265,15 +3265,12 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		const componentStyles = this._meta.styles;
 		const atHome = this.ownerDocument === document;
 		let sheets = null;
-		const texts = [...getGlobalStyleTexts()];
-		if (componentStyles) texts.push(getComponentStyleText(componentStyles));
+		const texts = componentStyles ? [getComponentStyleText(componentStyles)] : [];
+		texts.push(...getGlobalStyleTexts());
 		if (texts.length === 0) return;
 		if (atHome) {
 			const componentSheet = componentStyles ? getComponentStyleSheet(componentStyles) : null;
-			if (!componentStyles || componentSheet) {
-				sheets = [...getGlobalStyleSheets()];
-				if (componentSheet) sheets.push(componentSheet);
-			}
+			if (!componentStyles || componentSheet) sheets = [...componentSheet ? [componentSheet] : [], ...getGlobalStyleSheets()];
 		} else sheets = getStyleSheetsForDocument(this.ownerDocument, texts);
 		if (sheets) try {
 			this._root.adoptedStyleSheets = sheets;

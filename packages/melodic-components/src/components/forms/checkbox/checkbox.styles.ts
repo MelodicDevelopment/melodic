@@ -51,6 +51,13 @@ export const checkboxStyles = () => css`
 	 * Transition
 	 * --ml-checkbox-transition-duration: var(--ml-duration-150)
 	 * --ml-checkbox-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-checkbox-sm-box-size: 1rem
+	 * --ml-checkbox-md-box-size: 1.25rem
+	 * --ml-checkbox-lg-box-size: 1.5rem
+	 * --ml-checkbox-lg-label-font-size: var(--ml-text-base)
+	 * --ml-checkbox-lg-label-line-height: 1.5rem
 	 */
 
 	:host {
@@ -85,8 +92,8 @@ export const checkboxStyles = () => css`
 		position: relative;
 		flex-shrink: 0;
 		display: block;
-		width: var(--ml-checkbox-box-size, 1.25rem);
-		height: var(--ml-checkbox-box-size, 1.25rem);
+		width: var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem));
+		height: var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem));
 		background-color: var(--ml-checkbox-box-bg, var(--ml-color-input-bg));
 		border: var(--ml-checkbox-box-border-width, var(--ml-border)) solid var(--ml-checkbox-box-border-color, var(--ml-color-border-strong));
 		border-radius: var(--ml-checkbox-box-border-radius, var(--ml-radius-xs));
@@ -108,16 +115,16 @@ export const checkboxStyles = () => css`
 	}
 
 	.ml-checkbox__label {
-		font-size: var(--ml-checkbox-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-checkbox-label-font-size, var(--_ml-checkbox-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-checkbox-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-checkbox-label-color, var(--ml-color-text-secondary));
-		line-height: var(--ml-checkbox-label-line-height, 1.25rem);
+		line-height: var(--ml-checkbox-label-line-height, var(--_ml-checkbox-label-line-height, 1.25rem));
 	}
 
 	.ml-checkbox__hint {
 		display: block;
 		margin-top: var(--ml-space-0-5);
-		margin-inline-start: calc(var(--ml-checkbox-box-size, 1.25rem) + var(--ml-checkbox-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem)) + var(--ml-checkbox-gap, var(--ml-space-3)));
 		font-size: var(--ml-checkbox-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-checkbox-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);
@@ -126,7 +133,7 @@ export const checkboxStyles = () => css`
 	.ml-checkbox__error {
 		display: block;
 		margin-top: var(--ml-checkbox-error-margin-top, var(--ml-space-0-5));
-		margin-inline-start: calc(var(--ml-checkbox-box-size, 1.25rem) + var(--ml-checkbox-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem)) + var(--ml-checkbox-gap, var(--ml-space-3)));
 		font-size: var(--ml-checkbox-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-checkbox-error-color, var(--ml-color-danger));
 		line-height: var(--ml-checkbox-error-line-height, var(--ml-leading-tight));
@@ -160,17 +167,17 @@ export const checkboxStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-checkbox--sm {
-		--ml-checkbox-box-size: 1rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-sm-box-size, 1rem);
 	}
 
 	.ml-checkbox--md {
-		--ml-checkbox-box-size: 1.25rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-md-box-size, 1.25rem);
 	}
 
 	.ml-checkbox--lg {
-		--ml-checkbox-box-size: 1.5rem;
-		--ml-checkbox-label-font-size: var(--ml-text-base);
-		--ml-checkbox-label-line-height: 1.5rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-lg-box-size, 1.5rem);
+		--_ml-checkbox-label-font-size: var(--ml-checkbox-lg-label-font-size, var(--ml-text-base));
+		--_ml-checkbox-label-line-height: var(--ml-checkbox-lg-label-line-height, 1.5rem);
 	}
 
 	/*

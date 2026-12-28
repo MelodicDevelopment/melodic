@@ -3,9 +3,9 @@ import type { ActivityFeedItemComponent } from './activity-feed-item.component.j
 
 export function activityFeedItemTemplate(c: ActivityFeedItemComponent) {
 	return html`
-		<article class="ml-afi">
-			<div class="ml-afi__left">
-				<div class="ml-afi__avatar">
+		<article part="base" class="ml-afi">
+			<div part="left" class="ml-afi__left">
+				<div part="avatar" class="ml-afi__avatar">
 					<slot name="avatar">
 						<ml-avatar
 							size=${c.avatarSize}
@@ -14,18 +14,19 @@ export function activityFeedItemTemplate(c: ActivityFeedItemComponent) {
 						></ml-avatar>
 					</slot>
 				</div>
-				<div class="ml-afi__connector"></div>
+				<div part="connector" class="ml-afi__connector"></div>
 			</div>
-			<div class="ml-afi__body">
-				<div class="ml-afi__header">
-					<div class="ml-afi__meta">
-						${when(!!c.name, () => html`<span class="ml-afi__name">${c.name}</span>`)}
-						${when(!!c.timestamp, () => html`<span class="ml-afi__timestamp">${c.timestamp}</span>`)}
+			<div part="body" class="ml-afi__body">
+				<div part="header" class="ml-afi__header">
+					<div part="meta" class="ml-afi__meta">
+						${when(!!c.name, () => html`<span part="name" class="ml-afi__name">${c.name}</span>`)}
+						${when(!!c.timestamp, () => html`<span part="timestamp" class="ml-afi__timestamp">${c.timestamp}</span>`)}
 					</div>
 					${when(
 						c.indicator,
 						() => html`
 							<span
+								part="indicator"
 								class=${classMap({
 									'ml-afi__indicator': true,
 									[`ml-afi__indicator--${c.indicatorColor}`]: c.isPresetColor
@@ -35,11 +36,11 @@ export function activityFeedItemTemplate(c: ActivityFeedItemComponent) {
 						`
 					)}
 				</div>
-				${when(!!c.subtitle, () => html`<div class="ml-afi__subtitle">${c.subtitle}</div>`)}
-				<div class="ml-afi__description">
+				${when(!!c.subtitle, () => html`<div part="subtitle" class="ml-afi__subtitle">${c.subtitle}</div>`)}
+				<div part="description" class="ml-afi__description">
 					<slot></slot>
 				</div>
-				<div class=${classMap({
+				<div part="content" class=${classMap({
 					'ml-afi__content': true,
 					'ml-afi__content--hidden': !c.hasContentSlot
 				})}>

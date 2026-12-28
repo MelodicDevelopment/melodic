@@ -9,23 +9,31 @@ export const spinnerStyles = () => css`
 	 * Size — default md (1.5rem)
 	 * --ml-spinner-size: 1.5rem
 	 *
+	 * Color — the SVG strokes with currentColor
+	 * --ml-spinner-color: inherit
+	 *
 	 * Track opacity
 	 * --ml-spinner-track-opacity: 0.25
 	 *
 	 * Animation
 	 * --ml-spinner-animation-duration: 0.75s
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-spinner-xs-size: 1rem
+	 * --ml-spinner-sm-size: 1.25rem
+	 * --ml-spinner-md-size: 1.5rem
+	 * --ml-spinner-lg-size: 2rem
+	 * --ml-spinner-xl-size: 2.5rem
 	 */
 
 	:host {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-
-		/* Color — defaults to currentColor via stroke in SVG */
-		--ml-spinner-color: currentColor;
 	}
 
 	.spinner {
+		color: var(--ml-spinner-color, inherit);
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -44,23 +52,23 @@ export const spinnerStyles = () => css`
 	}
 
 	.spinner--xs {
-		--ml-spinner-size: 1rem;
+		--_ml-spinner-size: var(--ml-spinner-xs-size, 1rem);
 	}
 
 	.spinner--sm {
-		--ml-spinner-size: 1.25rem;
+		--_ml-spinner-size: var(--ml-spinner-sm-size, 1.25rem);
 	}
 
 	.spinner--md {
-		--ml-spinner-size: 1.5rem;
+		--_ml-spinner-size: var(--ml-spinner-md-size, 1.5rem);
 	}
 
 	.spinner--lg {
-		--ml-spinner-size: 2rem;
+		--_ml-spinner-size: var(--ml-spinner-lg-size, 2rem);
 	}
 
 	.spinner--xl {
-		--ml-spinner-size: 2.5rem;
+		--_ml-spinner-size: var(--ml-spinner-xl-size, 2.5rem);
 	}
 
 	.spinner--xs .spinner__svg,
@@ -68,8 +76,8 @@ export const spinnerStyles = () => css`
 	.spinner--md .spinner__svg,
 	.spinner--lg .spinner__svg,
 	.spinner--xl .spinner__svg {
-		width: var(--ml-spinner-size, 1.5rem);
-		height: var(--ml-spinner-size, 1.5rem);
+		width: var(--ml-spinner-size, var(--_ml-spinner-size, 1.5rem));
+		height: var(--ml-spinner-size, var(--_ml-spinner-size, 1.5rem));
 	}
 
 	@keyframes spin {

@@ -103,6 +103,14 @@ export const timePickerStyles = () => css`
 	 * Transition
 	 * --ml-time-picker-transition-duration: var(--ml-duration-150)
 	 * --ml-time-picker-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-time-picker-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-time-picker-sm-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-time-picker-md-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-time-picker-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -200,18 +208,18 @@ export const timePickerStyles = () => css`
 
 	/* Sizes */
 	.ml-time-picker--sm .ml-time-picker__input {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-time-picker--md .ml-time-picker__input {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-time-picker--lg .ml-time-picker__input {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Clock button */

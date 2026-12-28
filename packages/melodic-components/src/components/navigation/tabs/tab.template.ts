@@ -6,6 +6,7 @@ export function tabTemplate(c: TabComponent) {
 		<button
 			type="button"
 			role="tab"
+			part="base"
 			class=${classMap({
 				'ml-tab': true,
 				'ml-tab--active': c.active,
@@ -18,7 +19,7 @@ export function tabTemplate(c: TabComponent) {
 			@click=${c.handleClick}
 		>
 			${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
-			<span class="ml-tab__label">${c.label}</span>
+			<span part="label" class="ml-tab__label">${c.label}</span>
 			<slot></slot>
 		</button>
 	`;

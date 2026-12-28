@@ -7,6 +7,7 @@ import type { CardComponent } from './card.component.js';
 export function cardTemplate(c: CardComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-card': true,
 				[`ml-card--${c.variant}`]: true,
@@ -18,16 +19,16 @@ export function cardTemplate(c: CardComponent) {
 			@click=${c.handleClick}
 			@keydown=${c.handleKeyDown}
 		>
-			<div class=${classMap({
+			<div part="header" class=${classMap({
 				'ml-card__header': true,
 				'ml-card__header--hidden': !c.hasHeader
 			})}>
 				<slot name="header"></slot>
 			</div>
-			<div class="ml-card__body">
+			<div part="body" class="ml-card__body">
 				<slot></slot>
 			</div>
-			<div class=${classMap({
+			<div part="footer" class=${classMap({
 				'ml-card__footer': true,
 				'ml-card__footer--hidden': !c.hasFooter
 			})}>

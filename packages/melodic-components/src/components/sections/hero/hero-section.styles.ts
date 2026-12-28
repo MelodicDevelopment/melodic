@@ -61,6 +61,13 @@ export const heroSectionStyles = () => css`
 	 *
 	 * Social proof
 	 * --ml-hero-social-proof-margin: var(--ml-space-10)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-hero-lg-mobile-padding: var(--ml-space-16) var(--ml-space-4)
+	 * --ml-hero-md-mobile-padding: var(--ml-space-12) var(--ml-space-4)
+	 * --ml-hero-sm-mobile-padding: var(--ml-space-8) var(--ml-space-4)
+	 * --ml-hero-lg-mobile-title-size: var(--ml-text-3xl)
+	 * --ml-hero-md-mobile-title-size: var(--ml-text-2xl)
 	 */
 
 	:host {
@@ -300,25 +307,25 @@ export const heroSectionStyles = () => css`
 		}
 
 		.ml-hero--lg {
-			padding: var(--ml-space-16) var(--ml-space-4);
+			padding: var(--ml-hero-lg-mobile-padding, var(--ml-space-16) var(--ml-space-4));
 		}
 
 		.ml-hero--md {
-			padding: var(--ml-space-12) var(--ml-space-4);
+			padding: var(--ml-hero-md-mobile-padding, var(--ml-space-12) var(--ml-space-4));
 		}
 
 		.ml-hero--sm {
-			padding: var(--ml-space-8) var(--ml-space-4);
+			padding: var(--ml-hero-sm-mobile-padding, var(--ml-space-8) var(--ml-space-4));
 		}
 
 		.ml-hero--lg .ml-hero__title,
 		.ml-hero--lg ::slotted([slot="title"]) {
-			font-size: var(--ml-text-3xl);
+			font-size: var(--ml-hero-lg-mobile-title-size, var(--ml-text-3xl));
 		}
 
 		.ml-hero--md .ml-hero__title,
 		.ml-hero--md ::slotted([slot="title"]) {
-			font-size: var(--ml-text-2xl);
+			font-size: var(--ml-hero-md-mobile-title-size, var(--ml-text-2xl));
 		}
 	}
 `;

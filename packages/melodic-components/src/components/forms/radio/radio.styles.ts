@@ -48,6 +48,16 @@ export const radioStyles = () => css`
 	 * Transition
 	 * --ml-radio-transition-duration: var(--ml-duration-150)
 	 * --ml-radio-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-radio-sm-circle-size: 1rem
+	 * --ml-radio-sm-dot-size: 0.375rem
+	 * --ml-radio-md-circle-size: 1.25rem
+	 * --ml-radio-md-dot-size: 0.5rem
+	 * --ml-radio-lg-circle-size: 1.5rem
+	 * --ml-radio-lg-dot-size: 0.625rem
+	 * --ml-radio-lg-label-font-size: var(--ml-text-base)
+	 * --ml-radio-lg-label-line-height: 1.5rem
 	 */
 
 	:host {
@@ -83,8 +93,8 @@ export const radioStyles = () => css`
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--ml-radio-circle-size, 1.25rem);
-		height: var(--ml-radio-circle-size, 1.25rem);
+		width: var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem));
+		height: var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem));
 		background-color: var(--ml-radio-circle-bg, var(--ml-color-input-bg));
 		border: var(--ml-radio-circle-border-width, var(--ml-border)) solid var(--ml-radio-circle-border-color, var(--ml-color-border-strong));
 		border-radius: var(--ml-radio-circle-border-radius, var(--ml-radius-full));
@@ -113,8 +123,8 @@ export const radioStyles = () => css`
 	}
 
 	.ml-radio__dot {
-		width: var(--ml-radio-dot-size, 0.5rem);
-		height: var(--ml-radio-dot-size, 0.5rem);
+		width: var(--ml-radio-dot-size, var(--_ml-radio-dot-size, 0.5rem));
+		height: var(--ml-radio-dot-size, var(--_ml-radio-dot-size, 0.5rem));
 		border-radius: var(--ml-radio-circle-border-radius, var(--ml-radius-full));
 		background-color: var(--ml-radio-dot-color, var(--ml-color-primary));
 		transform: scale(0);
@@ -131,33 +141,33 @@ export const radioStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-radio--sm {
-		--ml-radio-circle-size: 1rem;
-		--ml-radio-dot-size: 0.375rem;
+		--_ml-radio-circle-size: var(--ml-radio-sm-circle-size, 1rem);
+		--_ml-radio-dot-size: var(--ml-radio-sm-dot-size, 0.375rem);
 	}
 
 	.ml-radio--md {
-		--ml-radio-circle-size: 1.25rem;
-		--ml-radio-dot-size: 0.5rem;
+		--_ml-radio-circle-size: var(--ml-radio-md-circle-size, 1.25rem);
+		--_ml-radio-dot-size: var(--ml-radio-md-dot-size, 0.5rem);
 	}
 
 	.ml-radio--lg {
-		--ml-radio-circle-size: 1.5rem;
-		--ml-radio-dot-size: 0.625rem;
-		--ml-radio-label-font-size: var(--ml-text-base);
-		--ml-radio-label-line-height: 1.5rem;
+		--_ml-radio-circle-size: var(--ml-radio-lg-circle-size, 1.5rem);
+		--_ml-radio-dot-size: var(--ml-radio-lg-dot-size, 0.625rem);
+		--_ml-radio-label-font-size: var(--ml-radio-lg-label-font-size, var(--ml-text-base));
+		--_ml-radio-label-line-height: var(--ml-radio-lg-label-line-height, 1.5rem);
 	}
 
 	.ml-radio__label {
-		font-size: var(--ml-radio-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-radio-label-font-size, var(--_ml-radio-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-radio-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-radio-label-color, var(--ml-color-text-secondary));
-		line-height: var(--ml-radio-label-line-height, 1.25rem);
+		line-height: var(--ml-radio-label-line-height, var(--_ml-radio-label-line-height, 1.25rem));
 	}
 
 	.ml-radio__hint {
 		display: block;
 		margin-top: var(--ml-space-0-5);
-		margin-inline-start: calc(var(--ml-radio-circle-size, 1.25rem) + var(--ml-radio-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem)) + var(--ml-radio-gap, var(--ml-space-3)));
 		font-size: var(--ml-radio-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-radio-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);

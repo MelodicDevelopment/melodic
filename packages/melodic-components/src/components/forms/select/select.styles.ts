@@ -84,6 +84,15 @@ export const selectStyles = () => css`
 	 * Transition
 	 * --ml-select-transition-duration: var(--ml-duration-150)
 	 * --ml-select-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-select-multiple-gap: var(--ml-space-1-5)
+	 * --ml-select-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-select-sm-font-size: var(--ml-text-sm)
+	 * --ml-select-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-select-md-font-size: var(--ml-text-sm)
+	 * --ml-select-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-select-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -181,7 +190,7 @@ export const selectStyles = () => css`
 	.ml-select--multiple .ml-select__value {
 		flex-wrap: wrap;
 		white-space: normal;
-		gap: var(--ml-space-1-5);
+		gap: var(--ml-select-gap, var(--ml-select-multiple-gap, var(--ml-space-1-5)));
 	}
 
 	.ml-select__value-text {
@@ -415,18 +424,18 @@ export const selectStyles = () => css`
 
 	/* Size variants */
 	.ml-select--sm .ml-select__trigger {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-select-padding, var(--ml-select-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-select-font-size, var(--ml-select-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-select--md .ml-select__trigger {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-select-padding, var(--ml-select-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-select-font-size, var(--ml-select-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-select--lg .ml-select__trigger {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-select-padding, var(--ml-select-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-select-font-size, var(--ml-select-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Disabled state */

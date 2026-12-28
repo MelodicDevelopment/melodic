@@ -62,6 +62,8 @@ export * from './components/data-display/table/index.js';
 // data-grid shares SortDirection with table — side-effect import avoids re-export conflict
 import './components/data-display/data-grid/index.js';
 export * from './components/data-display/calendar-view/index.js';
+export * from './components/data-display/stat-card/index.js';
+export * from './components/data-display/profile-card/index.js';
 
 // General
 export * from './components/general/icon/index.js';
@@ -84,6 +86,7 @@ export * from './components/overlays/popover/index.js';
 export * from './components/sections/app-shell/index.js';
 export * from './components/sections/hero/index.js';
 export * from './components/sections/page-header/index.js';
+export * from './components/sections/page-section/index.js';
 
 // Pages
 export * from './components/pages/auth/index.js';

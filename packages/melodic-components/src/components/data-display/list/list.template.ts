@@ -4,6 +4,7 @@ import type { ListComponent } from './list.component.js';
 export function listTemplate(c: ListComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-list': true,
 				[`ml-list--${c.variant}`]: true,

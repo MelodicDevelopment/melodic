@@ -4,6 +4,7 @@ import type { TextareaComponent } from './textarea.component.js';
 export function textareaTemplate(c: TextareaComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-textarea': true,
 				[`ml-textarea--${c.size}`]: true,
@@ -17,15 +18,16 @@ export function textareaTemplate(c: TextareaComponent) {
 			${when(
 				!!c.label,
 				() => html`
-					<label class="ml-textarea__label" for="textarea">
+					<label part="label" class="ml-textarea__label" for="textarea">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-textarea__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-textarea__required">*</span>`)}
 					</label>
 				`
 			)}
 
 			<textarea
 				id="textarea"
+				part="field"
 				class="ml-textarea__field"
 				.value=${c.value}
 				placeholder="${c.placeholder}"
@@ -44,16 +46,16 @@ export function textareaTemplate(c: TextareaComponent) {
 				@blur=${c.handleBlur}
 			></textarea>
 
-			<div class="ml-textarea__footer">
+			<div part="footer" class="ml-textarea__footer">
 				${when(
 					!!c.error,
-					() => html`<span id="error" class="ml-textarea__error">${c.error}</span>`,
-					() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-textarea__hint">${c.hint}</span>`)}`
+					() => html`<span id="error" part="error" class="ml-textarea__error">${c.error}</span>`,
+					() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-textarea__hint">${c.hint}</span>`)}`
 				)}
 				${when(
 					c.maxLength > 0,
 					() => html`
-						<span class="ml-textarea__counter"> ${c.value.length} / ${c.maxLength} </span>
+						<span part="counter" class="ml-textarea__counter"> ${c.value.length} / ${c.maxLength} </span>
 					`
 				)}
 			</div>

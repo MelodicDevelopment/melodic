@@ -7,6 +7,7 @@ export function tagTemplate(c: TagComponent) {
 
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 				'ml-tag': true,
 				[`ml-tag--${c.size}`]: true,
@@ -15,6 +16,7 @@ export function tagTemplate(c: TagComponent) {
 		>
 			${c.checkable ? html`
 				<button
+					part="checkbox"
 					class=${classMap({
 						'ml-tag__checkbox': true,
 						'ml-tag__checkbox--checked': c.checked
@@ -33,16 +35,17 @@ export function tagTemplate(c: TagComponent) {
 					` : ''}
 				</button>
 			` : ''}
-			${c.icon ? html`<ml-icon class="ml-tag__icon" icon=${c.icon} size="sm"></ml-icon>` : ''}
-			${avatarSrc ? html`<img class="ml-tag__avatar" src=${avatarSrc} alt="" />` : ''}
-			${c.dot ? html`<span class=${classMap({
+			${c.icon ? html`<ml-icon part="icon" class="ml-tag__icon" icon=${c.icon} size="sm"></ml-icon>` : ''}
+			${avatarSrc ? html`<img part="avatar" class="ml-tag__avatar" src=${avatarSrc} alt="" />` : ''}
+			${c.dot ? html`<span part="dot" class=${classMap({
 				'ml-tag__dot': true,
 				[`ml-tag__dot--${dotColor}`]: true
 			})}></span>` : ''}
-			<span class="ml-tag__content" id="content"><slot></slot></span>
-			${c.count ? html`<span class="ml-tag__count">${c.count}</span>` : ''}
+			<span part="content" class="ml-tag__content" id="content"><slot></slot></span>
+			${c.count ? html`<span part="count" class="ml-tag__count">${c.count}</span>` : ''}
 			${c.closable ? html`
 				<button
+					part="close"
 					class="ml-tag__close"
 					type="button"
 					aria-label="Remove"

@@ -57,6 +57,14 @@ export const inputStyles = () => css`
 	 * Transition
 	 * --ml-input-transition-duration: var(--ml-duration-150)
 	 * --ml-input-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-input-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-input-sm-font-size: var(--ml-text-sm)
+	 * --ml-input-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-input-md-font-size: var(--ml-text-sm)
+	 * --ml-input-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-input-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -161,27 +169,27 @@ export const inputStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-input--sm .ml-input__wrapper {
-		padding: var(--ml-space-2) var(--ml-space-3);
+		padding: var(--ml-input-padding, var(--ml-input-sm-padding, var(--ml-space-2) var(--ml-space-3)));
 	}
 
 	.ml-input--sm .ml-input__field {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-input-font-size, var(--ml-input-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-input--md .ml-input__wrapper {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
+		padding: var(--ml-input-padding, var(--ml-input-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
 	}
 
 	.ml-input--md .ml-input__field {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-input-font-size, var(--ml-input-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-input--lg .ml-input__wrapper {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
+		padding: var(--ml-input-padding, var(--ml-input-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
 	}
 
 	.ml-input--lg .ml-input__field {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-input-font-size, var(--ml-input-lg-font-size, var(--ml-text-base)));
 	}
 
 	::slotted([slot='prefix']),

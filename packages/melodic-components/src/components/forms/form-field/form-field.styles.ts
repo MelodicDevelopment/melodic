@@ -47,6 +47,18 @@ export const formFieldStyles = () => css`
 	 * Transition
 	 * --ml-form-field-transition-duration: var(--ml-duration-150)
 	 * --ml-form-field-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-form-field-sm-label-font-size: var(--ml-text-xs)
+	 * --ml-form-field-sm-hint-font-size: var(--ml-text-xs)
+	 * --ml-form-field-lg-label-font-size: var(--ml-text-base)
+	 * --ml-form-field-lg-hint-font-size: var(--ml-text-base)
+	 * --ml-form-field-sm-input-padding: var(--ml-space-1-5) var(--ml-space-2-5)
+	 * --ml-form-field-sm-input-font-size: var(--ml-text-xs)
+	 * --ml-form-field-lg-input-padding: var(--ml-space-3-5) var(--ml-space-4)
+	 * --ml-form-field-lg-input-font-size: var(--ml-text-base)
+	 * --ml-form-field-sm-horizontal-label-padding-top: var(--ml-space-2)
+	 * --ml-form-field-lg-horizontal-label-padding-top: var(--ml-space-3-5)
 	 */
 
 	:host {
@@ -128,21 +140,21 @@ export const formFieldStyles = () => css`
 
 	/* Size variants - Labels */
 	.ml-form-field--sm .ml-form-field__label {
-		font-size: var(--ml-text-xs);
+		font-size: var(--ml-form-field-label-font-size, var(--ml-form-field-sm-label-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--sm .ml-form-field__hint,
 	.ml-form-field--sm .ml-form-field__error {
-		font-size: var(--ml-text-xs);
+		font-size: var(--ml-form-field-hint-font-size, var(--ml-form-field-sm-hint-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--lg .ml-form-field__label {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-form-field-label-font-size, var(--ml-form-field-lg-label-font-size, var(--ml-text-base)));
 	}
 
 	.ml-form-field--lg .ml-form-field__hint,
 	.ml-form-field--lg .ml-form-field__error {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-form-field-hint-font-size, var(--ml-form-field-lg-hint-font-size, var(--ml-text-base)));
 	}
 
 	/* Slotted native input styling */
@@ -202,24 +214,24 @@ export const formFieldStyles = () => css`
 	.ml-form-field--sm ::slotted(input),
 	.ml-form-field--sm ::slotted(select),
 	.ml-form-field--sm ::slotted(textarea) {
-		padding: var(--ml-space-1-5) var(--ml-space-2-5);
-		font-size: var(--ml-text-xs);
+		padding: var(--ml-form-field-input-padding, var(--ml-form-field-sm-input-padding, var(--ml-space-1-5) var(--ml-space-2-5)));
+		font-size: var(--ml-form-field-input-font-size, var(--ml-form-field-sm-input-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--lg ::slotted(input),
 	.ml-form-field--lg ::slotted(select),
 	.ml-form-field--lg ::slotted(textarea) {
-		padding: var(--ml-space-3-5) var(--ml-space-4);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-form-field-input-padding, var(--ml-form-field-lg-input-padding, var(--ml-space-3-5) var(--ml-space-4)));
+		font-size: var(--ml-form-field-input-font-size, var(--ml-form-field-lg-input-font-size, var(--ml-text-base)));
 	}
 
 	/* Horizontal size adjustments */
 	.ml-form-field--horizontal.ml-form-field--sm .ml-form-field__label {
-		padding-top: var(--ml-space-2);
+		padding-top: var(--ml-form-field-horizontal-label-padding-top, var(--ml-form-field-sm-horizontal-label-padding-top, var(--ml-space-2)));
 	}
 
 	.ml-form-field--horizontal.ml-form-field--lg .ml-form-field__label {
-		padding-top: var(--ml-space-3-5);
+		padding-top: var(--ml-form-field-horizontal-label-padding-top, var(--ml-form-field-lg-horizontal-label-padding-top, var(--ml-space-3-5)));
 	}
 
 	/*

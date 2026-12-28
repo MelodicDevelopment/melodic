@@ -19,6 +19,7 @@ export function dashboardPageTemplate(c: DashboardPageComponent) {
 			</ml-page-header>
 
 			<div
+				part="base"
 				class=${classMap({
 					'ml-dashboard': true,
 					[`ml-dashboard--${c.layout}`]: true,
@@ -26,18 +27,18 @@ export function dashboardPageTemplate(c: DashboardPageComponent) {
 				})}
 			>
 				${when(c.hasMetrics, () => html`
-					<div class="ml-dashboard__metrics">
+					<div part="metrics" class="ml-dashboard__metrics">
 						<slot name="metrics"></slot>
 					</div>
 				`)}
 
-				<div class="ml-dashboard__body">
-					<div class="ml-dashboard__main">
+				<div part="body" class="ml-dashboard__body">
+					<div part="main" class="ml-dashboard__main">
 						<slot name="main"></slot>
 					</div>
 
 					${when(showAside, () => html`
-						<div class="ml-dashboard__aside">
+						<div part="aside" class="ml-dashboard__aside">
 							<slot name="aside"></slot>
 						</div>
 					`)}

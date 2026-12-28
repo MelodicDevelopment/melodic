@@ -49,6 +49,21 @@ export const toggleStyles = () => css`
 	 * Transition
 	 * --ml-toggle-transition-duration: var(--ml-duration-200)
 	 * --ml-toggle-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-toggle-sm-track-width: 2.25rem
+	 * --ml-toggle-sm-track-height: 1.25rem
+	 * --ml-toggle-sm-thumb-size: 1rem
+	 * --ml-toggle-sm-thumb-translate: 1rem
+	 * --ml-toggle-md-track-width: 2.75rem
+	 * --ml-toggle-md-track-height: 1.5rem
+	 * --ml-toggle-md-thumb-size: 1.25rem
+	 * --ml-toggle-md-thumb-translate: 1.25rem
+	 * --ml-toggle-lg-track-width: 3rem
+	 * --ml-toggle-lg-track-height: 1.75rem
+	 * --ml-toggle-lg-thumb-size: 1.5rem
+	 * --ml-toggle-lg-thumb-translate: 1.25rem
+	 * --ml-toggle-lg-label-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -85,8 +100,8 @@ export const toggleStyles = () => css`
 		display: inline-flex;
 		align-items: center;
 		flex-shrink: 0;
-		width: var(--ml-toggle-track-width, 2.75rem);
-		height: var(--ml-toggle-track-height, 1.5rem);
+		width: var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem));
+		height: var(--ml-toggle-track-height, var(--_ml-toggle-track-height, 1.5rem));
 		background-color: var(--ml-toggle-track-bg, var(--ml-color-toggle-off));
 		border-radius: var(--ml-toggle-track-border-radius, var(--ml-radius-full));
 		transition:
@@ -112,8 +127,8 @@ export const toggleStyles = () => css`
 
 	.ml-toggle__thumb {
 		position: absolute;
-		width: var(--ml-toggle-thumb-size, 1.25rem);
-		height: var(--ml-toggle-thumb-size, 1.25rem);
+		width: var(--ml-toggle-thumb-size, var(--_ml-toggle-thumb-size, 1.25rem));
+		height: var(--ml-toggle-thumb-size, var(--_ml-toggle-thumb-size, 1.25rem));
 		left: var(--ml-toggle-thumb-offset, 0.125rem);
 		background-color: var(--ml-toggle-thumb-bg, var(--ml-white));
 		border-radius: var(--ml-toggle-thumb-border-radius, var(--ml-radius-full));
@@ -123,41 +138,41 @@ export const toggleStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-toggle--sm {
-		--ml-toggle-track-width: 2.25rem;
-		--ml-toggle-track-height: 1.25rem;
-		--ml-toggle-thumb-size: 1rem;
-		--ml-toggle-thumb-translate: 1rem;
+		--_ml-toggle-track-width: var(--ml-toggle-sm-track-width, 2.25rem);
+		--_ml-toggle-track-height: var(--ml-toggle-sm-track-height, 1.25rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-sm-thumb-size, 1rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-sm-thumb-translate, 1rem);
 	}
 
 	.ml-toggle--sm.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle--md {
-		--ml-toggle-track-width: 2.75rem;
-		--ml-toggle-track-height: 1.5rem;
-		--ml-toggle-thumb-size: 1.25rem;
-		--ml-toggle-thumb-translate: 1.25rem;
+		--_ml-toggle-track-width: var(--ml-toggle-md-track-width, 2.75rem);
+		--_ml-toggle-track-height: var(--ml-toggle-md-track-height, 1.5rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-md-thumb-size, 1.25rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-md-thumb-translate, 1.25rem);
 	}
 
 	.ml-toggle--md.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle--lg {
-		--ml-toggle-track-width: 3rem;
-		--ml-toggle-track-height: 1.75rem;
-		--ml-toggle-thumb-size: 1.5rem;
-		--ml-toggle-thumb-translate: 1.25rem;
-		--ml-toggle-label-font-size: var(--ml-text-base);
+		--_ml-toggle-track-width: var(--ml-toggle-lg-track-width, 3rem);
+		--_ml-toggle-track-height: var(--ml-toggle-lg-track-height, 1.75rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-lg-thumb-size, 1.5rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-lg-thumb-translate, 1.25rem);
+		--_ml-toggle-label-font-size: var(--ml-toggle-lg-label-font-size, var(--ml-text-base));
 	}
 
 	.ml-toggle--lg.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle__label {
-		font-size: var(--ml-toggle-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-toggle-label-font-size, var(--_ml-toggle-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-toggle-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-toggle-label-color, var(--ml-color-text-secondary));
 	}
@@ -165,7 +180,7 @@ export const toggleStyles = () => css`
 	.ml-toggle__hint {
 		display: block;
 		margin-top: var(--ml-space-1);
-		margin-inline-start: calc(var(--ml-toggle-track-width, 2.75rem) + var(--ml-toggle-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem)) + var(--ml-toggle-gap, var(--ml-space-3)));
 		font-size: var(--ml-toggle-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-toggle-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);
@@ -174,7 +189,7 @@ export const toggleStyles = () => css`
 	.ml-toggle__error {
 		display: block;
 		margin-top: var(--ml-toggle-error-margin-top, var(--ml-space-1));
-		margin-inline-start: calc(var(--ml-toggle-track-width, 2.75rem) + var(--ml-toggle-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem)) + var(--ml-toggle-gap, var(--ml-space-3)));
 		font-size: var(--ml-toggle-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-toggle-error-color, var(--ml-color-danger));
 		line-height: var(--ml-toggle-error-line-height, var(--ml-leading-tight));

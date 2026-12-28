@@ -6,6 +6,7 @@ export function badgeTemplate(c: BadgeComponent) {
 
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 				'ml-badge': true,
 				[`ml-badge--${c.variant}`]: !c.color,
@@ -16,7 +17,7 @@ export function badgeTemplate(c: BadgeComponent) {
 			})}
 			style=${customStyle}
 		>
-			${c.dot ? html`<span class="ml-badge__dot"></span>` : ''}
+			${c.dot ? html`<span part="dot" class="ml-badge__dot"></span>` : ''}
 			<slot></slot>
 		</span>
 	`;

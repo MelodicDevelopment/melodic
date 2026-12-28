@@ -6,12 +6,13 @@ export function breadcrumbItemTemplate(c: BreadcrumbItemComponent) {
 
 	return html`
 		<li
+			part="base"
 			class=${classMap({
 				'ml-breadcrumb-item': true,
 				'ml-breadcrumb-item--current': c.current
 			})}
 		>
-			<span class="ml-breadcrumb-item__separator" aria-hidden="true">
+			<span part="separator" class="ml-breadcrumb-item__separator" aria-hidden="true">
 				${c.separator === 'slash'
 					? // The icon font has no forward-slash glyph ("slash-forward" rendered nothing).
 						'/'
@@ -20,13 +21,13 @@ export function breadcrumbItemTemplate(c: BreadcrumbItemComponent) {
 			${when(
 				!!c.href && !c.current,
 				() => html`
-					<a class="ml-breadcrumb-item__link" href=${c.href} @click=${(event: MouseEvent) => routeAnchorClick(event, c.href)}>
+					<a part="link" class="ml-breadcrumb-item__link" href=${c.href} @click=${(event: MouseEvent) => routeAnchorClick(event, c.href)}>
 						${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
 						<slot></slot>
 					</a>
 				`,
 				() => html`
-					<span class="ml-breadcrumb-item__text" aria-current=${c.current ? 'page' : false}>
+					<span part="text" class="ml-breadcrumb-item__text" aria-current=${c.current ? 'page' : false}>
 						${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
 						<slot></slot>
 					</span>

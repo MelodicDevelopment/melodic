@@ -15,6 +15,9 @@ export const avatarStyles = () => css`
 	 *
 	 * Avatar: fallback icon
 	 * --ml-avatar-fallback-color: var(--ml-color-text-subtle)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-avatar-rounded-radius: var(--ml-radius)
 	 */
 
 	:host {
@@ -36,7 +39,7 @@ export const avatarStyles = () => css`
 	}
 
 	.ml-avatar--rounded {
-		border-radius: var(--ml-radius);
+		border-radius: var(--ml-avatar-radius, var(--ml-avatar-rounded-radius, var(--ml-radius)));
 	}
 
 	.ml-avatar--xs {

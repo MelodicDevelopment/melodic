@@ -5,6 +5,7 @@ export function buttonGroupItemTemplate(c: ButtonGroupItemComponent) {
 	return html`
 		<button
 			type="button"
+			part="base"
 			class="ml-button-group-item"
 			?disabled=${c.isDisabled}
 			aria-label=${c.hostLabel}

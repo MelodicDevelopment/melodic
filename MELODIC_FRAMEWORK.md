@@ -1,6 +1,6 @@
 # Melodic Framework — Complete Reference
 
-> Auto-generated from source code analysis. Covers every module, class, function, type, and pattern in `@melodicdev/core`. Reflects version 4.1.0.
+> Auto-generated from source code analysis. Covers every module, class, function, type, and pattern in `@melodicdev/core`. Reflects version 4.2.0.
 
 ---
 
@@ -194,8 +194,8 @@ export class MyComponent {
 3. `component.elementRef = this` — gives user class access to the DOM element
 4. Seed attribute coercion types from the `attributes` map and from `static propertyTypes`
 5. `attachShadow({ mode: 'open' })` — always open Shadow DOM
-6. `applyGlobalStyles(shadowRoot)` — adopt document-level `<style melodic-styles>` sheets
-7. `renderStyles()` — adopt one shared constructed `CSSStyleSheet` per component class via `adoptedStyleSheets` (falls back to a per-instance `<style>` element where constructed stylesheets are unsupported)
+6. `renderStyles()` — adopt one shared constructed `CSSStyleSheet` per component class via `adoptedStyleSheets` (falls back to a per-instance `<style>` element where constructed stylesheets are unsupported)
+7. `applyGlobalStyles(shadowRoot)` — adopt document-level `<style melodic-styles>` sheets, after the component's own so they win at equal specificity
 8. `observe()` — set up reactive property observation
 9. Call `component.onInit()` if defined
 

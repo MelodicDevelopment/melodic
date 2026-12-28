@@ -15,12 +15,12 @@ export function buttonTemplate(c: ButtonComponent) {
 		${when(
 			c.loading,
 			() => html`
-				<span class="ml-button__spinner">
+				<span part="spinner" class="ml-button__spinner">
 					<ml-spinner size="sm"></ml-spinner>
 				</span>
 			`
 		)}
-		<span class="ml-button__content">
+		<span part="content" class="ml-button__content">
 			<slot name="icon-start"></slot>
 			<slot></slot>
 			<slot name="icon-end"></slot>
@@ -34,6 +34,7 @@ export function buttonTemplate(c: ButtonComponent) {
 				target=${c.target ?? undefined}
 				rel=${c.rel ?? undefined}
 				download=${c.download ?? undefined}
+				part="base"
 				class=${classes}
 				role="button"
 				@click=${c.handleClick}
@@ -49,6 +50,7 @@ export function buttonTemplate(c: ButtonComponent) {
 	return html`
 		<button
 			type="${c.type}"
+			part="base"
 			class=${classes}
 			?disabled=${c.isDisabled}
 			@click=${c.handleClick}

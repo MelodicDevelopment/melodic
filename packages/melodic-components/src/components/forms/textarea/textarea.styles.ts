@@ -52,6 +52,12 @@ export const textareaStyles = () => css`
 	 * Transition
 	 * --ml-textarea-transition-duration: var(--ml-duration-150)
 	 * --ml-textarea-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-textarea-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-textarea-sm-font-size: var(--ml-text-sm)
+	 * --ml-textarea-lg-padding: var(--ml-space-3-5) var(--ml-space-4)
+	 * --ml-textarea-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -158,13 +164,13 @@ export const textareaStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-textarea--sm .ml-textarea__field {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-textarea-padding, var(--ml-textarea-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-textarea-font-size, var(--ml-textarea-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-textarea--lg .ml-textarea__field {
-		padding: var(--ml-space-3-5) var(--ml-space-4);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-textarea-padding, var(--ml-textarea-lg-padding, var(--ml-space-3-5) var(--ml-space-4)));
+		font-size: var(--ml-textarea-font-size, var(--ml-textarea-lg-font-size, var(--ml-text-base)));
 	}
 
 	/*

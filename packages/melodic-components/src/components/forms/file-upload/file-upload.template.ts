@@ -3,13 +3,14 @@ import type { FileUploadComponent } from './file-upload.component.js';
 
 export function fileUploadTemplate(c: FileUploadComponent) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-file-upload': true,
 			'ml-file-upload--disabled': c.disabled,
 			'ml-file-upload--error': !!c.error,
 			'ml-file-upload--drag-over': c.dragOver
 		})}>
 			<div
+				part="dropzone"
 				class="ml-file-upload__dropzone"
 				role="button"
 				tabindex=${c.disabled ? '-1' : '0'}
@@ -22,19 +23,20 @@ export function fileUploadTemplate(c: FileUploadComponent) {
 				@dragleave=${c.handleDragLeave}
 				@drop=${c.handleDrop}
 			>
-				<div class="ml-file-upload__icon">
+				<div part="icon" class="ml-file-upload__icon">
 					<ml-icon icon=${c.icon} size="lg"></ml-icon>
 				</div>
-				<div class="ml-file-upload__text">
-					<span class="ml-file-upload__label">${c.label}</span>
+				<div part="text" class="ml-file-upload__text">
+					<span part="label" class="ml-file-upload__label">${c.label}</span>
 					${when(!!c.sublabel, () => html`
-						<span class="ml-file-upload__sublabel">${c.sublabel}</span>
+						<span part="sublabel" class="ml-file-upload__sublabel">${c.sublabel}</span>
 					`)}
 				</div>
 			</div>
 
 			<input
 				type="file"
+				part="input"
 				class="ml-file-upload__input"
 				accept=${c.accept}
 				?multiple=${c.multiple}
@@ -46,8 +48,8 @@ export function fileUploadTemplate(c: FileUploadComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span class="ml-file-upload__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span class="ml-file-upload__hint">${c.hint}</span>`)}`
+				() => html`<span part="error" class="ml-file-upload__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span part="hint" class="ml-file-upload__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

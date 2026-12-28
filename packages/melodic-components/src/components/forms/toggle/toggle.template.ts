@@ -4,6 +4,7 @@ import type { ToggleComponent } from './toggle.component.js';
 export function toggleTemplate(c: ToggleComponent) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 				'ml-toggle': true,
 				[`ml-toggle--${c.size}`]: true,
@@ -14,6 +15,7 @@ export function toggleTemplate(c: ToggleComponent) {
 		>
 			<input
 				type="checkbox"
+				part="input"
 				class="ml-toggle__input"
 				.checked=${c.checked}
 				?disabled=${c.disabled}
@@ -22,15 +24,15 @@ export function toggleTemplate(c: ToggleComponent) {
 				aria-invalid=${c.error ? 'true' : undefined}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-toggle__track">
-				<span class="ml-toggle__thumb"></span>
+			<span part="track" class="ml-toggle__track">
+				<span part="thumb" class="ml-toggle__thumb"></span>
 			</span>
-			${when(!!c.label, () => html`<span class="ml-toggle__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-toggle__label">${c.label}</span>`)}
 		</label>
 		${when(
 			!!c.error,
-			() => html`<span id="error" class="ml-toggle__error">${c.error}</span>`,
-			() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-toggle__hint">${c.hint}</span>`)}`
+			() => html`<span id="error" part="error" class="ml-toggle__error">${c.error}</span>`,
+			() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-toggle__hint">${c.hint}</span>`)}`
 		)}
 	`;
 }

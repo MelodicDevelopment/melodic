@@ -3038,8 +3038,8 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		this._disposables = pending?.disposables ?? /* @__PURE__ */ new Set();
 		this._selectCache = pending?.selectCache ?? /* @__PURE__ */ new Map();
 		this._root = this.attachShadow({ mode: "open" });
-		applyGlobalStyles(this._root);
 		this._style = this.renderStyles();
+		applyGlobalStyles(this._root);
 		const prevActive = getActiveComponent();
 		setActiveComponent(this);
 		try {
@@ -3265,15 +3265,12 @@ var ComponentBase = class ComponentBase extends HTMLElement {
 		const componentStyles = this._meta.styles;
 		const atHome = this.ownerDocument === document;
 		let sheets = null;
-		const texts = [...getGlobalStyleTexts()];
-		if (componentStyles) texts.push(getComponentStyleText(componentStyles));
+		const texts = componentStyles ? [getComponentStyleText(componentStyles)] : [];
+		texts.push(...getGlobalStyleTexts());
 		if (texts.length === 0) return;
 		if (atHome) {
 			const componentSheet = componentStyles ? getComponentStyleSheet(componentStyles) : null;
-			if (!componentStyles || componentSheet) {
-				sheets = [...getGlobalStyleSheets()];
-				if (componentSheet) sheets.push(componentSheet);
-			}
+			if (!componentStyles || componentSheet) sheets = [...componentSheet ? [componentSheet] : [], ...getGlobalStyleSheets()];
 		} else sheets = getStyleSheetsForDocument(this.ownerDocument, texts);
 		if (sheets) try {
 			this._root.adoptedStyleSheets = sheets;
@@ -8707,8 +8704,9 @@ var BackdropPress = class {
 };
 function tooltipTemplate(c) {
 	return html`
-		<div class="ml-tooltip">
+		<div part="base" class="ml-tooltip">
 			<div
+				part="trigger"
 				class="ml-tooltip__trigger"
 				@mouseenter=${c.show}
 				@mouseleave=${c.hide}
@@ -8719,6 +8717,7 @@ function tooltipTemplate(c) {
 			</div>
 			<div
 				id=${c.tooltipID}
+				part="content"
 				class=${classMap({
 		"ml-tooltip__content": true,
 		"ml-tooltip__content--visible": c.isVisible
@@ -8727,7 +8726,7 @@ function tooltipTemplate(c) {
 				aria-hidden=${!c.isVisible}
 			>
 				${c.content}
-				<div class="ml-tooltip__arrow"></div>
+				<div part="arrow" class="ml-tooltip__arrow"></div>
 			</div>
 		</div>
 	`;
@@ -9042,6 +9041,7 @@ registerAttributeDirective("tooltip", tooltipDirective);
 function spinnerTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		spinner: true,
 		[`spinner--${c.size}`]: true
@@ -9049,9 +9049,10 @@ function spinnerTemplate(c) {
 			role="status"
 			aria-label=${c.label}
 		>
-			<svg class="spinner__svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-				<circle class="spinner__track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
+			<svg part="svg" class="spinner__svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+				<circle part="track" class="spinner__track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
 				<path
+					part="indicator"
 					class="spinner__indicator"
 					d="M12 2C6.47715 2 2 6.47715 2 12"
 					stroke="currentColor"
@@ -9071,23 +9072,31 @@ const spinnerStyles = () => css`
 	 * Size — default md (1.5rem)
 	 * --ml-spinner-size: 1.5rem
 	 *
+	 * Color — the SVG strokes with currentColor
+	 * --ml-spinner-color: inherit
+	 *
 	 * Track opacity
 	 * --ml-spinner-track-opacity: 0.25
 	 *
 	 * Animation
 	 * --ml-spinner-animation-duration: 0.75s
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-spinner-xs-size: 1rem
+	 * --ml-spinner-sm-size: 1.25rem
+	 * --ml-spinner-md-size: 1.5rem
+	 * --ml-spinner-lg-size: 2rem
+	 * --ml-spinner-xl-size: 2.5rem
 	 */
 
 	:host {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-
-		/* Color — defaults to currentColor via stroke in SVG */
-		--ml-spinner-color: currentColor;
 	}
 
 	.spinner {
+		color: var(--ml-spinner-color, inherit);
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -9106,23 +9115,23 @@ const spinnerStyles = () => css`
 	}
 
 	.spinner--xs {
-		--ml-spinner-size: 1rem;
+		--_ml-spinner-size: var(--ml-spinner-xs-size, 1rem);
 	}
 
 	.spinner--sm {
-		--ml-spinner-size: 1.25rem;
+		--_ml-spinner-size: var(--ml-spinner-sm-size, 1.25rem);
 	}
 
 	.spinner--md {
-		--ml-spinner-size: 1.5rem;
+		--_ml-spinner-size: var(--ml-spinner-md-size, 1.5rem);
 	}
 
 	.spinner--lg {
-		--ml-spinner-size: 2rem;
+		--_ml-spinner-size: var(--ml-spinner-lg-size, 2rem);
 	}
 
 	.spinner--xl {
-		--ml-spinner-size: 2.5rem;
+		--_ml-spinner-size: var(--ml-spinner-xl-size, 2.5rem);
 	}
 
 	.spinner--xs .spinner__svg,
@@ -9130,8 +9139,8 @@ const spinnerStyles = () => css`
 	.spinner--md .spinner__svg,
 	.spinner--lg .spinner__svg,
 	.spinner--xl .spinner__svg {
-		width: var(--ml-spinner-size, 1.5rem);
-		height: var(--ml-spinner-size, 1.5rem);
+		width: var(--ml-spinner-size, var(--_ml-spinner-size, 1.5rem));
+		height: var(--ml-spinner-size, var(--_ml-spinner-size, 1.5rem));
 	}
 
 	@keyframes spin {
@@ -9171,11 +9180,11 @@ function buttonTemplate(c) {
 	});
 	const content = html`
 		${when(c.loading, () => html`
-				<span class="ml-button__spinner">
+				<span part="spinner" class="ml-button__spinner">
 					<ml-spinner size="sm"></ml-spinner>
 				</span>
 			`)}
-		<span class="ml-button__content">
+		<span part="content" class="ml-button__content">
 			<slot name="icon-start"></slot>
 			<slot></slot>
 			<slot name="icon-end"></slot>
@@ -9187,6 +9196,7 @@ function buttonTemplate(c) {
 				target=${c.target ?? void 0}
 				rel=${c.rel ?? void 0}
 				download=${c.download ?? void 0}
+				part="base"
 				class=${classes}
 				role="button"
 				@click=${c.handleClick}
@@ -9200,6 +9210,7 @@ function buttonTemplate(c) {
 	return html`
 		<button
 			type="${c.type}"
+			part="base"
 			class=${classes}
 			?disabled=${c.isDisabled}
 			@click=${c.handleClick}
@@ -9247,6 +9258,78 @@ const buttonStyles = () => css`
 	 * Transition
 	 * --ml-button-transition-duration: var(--ml-duration-150)
 	 * --ml-button-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-button-xs-height: 2rem
+	 * --ml-button-xs-padding: 0 var(--ml-space-3)
+	 * --ml-button-xs-font-size: var(--ml-text-xs)
+	 * --ml-button-xs-border-radius: var(--ml-radius-sm)
+	 * --ml-button-sm-height: 2.25rem
+	 * --ml-button-sm-padding: 0 var(--ml-space-3)
+	 * --ml-button-sm-font-size: var(--ml-text-sm)
+	 * --ml-button-sm-border-radius: var(--ml-radius)
+	 * --ml-button-md-height: 2.5rem
+	 * --ml-button-md-padding: 0 var(--ml-space-3-5)
+	 * --ml-button-md-font-size: var(--ml-text-sm)
+	 * --ml-button-lg-height: 2.75rem
+	 * --ml-button-lg-padding: 0 var(--ml-space-4)
+	 * --ml-button-lg-font-size: var(--ml-text-sm)
+	 * --ml-button-xl-height: 3rem
+	 * --ml-button-xl-padding: 0 var(--ml-space-5)
+	 * --ml-button-xl-font-size: var(--ml-text-base)
+	 * --ml-button-2xl-height: 3.75rem
+	 * --ml-button-2xl-padding: 0 var(--ml-space-7)
+	 * --ml-button-2xl-font-size: var(--ml-text-lg)
+	 * --ml-button-2xl-gap: var(--ml-space-3)
+	 * --ml-button-primary-bg: var(--ml-color-primary)
+	 * --ml-button-primary-border-color: var(--ml-color-primary)
+	 * --ml-button-primary-color: var(--ml-color-text-inverse)
+	 * --ml-button-primary-hover-bg: var(--ml-color-primary-hover)
+	 * --ml-button-primary-hover-border-color: var(--ml-color-primary-hover)
+	 * --ml-button-primary-active-bg: var(--ml-color-primary-active)
+	 * --ml-button-primary-active-border-color: var(--ml-color-primary-active)
+	 * --ml-button-secondary-bg: var(--ml-color-surface)
+	 * --ml-button-secondary-border-color: var(--ml-color-border-strong)
+	 * --ml-button-secondary-color: var(--ml-color-text-secondary)
+	 * --ml-button-secondary-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-button-secondary-hover-border-color: var(--ml-color-border-strong)
+	 * --ml-button-secondary-hover-color: var(--ml-color-text)
+	 * --ml-button-secondary-active-bg: var(--ml-color-surface-sunken)
+	 * --ml-button-secondary-focus-shadow: var(--ml-shadow-ring-gray)
+	 * --ml-button-outline-bg: transparent
+	 * --ml-button-outline-border-color: var(--ml-color-border-strong)
+	 * --ml-button-outline-color: var(--ml-color-text-secondary)
+	 * --ml-button-outline-shadow: none
+	 * --ml-button-outline-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-button-outline-hover-border-color: var(--ml-color-border-strong)
+	 * --ml-button-outline-hover-color: var(--ml-color-text)
+	 * --ml-button-outline-active-bg: var(--ml-color-surface-sunken)
+	 * --ml-button-ghost-bg: transparent
+	 * --ml-button-ghost-border-color: transparent
+	 * --ml-button-ghost-color: var(--ml-color-text-muted)
+	 * --ml-button-ghost-shadow: none
+	 * --ml-button-ghost-hover-bg: var(--ml-color-surface-raised)
+	 * --ml-button-ghost-hover-border-color: transparent
+	 * --ml-button-ghost-hover-color: var(--ml-color-text-secondary)
+	 * --ml-button-ghost-active-bg: var(--ml-color-surface-sunken)
+	 * --ml-button-danger-bg: var(--ml-color-danger)
+	 * --ml-button-danger-border-color: var(--ml-color-danger)
+	 * --ml-button-danger-color: var(--ml-color-text-inverse)
+	 * --ml-button-danger-hover-bg: var(--ml-color-danger-hover)
+	 * --ml-button-danger-hover-border-color: var(--ml-color-danger-hover)
+	 * --ml-button-danger-active-bg: var(--ml-red-800)
+	 * --ml-button-danger-active-border-color: var(--ml-red-800)
+	 * --ml-button-danger-focus-shadow: var(--ml-shadow-ring-error)
+	 * --ml-button-link-bg: transparent
+	 * --ml-button-link-border-color: transparent
+	 * --ml-button-link-color: var(--ml-color-text-link)
+	 * --ml-button-link-shadow: none
+	 * --ml-button-link-font-weight: var(--ml-font-medium)
+	 * --ml-button-link-height: auto
+	 * --ml-button-link-padding: 0
+	 * --ml-button-link-hover-bg: transparent
+	 * --ml-button-link-hover-border-color: transparent
+	 * --ml-button-link-hover-color: var(--ml-color-text-link-hover)
 	 */
 
 	:host {
@@ -9267,21 +9350,21 @@ const buttonStyles = () => css`
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: var(--ml-button-gap, var(--ml-space-2));
+		gap: var(--ml-button-gap, var(--_ml-button-gap, var(--ml-space-2)));
 		position: relative;
 		font-family: var(--ml-button-font-family, var(--ml-font-sans));
-		font-weight: var(--ml-button-font-weight, var(--ml-font-semibold));
-		font-size: var(--ml-button-font-size, var(--ml-text-sm));
+		font-weight: var(--ml-button-font-weight, var(--_ml-button-font-weight, var(--ml-font-semibold)));
+		font-size: var(--ml-button-font-size, var(--_ml-button-font-size, var(--ml-text-sm)));
 		line-height: var(--ml-button-line-height, var(--ml-leading-tight));
 		white-space: nowrap;
 		text-align: center;
-		height: var(--ml-button-height, 2.5rem);
-		padding: var(--ml-button-padding, 0 var(--ml-space-3-5));
-		border: var(--ml-button-border-width, var(--ml-border)) solid var(--ml-button-border-color, var(--ml-color-primary));
-		border-radius: var(--ml-button-border-radius, var(--ml-radius));
-		background-color: var(--ml-button-bg, var(--ml-color-primary));
-		color: var(--ml-button-color, var(--ml-color-text-inverse));
-		box-shadow: var(--ml-button-shadow, var(--ml-shadow-xs));
+		height: var(--ml-button-height, var(--_ml-button-height, 2.5rem));
+		padding: var(--ml-button-padding, var(--_ml-button-padding, 0 var(--ml-space-3-5)));
+		border: var(--ml-button-border-width, var(--ml-border)) solid var(--ml-button-border-color, var(--_ml-button-border-color, var(--ml-color-primary)));
+		border-radius: var(--ml-button-border-radius, var(--_ml-button-border-radius, var(--ml-radius)));
+		background-color: var(--ml-button-bg, var(--_ml-button-bg, var(--ml-color-primary)));
+		color: var(--ml-button-color, var(--_ml-button-color, var(--ml-color-text-inverse)));
+		box-shadow: var(--ml-button-shadow, var(--_ml-button-shadow, var(--ml-shadow-xs)));
 		transition:
 			background-color var(--ml-button-transition-duration, var(--ml-duration-150)) var(--ml-button-transition-easing, var(--ml-ease-in-out)),
 			border-color var(--ml-button-transition-duration, var(--ml-duration-150)) var(--ml-button-transition-easing, var(--ml-ease-in-out)),
@@ -9295,131 +9378,131 @@ const buttonStyles = () => css`
 	}
 
 	.ml-button:focus-visible {
-		box-shadow: var(--ml-button-focus-shadow, var(--ml-shadow-focus-ring));
+		box-shadow: var(--ml-button-focus-shadow, var(--_ml-button-focus-shadow, var(--ml-shadow-focus-ring)));
 	}
 
 	.ml-button:hover:not(:disabled) {
-		background-color: var(--ml-button-hover-bg, var(--ml-color-primary-hover));
-		border-color: var(--ml-button-hover-border-color, var(--ml-color-primary-hover));
-		color: var(--ml-button-hover-color, var(--ml-color-text-inverse));
+		background-color: var(--ml-button-hover-bg, var(--_ml-button-hover-bg, var(--ml-color-primary-hover)));
+		border-color: var(--ml-button-hover-border-color, var(--_ml-button-hover-border-color, var(--ml-color-primary-hover)));
+		color: var(--ml-button-hover-color, var(--_ml-button-hover-color, var(--ml-color-text-inverse)));
 	}
 
 	.ml-button:active:not(:disabled) {
-		background-color: var(--ml-button-active-bg, var(--ml-color-primary-active));
-		border-color: var(--ml-button-active-border-color, var(--ml-color-primary-active));
+		background-color: var(--ml-button-active-bg, var(--_ml-button-active-bg, var(--ml-color-primary-active)));
+		border-color: var(--ml-button-active-border-color, var(--_ml-button-active-border-color, var(--ml-color-primary-active)));
 	}
 
 	/* --- Size variants --- */
 	.ml-button--xs {
-		--ml-button-height: 2rem;
-		--ml-button-padding: 0 var(--ml-space-3);
-		--ml-button-font-size: var(--ml-text-xs);
-		--ml-button-border-radius: var(--ml-radius-sm);
+		--_ml-button-height: var(--ml-button-xs-height, 2rem);
+		--_ml-button-padding: var(--ml-button-xs-padding, 0 var(--ml-space-3));
+		--_ml-button-font-size: var(--ml-button-xs-font-size, var(--ml-text-xs));
+		--_ml-button-border-radius: var(--ml-button-xs-border-radius, var(--ml-radius-sm));
 	}
 
 	.ml-button--sm {
-		--ml-button-height: 2.25rem;
-		--ml-button-padding: 0 var(--ml-space-3);
-		--ml-button-font-size: var(--ml-text-sm);
-		--ml-button-border-radius: var(--ml-radius);
+		--_ml-button-height: var(--ml-button-sm-height, 2.25rem);
+		--_ml-button-padding: var(--ml-button-sm-padding, 0 var(--ml-space-3));
+		--_ml-button-font-size: var(--ml-button-sm-font-size, var(--ml-text-sm));
+		--_ml-button-border-radius: var(--ml-button-sm-border-radius, var(--ml-radius));
 	}
 
 	.ml-button--md {
-		--ml-button-height: 2.5rem;
-		--ml-button-padding: 0 var(--ml-space-3-5);
-		--ml-button-font-size: var(--ml-text-sm);
+		--_ml-button-height: var(--ml-button-md-height, 2.5rem);
+		--_ml-button-padding: var(--ml-button-md-padding, 0 var(--ml-space-3-5));
+		--_ml-button-font-size: var(--ml-button-md-font-size, var(--ml-text-sm));
 	}
 
 	.ml-button--lg {
-		--ml-button-height: 2.75rem;
-		--ml-button-padding: 0 var(--ml-space-4);
-		--ml-button-font-size: var(--ml-text-sm);
+		--_ml-button-height: var(--ml-button-lg-height, 2.75rem);
+		--_ml-button-padding: var(--ml-button-lg-padding, 0 var(--ml-space-4));
+		--_ml-button-font-size: var(--ml-button-lg-font-size, var(--ml-text-sm));
 	}
 
 	.ml-button--xl {
-		--ml-button-height: 3rem;
-		--ml-button-padding: 0 var(--ml-space-5);
-		--ml-button-font-size: var(--ml-text-base);
+		--_ml-button-height: var(--ml-button-xl-height, 3rem);
+		--_ml-button-padding: var(--ml-button-xl-padding, 0 var(--ml-space-5));
+		--_ml-button-font-size: var(--ml-button-xl-font-size, var(--ml-text-base));
 	}
 
 	.ml-button--2xl {
-		--ml-button-height: 3.75rem;
-		--ml-button-padding: 0 var(--ml-space-7);
-		--ml-button-font-size: var(--ml-text-lg);
-		--ml-button-gap: var(--ml-space-3);
+		--_ml-button-height: var(--ml-button-2xl-height, 3.75rem);
+		--_ml-button-padding: var(--ml-button-2xl-padding, 0 var(--ml-space-7));
+		--_ml-button-font-size: var(--ml-button-2xl-font-size, var(--ml-text-lg));
+		--_ml-button-gap: var(--ml-button-2xl-gap, var(--ml-space-3));
 	}
 
 	/* --- Variant: primary (default — already set on :host) --- */
 	.ml-button--primary {
-		--ml-button-bg: var(--ml-color-primary);
-		--ml-button-border-color: var(--ml-color-primary);
-		--ml-button-color: var(--ml-color-text-inverse);
-		--ml-button-hover-bg: var(--ml-color-primary-hover);
-		--ml-button-hover-border-color: var(--ml-color-primary-hover);
-		--ml-button-active-bg: var(--ml-color-primary-active);
-		--ml-button-active-border-color: var(--ml-color-primary-active);
+		--_ml-button-bg: var(--ml-button-primary-bg, var(--ml-color-primary));
+		--_ml-button-border-color: var(--ml-button-primary-border-color, var(--ml-color-primary));
+		--_ml-button-color: var(--ml-button-primary-color, var(--ml-color-text-inverse));
+		--_ml-button-hover-bg: var(--ml-button-primary-hover-bg, var(--ml-color-primary-hover));
+		--_ml-button-hover-border-color: var(--ml-button-primary-hover-border-color, var(--ml-color-primary-hover));
+		--_ml-button-active-bg: var(--ml-button-primary-active-bg, var(--ml-color-primary-active));
+		--_ml-button-active-border-color: var(--ml-button-primary-active-border-color, var(--ml-color-primary-active));
 	}
 
 	/* --- Variant: secondary --- */
 	.ml-button--secondary {
-		--ml-button-bg: var(--ml-color-surface);
-		--ml-button-border-color: var(--ml-color-border-strong);
-		--ml-button-color: var(--ml-color-text-secondary);
-		--ml-button-hover-bg: var(--ml-color-surface-raised);
-		--ml-button-hover-border-color: var(--ml-color-border-strong);
-		--ml-button-hover-color: var(--ml-color-text);
-		--ml-button-active-bg: var(--ml-color-surface-sunken);
-		--ml-button-focus-shadow: var(--ml-shadow-ring-gray);
+		--_ml-button-bg: var(--ml-button-secondary-bg, var(--ml-color-surface));
+		--_ml-button-border-color: var(--ml-button-secondary-border-color, var(--ml-color-border-strong));
+		--_ml-button-color: var(--ml-button-secondary-color, var(--ml-color-text-secondary));
+		--_ml-button-hover-bg: var(--ml-button-secondary-hover-bg, var(--ml-color-surface-raised));
+		--_ml-button-hover-border-color: var(--ml-button-secondary-hover-border-color, var(--ml-color-border-strong));
+		--_ml-button-hover-color: var(--ml-button-secondary-hover-color, var(--ml-color-text));
+		--_ml-button-active-bg: var(--ml-button-secondary-active-bg, var(--ml-color-surface-sunken));
+		--_ml-button-focus-shadow: var(--ml-button-secondary-focus-shadow, var(--ml-shadow-ring-gray));
 	}
 
 	/* --- Variant: outline --- */
 	.ml-button--outline {
-		--ml-button-bg: transparent;
-		--ml-button-border-color: var(--ml-color-border-strong);
-		--ml-button-color: var(--ml-color-text-secondary);
-		--ml-button-shadow: none;
-		--ml-button-hover-bg: var(--ml-color-surface-raised);
-		--ml-button-hover-border-color: var(--ml-color-border-strong);
-		--ml-button-hover-color: var(--ml-color-text);
-		--ml-button-active-bg: var(--ml-color-surface-sunken);
+		--_ml-button-bg: var(--ml-button-outline-bg, transparent);
+		--_ml-button-border-color: var(--ml-button-outline-border-color, var(--ml-color-border-strong));
+		--_ml-button-color: var(--ml-button-outline-color, var(--ml-color-text-secondary));
+		--_ml-button-shadow: var(--ml-button-outline-shadow, none);
+		--_ml-button-hover-bg: var(--ml-button-outline-hover-bg, var(--ml-color-surface-raised));
+		--_ml-button-hover-border-color: var(--ml-button-outline-hover-border-color, var(--ml-color-border-strong));
+		--_ml-button-hover-color: var(--ml-button-outline-hover-color, var(--ml-color-text));
+		--_ml-button-active-bg: var(--ml-button-outline-active-bg, var(--ml-color-surface-sunken));
 	}
 
 	/* --- Variant: ghost --- */
 	.ml-button--ghost {
-		--ml-button-bg: transparent;
-		--ml-button-border-color: transparent;
-		--ml-button-color: var(--ml-color-text-muted);
-		--ml-button-shadow: none;
-		--ml-button-hover-bg: var(--ml-color-surface-raised);
-		--ml-button-hover-border-color: transparent;
-		--ml-button-hover-color: var(--ml-color-text-secondary);
-		--ml-button-active-bg: var(--ml-color-surface-sunken);
+		--_ml-button-bg: var(--ml-button-ghost-bg, transparent);
+		--_ml-button-border-color: var(--ml-button-ghost-border-color, transparent);
+		--_ml-button-color: var(--ml-button-ghost-color, var(--ml-color-text-muted));
+		--_ml-button-shadow: var(--ml-button-ghost-shadow, none);
+		--_ml-button-hover-bg: var(--ml-button-ghost-hover-bg, var(--ml-color-surface-raised));
+		--_ml-button-hover-border-color: var(--ml-button-ghost-hover-border-color, transparent);
+		--_ml-button-hover-color: var(--ml-button-ghost-hover-color, var(--ml-color-text-secondary));
+		--_ml-button-active-bg: var(--ml-button-ghost-active-bg, var(--ml-color-surface-sunken));
 	}
 
 	/* --- Variant: danger --- */
 	.ml-button--danger {
-		--ml-button-bg: var(--ml-color-danger);
-		--ml-button-border-color: var(--ml-color-danger);
-		--ml-button-color: var(--ml-color-text-inverse);
-		--ml-button-hover-bg: var(--ml-color-danger-hover);
-		--ml-button-hover-border-color: var(--ml-color-danger-hover);
-		--ml-button-active-bg: var(--ml-red-800);
-		--ml-button-active-border-color: var(--ml-red-800);
-		--ml-button-focus-shadow: var(--ml-shadow-ring-error);
+		--_ml-button-bg: var(--ml-button-danger-bg, var(--ml-color-danger));
+		--_ml-button-border-color: var(--ml-button-danger-border-color, var(--ml-color-danger));
+		--_ml-button-color: var(--ml-button-danger-color, var(--ml-color-text-inverse));
+		--_ml-button-hover-bg: var(--ml-button-danger-hover-bg, var(--ml-color-danger-hover));
+		--_ml-button-hover-border-color: var(--ml-button-danger-hover-border-color, var(--ml-color-danger-hover));
+		--_ml-button-active-bg: var(--ml-button-danger-active-bg, var(--ml-red-800));
+		--_ml-button-active-border-color: var(--ml-button-danger-active-border-color, var(--ml-red-800));
+		--_ml-button-focus-shadow: var(--ml-button-danger-focus-shadow, var(--ml-shadow-ring-error));
 	}
 
 	/* --- Variant: link --- */
 	.ml-button--link {
-		--ml-button-bg: transparent;
-		--ml-button-border-color: transparent;
-		--ml-button-color: var(--ml-color-text-link);
-		--ml-button-shadow: none;
-		--ml-button-font-weight: var(--ml-font-medium);
-		--ml-button-height: auto;
-		--ml-button-padding: 0;
-		--ml-button-hover-bg: transparent;
-		--ml-button-hover-border-color: transparent;
-		--ml-button-hover-color: var(--ml-color-text-link-hover);
+		--_ml-button-bg: var(--ml-button-link-bg, transparent);
+		--_ml-button-border-color: var(--ml-button-link-border-color, transparent);
+		--_ml-button-color: var(--ml-button-link-color, var(--ml-color-text-link));
+		--_ml-button-shadow: var(--ml-button-link-shadow, none);
+		--_ml-button-font-weight: var(--ml-button-link-font-weight, var(--ml-font-medium));
+		--_ml-button-height: var(--ml-button-link-height, auto);
+		--_ml-button-padding: var(--ml-button-link-padding, 0);
+		--_ml-button-hover-bg: var(--ml-button-link-hover-bg, transparent);
+		--_ml-button-hover-border-color: var(--ml-button-link-hover-border-color, transparent);
+		--_ml-button-hover-color: var(--ml-button-link-hover-color, var(--ml-color-text-link-hover));
 	}
 
 	.ml-button--link:hover:not(:disabled) {
@@ -9453,7 +9536,7 @@ const buttonStyles = () => css`
 	.ml-button__content {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--ml-button-gap, var(--ml-space-2));
+		gap: var(--ml-button-gap, var(--_ml-button-gap, var(--ml-space-2)));
 	}
 
 	::slotted([slot='icon-start']),
@@ -9584,6 +9667,7 @@ ButtonComponent = __decorate([MelodicComponent({
 function buttonGroupTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-button-group": true,
 		"ml-button-group--disabled": c.disabled,
@@ -9595,7 +9679,7 @@ function buttonGroupTemplate(c) {
 		>
 			<slot @slotchange=${c.handleSlotChange}></slot>
 		</div>
-		${when(!!c.error, () => html`<span id="error" class="ml-button-group__error">${c.error}</span>`)}
+		${when(!!c.error, () => html`<span id="error" part="error" class="ml-button-group__error">${c.error}</span>`)}
 	`;
 }
 const buttonGroupStyles = () => css`
@@ -9743,6 +9827,7 @@ function buttonGroupItemTemplate(c) {
 	return html`
 		<button
 			type="button"
+			part="base"
 			class="ml-button-group-item"
 			?disabled=${c.isDisabled}
 			aria-label=${c.hostLabel}
@@ -9914,6 +9999,7 @@ ButtonGroupItemComponent = __decorate([MelodicComponent({
 function inputTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-input": true,
 		[`ml-input--${c.size}`]: true,
@@ -9924,16 +10010,17 @@ function inputTemplate(c) {
 	})}
 		>
 			${when(!!c.label, () => html`
-					<label class="ml-input__label" for="input">
+					<label part="label" class="ml-input__label" for="input">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-input__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-input__required">*</span>`)}
 					</label>
 				`)}
 
-			<div class="ml-input__wrapper">
+			<div part="wrapper" class="ml-input__wrapper">
 				<slot name="prefix"></slot>
 				<input
 					id="input"
+					part="field"
 					class="ml-input__field"
 					type="${c.type}"
 					.value=${c.value}
@@ -9961,7 +10048,7 @@ function inputTemplate(c) {
 				<slot name="suffix"></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-input__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-input__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-input__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-input__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -10022,6 +10109,14 @@ const inputStyles = () => css`
 	 * Transition
 	 * --ml-input-transition-duration: var(--ml-duration-150)
 	 * --ml-input-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-input-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-input-sm-font-size: var(--ml-text-sm)
+	 * --ml-input-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-input-md-font-size: var(--ml-text-sm)
+	 * --ml-input-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-input-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -10126,27 +10221,27 @@ const inputStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-input--sm .ml-input__wrapper {
-		padding: var(--ml-space-2) var(--ml-space-3);
+		padding: var(--ml-input-padding, var(--ml-input-sm-padding, var(--ml-space-2) var(--ml-space-3)));
 	}
 
 	.ml-input--sm .ml-input__field {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-input-font-size, var(--ml-input-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-input--md .ml-input__wrapper {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
+		padding: var(--ml-input-padding, var(--ml-input-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
 	}
 
 	.ml-input--md .ml-input__field {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-input-font-size, var(--ml-input-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-input--lg .ml-input__wrapper {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
+		padding: var(--ml-input-padding, var(--ml-input-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
 	}
 
 	.ml-input--lg .ml-input__field {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-input-font-size, var(--ml-input-lg-font-size, var(--ml-text-base)));
 	}
 
 	::slotted([slot='prefix']),
@@ -10276,6 +10371,7 @@ InputComponent = __decorate([MelodicComponent({
 function textareaTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-textarea": true,
 		[`ml-textarea--${c.size}`]: true,
@@ -10287,14 +10383,15 @@ function textareaTemplate(c) {
 	})}
 		>
 			${when(!!c.label, () => html`
-					<label class="ml-textarea__label" for="textarea">
+					<label part="label" class="ml-textarea__label" for="textarea">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-textarea__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-textarea__required">*</span>`)}
 					</label>
 				`)}
 
 			<textarea
 				id="textarea"
+				part="field"
 				class="ml-textarea__field"
 				.value=${c.value}
 				placeholder="${c.placeholder}"
@@ -10313,10 +10410,10 @@ function textareaTemplate(c) {
 				@blur=${c.handleBlur}
 			></textarea>
 
-			<div class="ml-textarea__footer">
-				${when(!!c.error, () => html`<span id="error" class="ml-textarea__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-textarea__hint">${c.hint}</span>`)}`)}
+			<div part="footer" class="ml-textarea__footer">
+				${when(!!c.error, () => html`<span id="error" part="error" class="ml-textarea__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-textarea__hint">${c.hint}</span>`)}`)}
 				${when(c.maxLength > 0, () => html`
-						<span class="ml-textarea__counter"> ${c.value.length} / ${c.maxLength} </span>
+						<span part="counter" class="ml-textarea__counter"> ${c.value.length} / ${c.maxLength} </span>
 					`)}
 			</div>
 		</div>
@@ -10374,6 +10471,12 @@ const textareaStyles = () => css`
 	 * Transition
 	 * --ml-textarea-transition-duration: var(--ml-duration-150)
 	 * --ml-textarea-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-textarea-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-textarea-sm-font-size: var(--ml-text-sm)
+	 * --ml-textarea-lg-padding: var(--ml-space-3-5) var(--ml-space-4)
+	 * --ml-textarea-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -10480,13 +10583,13 @@ const textareaStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-textarea--sm .ml-textarea__field {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-textarea-padding, var(--ml-textarea-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-textarea-font-size, var(--ml-textarea-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-textarea--lg .ml-textarea__field {
-		padding: var(--ml-space-3-5) var(--ml-space-4);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-textarea-padding, var(--ml-textarea-lg-padding, var(--ml-space-3-5) var(--ml-space-4)));
+		font-size: var(--ml-textarea-font-size, var(--ml-textarea-lg-font-size, var(--ml-text-base)));
 	}
 
 	/*
@@ -10594,6 +10697,7 @@ TextareaComponent = __decorate([MelodicComponent({
 function checkboxTemplate(c) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 		"ml-checkbox": true,
 		[`ml-checkbox--${c.size}`]: true,
@@ -10605,6 +10709,7 @@ function checkboxTemplate(c) {
 		>
 			<input
 				type="checkbox"
+				part="input"
 				class="ml-checkbox__input"
 				name="${c.name}"
 				value="${c.value}"
@@ -10616,21 +10721,21 @@ function checkboxTemplate(c) {
 				aria-invalid=${c.error ? "true" : void 0}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-checkbox__box">
+			<span part="box" class="ml-checkbox__box">
 				${when(c.checked && !c.indeterminate, () => html`
-						<svg class="ml-checkbox__check" viewBox="0 0 12 12" fill="none">
+						<svg part="check" class="ml-checkbox__check" viewBox="0 0 12 12" fill="none">
 							<path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
 					`)}
 				${when(c.indeterminate, () => html`
-						<svg class="ml-checkbox__minus" viewBox="0 0 12 12" fill="none">
+						<svg part="minus" class="ml-checkbox__minus" viewBox="0 0 12 12" fill="none">
 							<path d="M2.5 6H9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
 						</svg>
 					`)}
 			</span>
-			${when(!!c.label, () => html`<span class="ml-checkbox__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-checkbox__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.error, () => html`<span id="error" class="ml-checkbox__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`)}
+		${when(!!c.error, () => html`<span id="error" part="error" class="ml-checkbox__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`)}
 	`;
 }
 const checkboxStyles = () => css`
@@ -10684,6 +10789,13 @@ const checkboxStyles = () => css`
 	 * Transition
 	 * --ml-checkbox-transition-duration: var(--ml-duration-150)
 	 * --ml-checkbox-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-checkbox-sm-box-size: 1rem
+	 * --ml-checkbox-md-box-size: 1.25rem
+	 * --ml-checkbox-lg-box-size: 1.5rem
+	 * --ml-checkbox-lg-label-font-size: var(--ml-text-base)
+	 * --ml-checkbox-lg-label-line-height: 1.5rem
 	 */
 
 	:host {
@@ -10718,8 +10830,8 @@ const checkboxStyles = () => css`
 		position: relative;
 		flex-shrink: 0;
 		display: block;
-		width: var(--ml-checkbox-box-size, 1.25rem);
-		height: var(--ml-checkbox-box-size, 1.25rem);
+		width: var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem));
+		height: var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem));
 		background-color: var(--ml-checkbox-box-bg, var(--ml-color-input-bg));
 		border: var(--ml-checkbox-box-border-width, var(--ml-border)) solid var(--ml-checkbox-box-border-color, var(--ml-color-border-strong));
 		border-radius: var(--ml-checkbox-box-border-radius, var(--ml-radius-xs));
@@ -10741,16 +10853,16 @@ const checkboxStyles = () => css`
 	}
 
 	.ml-checkbox__label {
-		font-size: var(--ml-checkbox-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-checkbox-label-font-size, var(--_ml-checkbox-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-checkbox-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-checkbox-label-color, var(--ml-color-text-secondary));
-		line-height: var(--ml-checkbox-label-line-height, 1.25rem);
+		line-height: var(--ml-checkbox-label-line-height, var(--_ml-checkbox-label-line-height, 1.25rem));
 	}
 
 	.ml-checkbox__hint {
 		display: block;
 		margin-top: var(--ml-space-0-5);
-		margin-inline-start: calc(var(--ml-checkbox-box-size, 1.25rem) + var(--ml-checkbox-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem)) + var(--ml-checkbox-gap, var(--ml-space-3)));
 		font-size: var(--ml-checkbox-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-checkbox-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);
@@ -10759,7 +10871,7 @@ const checkboxStyles = () => css`
 	.ml-checkbox__error {
 		display: block;
 		margin-top: var(--ml-checkbox-error-margin-top, var(--ml-space-0-5));
-		margin-inline-start: calc(var(--ml-checkbox-box-size, 1.25rem) + var(--ml-checkbox-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-checkbox-box-size, var(--_ml-checkbox-box-size, 1.25rem)) + var(--ml-checkbox-gap, var(--ml-space-3)));
 		font-size: var(--ml-checkbox-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-checkbox-error-color, var(--ml-color-danger));
 		line-height: var(--ml-checkbox-error-line-height, var(--ml-leading-tight));
@@ -10793,17 +10905,17 @@ const checkboxStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-checkbox--sm {
-		--ml-checkbox-box-size: 1rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-sm-box-size, 1rem);
 	}
 
 	.ml-checkbox--md {
-		--ml-checkbox-box-size: 1.25rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-md-box-size, 1.25rem);
 	}
 
 	.ml-checkbox--lg {
-		--ml-checkbox-box-size: 1.5rem;
-		--ml-checkbox-label-font-size: var(--ml-text-base);
-		--ml-checkbox-label-line-height: 1.5rem;
+		--_ml-checkbox-box-size: var(--ml-checkbox-lg-box-size, 1.5rem);
+		--_ml-checkbox-label-font-size: var(--ml-checkbox-lg-label-font-size, var(--ml-text-base));
+		--_ml-checkbox-label-line-height: var(--ml-checkbox-lg-label-line-height, 1.5rem);
 	}
 
 	/*
@@ -10877,6 +10989,7 @@ CheckboxComponent = __decorate([MelodicComponent({
 function radioTemplate(c) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 		"ml-radio": true,
 		[`ml-radio--${c.size}`]: true,
@@ -10886,6 +10999,7 @@ function radioTemplate(c) {
 		>
 			<input
 				type="radio"
+				part="input"
 				class="ml-radio__input"
 				name="${c.name}"
 				value="${c.value}"
@@ -10896,12 +11010,12 @@ function radioTemplate(c) {
 				aria-describedby=${c.hint ? "hint" : void 0}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-radio__circle">
-				<span class="ml-radio__dot"></span>
+			<span part="circle" class="ml-radio__circle">
+				<span part="dot" class="ml-radio__dot"></span>
 			</span>
-			${when(!!c.label, () => html`<span class="ml-radio__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-radio__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.hint, () => html`<span id="hint" class="ml-radio__hint">${c.hint}</span>`)}
+		${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-radio__hint">${c.hint}</span>`)}
 	`;
 }
 const radioStyles = () => css`
@@ -10952,6 +11066,16 @@ const radioStyles = () => css`
 	 * Transition
 	 * --ml-radio-transition-duration: var(--ml-duration-150)
 	 * --ml-radio-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-radio-sm-circle-size: 1rem
+	 * --ml-radio-sm-dot-size: 0.375rem
+	 * --ml-radio-md-circle-size: 1.25rem
+	 * --ml-radio-md-dot-size: 0.5rem
+	 * --ml-radio-lg-circle-size: 1.5rem
+	 * --ml-radio-lg-dot-size: 0.625rem
+	 * --ml-radio-lg-label-font-size: var(--ml-text-base)
+	 * --ml-radio-lg-label-line-height: 1.5rem
 	 */
 
 	:host {
@@ -10987,8 +11111,8 @@ const radioStyles = () => css`
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--ml-radio-circle-size, 1.25rem);
-		height: var(--ml-radio-circle-size, 1.25rem);
+		width: var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem));
+		height: var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem));
 		background-color: var(--ml-radio-circle-bg, var(--ml-color-input-bg));
 		border: var(--ml-radio-circle-border-width, var(--ml-border)) solid var(--ml-radio-circle-border-color, var(--ml-color-border-strong));
 		border-radius: var(--ml-radio-circle-border-radius, var(--ml-radius-full));
@@ -11017,8 +11141,8 @@ const radioStyles = () => css`
 	}
 
 	.ml-radio__dot {
-		width: var(--ml-radio-dot-size, 0.5rem);
-		height: var(--ml-radio-dot-size, 0.5rem);
+		width: var(--ml-radio-dot-size, var(--_ml-radio-dot-size, 0.5rem));
+		height: var(--ml-radio-dot-size, var(--_ml-radio-dot-size, 0.5rem));
 		border-radius: var(--ml-radio-circle-border-radius, var(--ml-radius-full));
 		background-color: var(--ml-radio-dot-color, var(--ml-color-primary));
 		transform: scale(0);
@@ -11035,33 +11159,33 @@ const radioStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-radio--sm {
-		--ml-radio-circle-size: 1rem;
-		--ml-radio-dot-size: 0.375rem;
+		--_ml-radio-circle-size: var(--ml-radio-sm-circle-size, 1rem);
+		--_ml-radio-dot-size: var(--ml-radio-sm-dot-size, 0.375rem);
 	}
 
 	.ml-radio--md {
-		--ml-radio-circle-size: 1.25rem;
-		--ml-radio-dot-size: 0.5rem;
+		--_ml-radio-circle-size: var(--ml-radio-md-circle-size, 1.25rem);
+		--_ml-radio-dot-size: var(--ml-radio-md-dot-size, 0.5rem);
 	}
 
 	.ml-radio--lg {
-		--ml-radio-circle-size: 1.5rem;
-		--ml-radio-dot-size: 0.625rem;
-		--ml-radio-label-font-size: var(--ml-text-base);
-		--ml-radio-label-line-height: 1.5rem;
+		--_ml-radio-circle-size: var(--ml-radio-lg-circle-size, 1.5rem);
+		--_ml-radio-dot-size: var(--ml-radio-lg-dot-size, 0.625rem);
+		--_ml-radio-label-font-size: var(--ml-radio-lg-label-font-size, var(--ml-text-base));
+		--_ml-radio-label-line-height: var(--ml-radio-lg-label-line-height, 1.5rem);
 	}
 
 	.ml-radio__label {
-		font-size: var(--ml-radio-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-radio-label-font-size, var(--_ml-radio-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-radio-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-radio-label-color, var(--ml-color-text-secondary));
-		line-height: var(--ml-radio-label-line-height, 1.25rem);
+		line-height: var(--ml-radio-label-line-height, var(--_ml-radio-label-line-height, 1.25rem));
 	}
 
 	.ml-radio__hint {
 		display: block;
 		margin-top: var(--ml-space-0-5);
-		margin-inline-start: calc(var(--ml-radio-circle-size, 1.25rem) + var(--ml-radio-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-radio-circle-size, var(--_ml-radio-circle-size, 1.25rem)) + var(--ml-radio-gap, var(--ml-space-3)));
 		font-size: var(--ml-radio-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-radio-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);
@@ -11126,6 +11250,7 @@ RadioComponent = __decorate([MelodicComponent({
 function radioGroupTemplate(c) {
 	return html`
 		<fieldset
+			part="base"
 			class=${classMap({
 		"ml-radio-group": true,
 		[`ml-radio-group--${c.orientation}`]: true,
@@ -11140,17 +11265,17 @@ function radioGroupTemplate(c) {
 			aria-required=${c.required ? "true" : void 0}
 		>
 			${when(!!c.label, () => html`
-					<legend id="legend" class="ml-radio-group__legend">
+					<legend id="legend" part="legend" class="ml-radio-group__legend">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-radio-group__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-radio-group__required">*</span>`)}
 					</legend>
 				`)}
 
-			<div class="ml-radio-group__options">
+			<div part="options" class="ml-radio-group__options">
 				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-radio-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-radio-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`)}
 		</fieldset>
 	`;
 }
@@ -11338,6 +11463,7 @@ RadioGroupComponent = __decorate([MelodicComponent({
 function radioCardGroupTemplate(c) {
 	return html`
 		<fieldset
+			part="base"
 			class=${classMap({
 		"ml-radio-card-group": true,
 		"ml-radio-card-group--disabled": c.disabled,
@@ -11351,20 +11477,20 @@ function radioCardGroupTemplate(c) {
 			aria-required=${c.required ? "true" : void 0}
 		>
 			${when(!!c.label, () => html`
-					<legend id="legend" class="ml-radio-card-group__legend">
+					<legend id="legend" part="legend" class="ml-radio-card-group__legend">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-radio-card-group__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-radio-card-group__required">*</span>`)}
 					</legend>
 				`)}
 
-			<div class=${classMap({
+			<div part="options" class=${classMap({
 		"ml-radio-card-group__options": true,
 		[`ml-radio-card-group__options--${c.orientation}`]: true
 	})}>
 				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-radio-card-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-card-group__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-radio-card-group__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-radio-card-group__hint">${c.hint}</span>`)}`)}
 		</fieldset>
 	`;
 }
@@ -11576,6 +11702,7 @@ RadioCardGroupComponent = __decorate([MelodicComponent({
 function radioCardTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-radio-card": true,
 		"ml-radio-card--selected": c.selected,
@@ -11593,25 +11720,25 @@ function radioCardTemplate(c) {
 		}
 	}}
 		>
-			<div class="ml-radio-card__radio">
-				<span class="ml-radio-card__circle">
-					<span class="ml-radio-card__dot"></span>
+			<div part="radio" class="ml-radio-card__radio">
+				<span part="circle" class="ml-radio-card__circle">
+					<span part="dot" class="ml-radio-card__dot"></span>
 				</span>
 			</div>
 
-			<div class="ml-radio-card__content">
+			<div part="content" class="ml-radio-card__content">
 				${when(!!c.icon, () => html`
-					<ml-icon icon=${c.icon} size="md" class="ml-radio-card__icon"></ml-icon>
+					<ml-icon icon=${c.icon} size="md" part="icon" class="ml-radio-card__icon"></ml-icon>
 				`)}
-				<div class="ml-radio-card__text">
-					${when(!!c.label, () => html`<span class="ml-radio-card__label">${c.label}</span>`)}
-					${when(!!c.description, () => html`<span class="ml-radio-card__description">${c.description}</span>`)}
+				<div part="text" class="ml-radio-card__text">
+					${when(!!c.label, () => html`<span part="label" class="ml-radio-card__label">${c.label}</span>`)}
+					${when(!!c.description, () => html`<span part="description" class="ml-radio-card__description">${c.description}</span>`)}
 					<slot></slot>
 				</div>
 			</div>
 
 			${when(!!c.detail, () => html`
-				<span class="ml-radio-card__detail">${c.detail}</span>
+				<span part="detail" class="ml-radio-card__detail">${c.detail}</span>
 			`)}
 		</div>
 	`;
@@ -11873,6 +12000,7 @@ RadioCardComponent = __decorate([MelodicComponent({
 function toggleTemplate(c) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 		"ml-toggle": true,
 		[`ml-toggle--${c.size}`]: true,
@@ -11883,6 +12011,7 @@ function toggleTemplate(c) {
 		>
 			<input
 				type="checkbox"
+				part="input"
 				class="ml-toggle__input"
 				.checked=${c.checked}
 				?disabled=${c.disabled}
@@ -11891,12 +12020,12 @@ function toggleTemplate(c) {
 				aria-invalid=${c.error ? "true" : void 0}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-toggle__track">
-				<span class="ml-toggle__thumb"></span>
+			<span part="track" class="ml-toggle__track">
+				<span part="thumb" class="ml-toggle__thumb"></span>
 			</span>
-			${when(!!c.label, () => html`<span class="ml-toggle__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-toggle__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.error, () => html`<span id="error" class="ml-toggle__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-toggle__hint">${c.hint}</span>`)}`)}
+		${when(!!c.error, () => html`<span id="error" part="error" class="ml-toggle__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-toggle__hint">${c.hint}</span>`)}`)}
 	`;
 }
 const toggleStyles = () => css`
@@ -11948,6 +12077,21 @@ const toggleStyles = () => css`
 	 * Transition
 	 * --ml-toggle-transition-duration: var(--ml-duration-200)
 	 * --ml-toggle-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-toggle-sm-track-width: 2.25rem
+	 * --ml-toggle-sm-track-height: 1.25rem
+	 * --ml-toggle-sm-thumb-size: 1rem
+	 * --ml-toggle-sm-thumb-translate: 1rem
+	 * --ml-toggle-md-track-width: 2.75rem
+	 * --ml-toggle-md-track-height: 1.5rem
+	 * --ml-toggle-md-thumb-size: 1.25rem
+	 * --ml-toggle-md-thumb-translate: 1.25rem
+	 * --ml-toggle-lg-track-width: 3rem
+	 * --ml-toggle-lg-track-height: 1.75rem
+	 * --ml-toggle-lg-thumb-size: 1.5rem
+	 * --ml-toggle-lg-thumb-translate: 1.25rem
+	 * --ml-toggle-lg-label-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -11984,8 +12128,8 @@ const toggleStyles = () => css`
 		display: inline-flex;
 		align-items: center;
 		flex-shrink: 0;
-		width: var(--ml-toggle-track-width, 2.75rem);
-		height: var(--ml-toggle-track-height, 1.5rem);
+		width: var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem));
+		height: var(--ml-toggle-track-height, var(--_ml-toggle-track-height, 1.5rem));
 		background-color: var(--ml-toggle-track-bg, var(--ml-color-toggle-off));
 		border-radius: var(--ml-toggle-track-border-radius, var(--ml-radius-full));
 		transition:
@@ -12011,8 +12155,8 @@ const toggleStyles = () => css`
 
 	.ml-toggle__thumb {
 		position: absolute;
-		width: var(--ml-toggle-thumb-size, 1.25rem);
-		height: var(--ml-toggle-thumb-size, 1.25rem);
+		width: var(--ml-toggle-thumb-size, var(--_ml-toggle-thumb-size, 1.25rem));
+		height: var(--ml-toggle-thumb-size, var(--_ml-toggle-thumb-size, 1.25rem));
 		left: var(--ml-toggle-thumb-offset, 0.125rem);
 		background-color: var(--ml-toggle-thumb-bg, var(--ml-white));
 		border-radius: var(--ml-toggle-thumb-border-radius, var(--ml-radius-full));
@@ -12022,41 +12166,41 @@ const toggleStyles = () => css`
 
 	/* --- Size variants --- */
 	.ml-toggle--sm {
-		--ml-toggle-track-width: 2.25rem;
-		--ml-toggle-track-height: 1.25rem;
-		--ml-toggle-thumb-size: 1rem;
-		--ml-toggle-thumb-translate: 1rem;
+		--_ml-toggle-track-width: var(--ml-toggle-sm-track-width, 2.25rem);
+		--_ml-toggle-track-height: var(--ml-toggle-sm-track-height, 1.25rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-sm-thumb-size, 1rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-sm-thumb-translate, 1rem);
 	}
 
 	.ml-toggle--sm.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle--md {
-		--ml-toggle-track-width: 2.75rem;
-		--ml-toggle-track-height: 1.5rem;
-		--ml-toggle-thumb-size: 1.25rem;
-		--ml-toggle-thumb-translate: 1.25rem;
+		--_ml-toggle-track-width: var(--ml-toggle-md-track-width, 2.75rem);
+		--_ml-toggle-track-height: var(--ml-toggle-md-track-height, 1.5rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-md-thumb-size, 1.25rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-md-thumb-translate, 1.25rem);
 	}
 
 	.ml-toggle--md.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle--lg {
-		--ml-toggle-track-width: 3rem;
-		--ml-toggle-track-height: 1.75rem;
-		--ml-toggle-thumb-size: 1.5rem;
-		--ml-toggle-thumb-translate: 1.25rem;
-		--ml-toggle-label-font-size: var(--ml-text-base);
+		--_ml-toggle-track-width: var(--ml-toggle-lg-track-width, 3rem);
+		--_ml-toggle-track-height: var(--ml-toggle-lg-track-height, 1.75rem);
+		--_ml-toggle-thumb-size: var(--ml-toggle-lg-thumb-size, 1.5rem);
+		--_ml-toggle-thumb-translate: var(--ml-toggle-lg-thumb-translate, 1.25rem);
+		--_ml-toggle-label-font-size: var(--ml-toggle-lg-label-font-size, var(--ml-text-base));
 	}
 
 	.ml-toggle--lg.ml-toggle--checked .ml-toggle__thumb {
-		transform: translateX(var(--ml-toggle-thumb-translate, 1.25rem));
+		transform: translateX(var(--ml-toggle-thumb-translate, var(--_ml-toggle-thumb-translate, 1.25rem)));
 	}
 
 	.ml-toggle__label {
-		font-size: var(--ml-toggle-label-font-size, var(--ml-text-sm));
+		font-size: var(--ml-toggle-label-font-size, var(--_ml-toggle-label-font-size, var(--ml-text-sm)));
 		font-weight: var(--ml-toggle-label-font-weight, var(--ml-font-medium));
 		color: var(--ml-toggle-label-color, var(--ml-color-text-secondary));
 	}
@@ -12064,7 +12208,7 @@ const toggleStyles = () => css`
 	.ml-toggle__hint {
 		display: block;
 		margin-top: var(--ml-space-1);
-		margin-inline-start: calc(var(--ml-toggle-track-width, 2.75rem) + var(--ml-toggle-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem)) + var(--ml-toggle-gap, var(--ml-space-3)));
 		font-size: var(--ml-toggle-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-toggle-hint-color, var(--ml-color-text-muted));
 		line-height: var(--ml-leading-tight);
@@ -12073,7 +12217,7 @@ const toggleStyles = () => css`
 	.ml-toggle__error {
 		display: block;
 		margin-top: var(--ml-toggle-error-margin-top, var(--ml-space-1));
-		margin-inline-start: calc(var(--ml-toggle-track-width, 2.75rem) + var(--ml-toggle-gap, var(--ml-space-3)));
+		margin-inline-start: calc(var(--ml-toggle-track-width, var(--_ml-toggle-track-width, 2.75rem)) + var(--ml-toggle-gap, var(--ml-space-3)));
 		font-size: var(--ml-toggle-hint-font-size, var(--ml-text-sm));
 		color: var(--ml-toggle-error-color, var(--ml-color-danger));
 		line-height: var(--ml-toggle-error-line-height, var(--ml-leading-tight));
@@ -12254,6 +12398,7 @@ function scrollOptionIntoView(root, id) {
 function selectTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-select": true,
 		[`ml-select--${c.size}`]: true,
@@ -12265,14 +12410,15 @@ function selectTemplate(c) {
 	})}
 		>
 			${when(!!c.label, () => html`
-					<label id=${c.labelId} class="ml-select__label">
+					<label id=${c.labelId} part="label" class="ml-select__label">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-select__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-select__required">*</span>`)}
 					</label>
 				`)}
 
-			<div class="ml-select__control">
+			<div part="control" class="ml-select__control">
 				<div
+					part="trigger"
 					class="ml-select__trigger"
 					role=${c.multiple ? void 0 : "combobox"}
 					tabindex=${c.multiple ? void 0 : c.disabled ? "-1" : "0"}
@@ -12288,48 +12434,50 @@ function selectTemplate(c) {
 					aria-disabled=${!c.multiple && c.disabled ? "true" : void 0}
 					@click=${c.toggle}
 				>
-					<span class="ml-select__value">
+					<span part="value" class="ml-select__value">
 						${when(c.multiple, () => renderMultiValue$1(c), () => renderSingleValue$1(c))}
 					</span>
-					<ml-icon icon="caret-down" size="sm" format="regular" class="ml-select__chevron"></ml-icon>
+					<ml-icon icon="caret-down" size="sm" format="regular" part="chevron" class="ml-select__chevron"></ml-icon>
 				</div>
 
 				<div
 					id=${c.listboxId}
+					part="dropdown"
 					class="ml-select__dropdown"
 					role="listbox"
 					popover="auto"
 					aria-multiselectable=${c.multiple || false}
 				>
-					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption$1(c, option, index)) : html`<div class="ml-select__empty">No results found</div>`}
+					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption$1(c, option, index)) : html`<div part="empty" class="ml-select__empty">No results found</div>`}
 				</div>
 			</div>
 
-			${when(!!c.error, () => html`<span id=${c.errorId} class="ml-select__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id=${c.hintId} class="ml-select__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id=${c.errorId} part="error" class="ml-select__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id=${c.hintId} part="hint" class="ml-select__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
 function renderSingleValue$1(c) {
 	return html`
-		${when(!!c.selectedOption?.icon, () => html`<ml-icon icon="${c.selectedOption?.icon ?? ""}" size="sm" class="ml-select__value-icon"></ml-icon>`)}
-		${c.displayText ? html`<span class="ml-select__value-text">${c.displayText}</span>` : html`<span class="ml-select__placeholder">${c.placeholder}</span>`}
+		${when(!!c.selectedOption?.icon, () => html`<ml-icon icon="${c.selectedOption?.icon ?? ""}" size="sm" part="value-icon" class="ml-select__value-icon"></ml-icon>`)}
+		${c.displayText ? html`<span part="value-text" class="ml-select__value-text">${c.displayText}</span>` : html`<span part="placeholder" class="ml-select__placeholder">${c.placeholder}</span>`}
 	`;
 }
 function renderMultiValue$1(c) {
 	return html`
-		<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-select__search-icon"></ml-icon>
-		<span class="ml-select__tags">
+		<ml-icon icon="magnifying-glass" size="sm" format="regular" part="search-icon" class="ml-select__search-icon"></ml-icon>
+		<span part="tags" class="ml-select__tags">
 			${repeat(c.selectedOptions, (option) => option.value, (option) => html`
-					<span class="ml-select__tag">
-						${option.avatarUrl ? html`<img class="ml-select__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />` : html``}
-						<span class="ml-select__tag-label">${option.label}</span>
-						<button type="button" class="ml-select__tag-remove" aria-label="Remove ${option.label}" @click=${(event) => c.handleTagRemove(event, option.value)}>
+					<span part="tag" class="ml-select__tag">
+						${option.avatarUrl ? html`<img part="tag-avatar" class="ml-select__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />` : html``}
+						<span part="tag-label" class="ml-select__tag-label">${option.label}</span>
+						<button type="button" part="tag-remove" class="ml-select__tag-remove" aria-label="Remove ${option.label}" @click=${(event) => c.handleTagRemove(event, option.value)}>
 							<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 						</button>
 					</span>
 				`)}
 		</span>
 		<input
+			part="search"
 			class="ml-select__search"
 			type="text"
 			role="combobox"
@@ -12358,6 +12506,7 @@ function renderOption$1(c, option, index) {
 	return html`
 		<div
 			id=${c.optionId(index)}
+			part="option"
 			class=${classMap({
 		"ml-select__option": true,
 		"ml-select__option--selected": isSelected,
@@ -12369,10 +12518,10 @@ function renderOption$1(c, option, index) {
 			aria-disabled=${option.disabled || false}
 			@click=${(e) => c.handleOptionClick(e, option)}
 		>
-			${when(!!option.avatarUrl, () => html`<img class="ml-select__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
-			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" class="ml-select__option-icon"></ml-icon>`)}
-			<span class="ml-select__option-label">${option.label}</span>
-			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" class="ml-select__option-check"></ml-icon>`)}
+			${when(!!option.avatarUrl, () => html`<img part="option-avatar" class="ml-select__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
+			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" part="option-icon" class="ml-select__option-icon"></ml-icon>`)}
+			<span part="option-label" class="ml-select__option-label">${option.label}</span>
+			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" part="option-check" class="ml-select__option-check"></ml-icon>`)}
 		</div>
 	`;
 }
@@ -12460,6 +12609,15 @@ const selectStyles = () => css`
 	 * Transition
 	 * --ml-select-transition-duration: var(--ml-duration-150)
 	 * --ml-select-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-select-multiple-gap: var(--ml-space-1-5)
+	 * --ml-select-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-select-sm-font-size: var(--ml-text-sm)
+	 * --ml-select-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-select-md-font-size: var(--ml-text-sm)
+	 * --ml-select-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-select-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -12557,7 +12715,7 @@ const selectStyles = () => css`
 	.ml-select--multiple .ml-select__value {
 		flex-wrap: wrap;
 		white-space: normal;
-		gap: var(--ml-space-1-5);
+		gap: var(--ml-select-gap, var(--ml-select-multiple-gap, var(--ml-space-1-5)));
 	}
 
 	.ml-select__value-text {
@@ -12791,18 +12949,18 @@ const selectStyles = () => css`
 
 	/* Size variants */
 	.ml-select--sm .ml-select__trigger {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-select-padding, var(--ml-select-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-select-font-size, var(--ml-select-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-select--md .ml-select__trigger {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-select-padding, var(--ml-select-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-select-font-size, var(--ml-select-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-select--lg .ml-select__trigger {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-select-padding, var(--ml-select-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-select-font-size, var(--ml-select-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Disabled state */
@@ -13179,6 +13337,7 @@ SelectComponent = __decorate([MelodicComponent({
 function sliderTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-slider": true,
 		[`ml-slider--${c.size}`]: true,
@@ -13187,17 +13346,18 @@ function sliderTemplate(c) {
 	})}
 		>
 			${when(!!c.label || c.showValue, () => html`
-					<div class="ml-slider__header">
-						${when(!!c.label, () => html`<label class="ml-slider__label">${c.label}</label>`)}
-						${when(c.showValue, () => html`<span class="ml-slider__value">${c.value}</span>`)}
+					<div part="header" class="ml-slider__header">
+						${when(!!c.label, () => html`<label part="label" class="ml-slider__label">${c.label}</label>`)}
+						${when(c.showValue, () => html`<span part="value" class="ml-slider__value">${c.value}</span>`)}
 					</div>
 				`)}
 
-			<div class="ml-slider__track-wrapper">
-				<div class="ml-slider__track">
-					<div class="ml-slider__fill" style=${styleMap({ width: c.fillWidth })}></div>
+			<div part="track-wrapper" class="ml-slider__track-wrapper">
+				<div part="track" class="ml-slider__track">
+					<div part="fill" class="ml-slider__fill" style=${styleMap({ width: c.fillWidth })}></div>
 				</div>
 				<input
+					part="input"
 					class="ml-slider__input"
 					type="range"
 					min=${c.min}
@@ -13213,7 +13373,7 @@ function sliderTemplate(c) {
 				/>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-slider__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-slider__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-slider__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-slider__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -13260,6 +13420,11 @@ const sliderStyles = () => css`
 	 * Transition
 	 * --ml-slider-transition-duration: var(--ml-duration-150)
 	 * --ml-slider-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-slider-sm-track-height: 4px
+	 * --ml-slider-md-track-height: 6px
+	 * --ml-slider-lg-track-height: 8px
 	 */
 
 	:host {
@@ -13309,15 +13474,15 @@ const sliderStyles = () => css`
 	}
 
 	.ml-slider--sm .ml-slider__track::before {
-		height: 4px;
+		height: var(--ml-slider-track-height, var(--ml-slider-sm-track-height, 4px));
 	}
 
 	.ml-slider--md .ml-slider__track::before {
-		height: 6px;
+		height: var(--ml-slider-track-height, var(--ml-slider-md-track-height, 6px));
 	}
 
 	.ml-slider--lg .ml-slider__track::before {
-		height: 8px;
+		height: var(--ml-slider-track-height, var(--ml-slider-lg-track-height, 8px));
 	}
 
 	.ml-slider__fill {
@@ -13330,15 +13495,15 @@ const sliderStyles = () => css`
 	}
 
 	.ml-slider--sm .ml-slider__fill {
-		height: 4px;
+		height: var(--ml-slider-track-height, var(--ml-slider-sm-track-height, 4px));
 	}
 
 	.ml-slider--md .ml-slider__fill {
-		height: 6px;
+		height: var(--ml-slider-track-height, var(--ml-slider-md-track-height, 6px));
 	}
 
 	.ml-slider--lg .ml-slider__fill {
-		height: 8px;
+		height: var(--ml-slider-track-height, var(--ml-slider-lg-track-height, 8px));
 	}
 
 	.ml-slider--error .ml-slider__fill {
@@ -13517,6 +13682,7 @@ SliderComponent = __decorate([MelodicComponent({
 function formFieldTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-form-field": true,
 		[`ml-form-field--${c.size}`]: true,
@@ -13526,18 +13692,18 @@ function formFieldTemplate(c) {
 	})}
 		>
 			${when(!!c.label, () => html`
-					<label class="ml-form-field__label" @click=${c.handleLabelClick}>
+					<label part="label" class="ml-form-field__label" @click=${c.handleLabelClick}>
 						${c.label}
-						${when(c.required, () => html`<span class="ml-form-field__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-form-field__required">*</span>`)}
 					</label>
 				`)}
 
-			<div class="ml-form-field__control">
+			<div part="control" class="ml-form-field__control">
 				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
-			${when(!!c.error, () => html`<span id=${c.errorId} class="ml-form-field__error">${c.error}</span>`)}
-			${when(!!c.hint, () => html`<span id=${c.hintId} class="ml-form-field__hint">${c.hint}</span>`)}
+			${when(!!c.error, () => html`<span id=${c.errorId} part="error" class="ml-form-field__error">${c.error}</span>`)}
+			${when(!!c.hint, () => html`<span id=${c.hintId} part="hint" class="ml-form-field__hint">${c.hint}</span>`)}
 		</div>
 	`;
 }
@@ -13588,6 +13754,18 @@ const formFieldStyles = () => css`
 	 * Transition
 	 * --ml-form-field-transition-duration: var(--ml-duration-150)
 	 * --ml-form-field-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-form-field-sm-label-font-size: var(--ml-text-xs)
+	 * --ml-form-field-sm-hint-font-size: var(--ml-text-xs)
+	 * --ml-form-field-lg-label-font-size: var(--ml-text-base)
+	 * --ml-form-field-lg-hint-font-size: var(--ml-text-base)
+	 * --ml-form-field-sm-input-padding: var(--ml-space-1-5) var(--ml-space-2-5)
+	 * --ml-form-field-sm-input-font-size: var(--ml-text-xs)
+	 * --ml-form-field-lg-input-padding: var(--ml-space-3-5) var(--ml-space-4)
+	 * --ml-form-field-lg-input-font-size: var(--ml-text-base)
+	 * --ml-form-field-sm-horizontal-label-padding-top: var(--ml-space-2)
+	 * --ml-form-field-lg-horizontal-label-padding-top: var(--ml-space-3-5)
 	 */
 
 	:host {
@@ -13669,21 +13847,21 @@ const formFieldStyles = () => css`
 
 	/* Size variants - Labels */
 	.ml-form-field--sm .ml-form-field__label {
-		font-size: var(--ml-text-xs);
+		font-size: var(--ml-form-field-label-font-size, var(--ml-form-field-sm-label-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--sm .ml-form-field__hint,
 	.ml-form-field--sm .ml-form-field__error {
-		font-size: var(--ml-text-xs);
+		font-size: var(--ml-form-field-hint-font-size, var(--ml-form-field-sm-hint-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--lg .ml-form-field__label {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-form-field-label-font-size, var(--ml-form-field-lg-label-font-size, var(--ml-text-base)));
 	}
 
 	.ml-form-field--lg .ml-form-field__hint,
 	.ml-form-field--lg .ml-form-field__error {
-		font-size: var(--ml-text-base);
+		font-size: var(--ml-form-field-hint-font-size, var(--ml-form-field-lg-hint-font-size, var(--ml-text-base)));
 	}
 
 	/* Slotted native input styling */
@@ -13743,24 +13921,24 @@ const formFieldStyles = () => css`
 	.ml-form-field--sm ::slotted(input),
 	.ml-form-field--sm ::slotted(select),
 	.ml-form-field--sm ::slotted(textarea) {
-		padding: var(--ml-space-1-5) var(--ml-space-2-5);
-		font-size: var(--ml-text-xs);
+		padding: var(--ml-form-field-input-padding, var(--ml-form-field-sm-input-padding, var(--ml-space-1-5) var(--ml-space-2-5)));
+		font-size: var(--ml-form-field-input-font-size, var(--ml-form-field-sm-input-font-size, var(--ml-text-xs)));
 	}
 
 	.ml-form-field--lg ::slotted(input),
 	.ml-form-field--lg ::slotted(select),
 	.ml-form-field--lg ::slotted(textarea) {
-		padding: var(--ml-space-3-5) var(--ml-space-4);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-form-field-input-padding, var(--ml-form-field-lg-input-padding, var(--ml-space-3-5) var(--ml-space-4)));
+		font-size: var(--ml-form-field-input-font-size, var(--ml-form-field-lg-input-font-size, var(--ml-text-base)));
 	}
 
 	/* Horizontal size adjustments */
 	.ml-form-field--horizontal.ml-form-field--sm .ml-form-field__label {
-		padding-top: var(--ml-space-2);
+		padding-top: var(--ml-form-field-horizontal-label-padding-top, var(--ml-form-field-sm-horizontal-label-padding-top, var(--ml-space-2)));
 	}
 
 	.ml-form-field--horizontal.ml-form-field--lg .ml-form-field__label {
-		padding-top: var(--ml-space-3-5);
+		padding-top: var(--ml-form-field-horizontal-label-padding-top, var(--ml-form-field-lg-horizontal-label-padding-top, var(--ml-space-3-5)));
 	}
 
 	/*
@@ -13962,16 +14140,17 @@ FormFieldComponent = __decorate([MelodicComponent({
 function dayGrid(c) {
 	const dayTabStop = c.dayTabStop;
 	return html`
-		<div class="ml-calendar__weekdays" role="row">
+		<div part="weekdays" class="ml-calendar__weekdays" role="row">
 			${repeat(c.weekdays, (_, index) => index, (d) => html`
-				<span class="ml-calendar__weekday" role="columnheader">${d}</span>
+				<span part="weekday" class="ml-calendar__weekday" role="columnheader">${d}</span>
 			`)}
 		</div>
 
-		<div class="ml-calendar__grid" @keydown=${c.handleGridKeyDown}>
+		<div part="grid" class="ml-calendar__grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.days, (day) => day.iso, (day) => html`
 				<button
 					type="button"
+					part="day"
 					class=${classMap({
 		"ml-calendar__day": true,
 		"ml-calendar__day--other-month": !day.isCurrentMonth,
@@ -13986,8 +14165,8 @@ function dayGrid(c) {
 					aria-label=${c.dayLabel(day)}
 					@click=${() => c.selectDay(day)}
 				>
-					<span class="ml-calendar__day-number">${day.date}</span>
-					${day.isToday ? html`<span class="ml-calendar__today-dot"></span>` : ""}
+					<span part="day-number" class="ml-calendar__day-number">${day.date}</span>
+					${day.isToday ? html`<span part="today-dot" class="ml-calendar__today-dot"></span>` : ""}
 				</button>
 			`)}
 		</div>
@@ -13995,10 +14174,11 @@ function dayGrid(c) {
 }
 function monthGrid(c) {
 	return html`
-		<div class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
+		<div part="cell-grid" class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.months, (m) => m.index, (m) => html`
 				<button
 					type="button"
+					part="cell"
 					class=${classMap({
 		"ml-calendar__cell": true,
 		"ml-calendar__cell--selected": m.isSelected,
@@ -14020,10 +14200,11 @@ function monthGrid(c) {
 }
 function yearGrid(c) {
 	return html`
-		<div class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
+		<div part="cell-grid" class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.years, (y) => y.year, (y) => html`
 				<button
 					type="button"
+					part="cell"
 					class=${classMap({
 		"ml-calendar__cell": true,
 		"ml-calendar__cell--selected": y.isSelected,
@@ -14045,26 +14226,27 @@ function yearGrid(c) {
 }
 function calendarTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-calendar": true,
 		[`ml-calendar--view-${c.view}`]: true
 	})} role="grid" aria-label=${c.headerLabel}>
-			<div class="ml-calendar__header">
-				<div class="ml-calendar__nav-group">
-					<button type="button" class="ml-calendar__nav" aria-label="Previous" @click=${c.headerPrevFar}>
+			<div part="header" class="ml-calendar__header">
+				<div part="nav-group" class="ml-calendar__nav-group">
+					<button type="button" part="nav" class="ml-calendar__nav" aria-label="Previous" @click=${c.headerPrevFar}>
 						<ml-icon icon="caret-double-left" size="sm"></ml-icon>
 					</button>
 					${when(c.view === "day", () => html`
-						<button type="button" class="ml-calendar__nav" aria-label="Previous month" @click=${c.prevMonth}>
+						<button type="button" part="nav" class="ml-calendar__nav" aria-label="Previous month" @click=${c.prevMonth}>
 							<ml-icon icon="caret-left" size="sm"></ml-icon>
 						</button>
 					`)}
 				</div>
 
 				${when(c.view === "day", () => html`
-						<div class="ml-calendar__title">
+						<div part="title" class="ml-calendar__title">
 							<button
 								type="button"
+								part="title-btn"
 								class="ml-calendar__title-btn"
 								aria-label="Select month"
 								aria-expanded="false"
@@ -14072,6 +14254,7 @@ function calendarTemplate(c) {
 							>${c.monthLabel}</button>
 							<button
 								type="button"
+								part="title-btn"
 								class="ml-calendar__title-btn"
 								aria-label="Select year"
 								aria-expanded="false"
@@ -14081,6 +14264,7 @@ function calendarTemplate(c) {
 					`, () => html`
 						<button
 							type="button"
+							part="title-btn"
 							class="ml-calendar__title-btn ml-calendar__title-btn--wide"
 							aria-label=${c.view === "month" ? "Back to day view" : "Select year"}
 							aria-expanded="true"
@@ -14088,13 +14272,13 @@ function calendarTemplate(c) {
 						>${c.headerLabel}</button>
 					`)}
 
-				<div class="ml-calendar__nav-group">
+				<div part="nav-group" class="ml-calendar__nav-group">
 					${when(c.view === "day", () => html`
-						<button type="button" class="ml-calendar__nav" aria-label="Next month" @click=${c.nextMonth}>
+						<button type="button" part="nav" class="ml-calendar__nav" aria-label="Next month" @click=${c.nextMonth}>
 							<ml-icon icon="caret-right" size="sm"></ml-icon>
 						</button>
 					`)}
-					<button type="button" class="ml-calendar__nav" aria-label="Next" @click=${c.headerNextFar}>
+					<button type="button" part="nav" class="ml-calendar__nav" aria-label="Next" @click=${c.headerNextFar}>
 						<ml-icon icon="caret-double-right" size="sm"></ml-icon>
 					</button>
 				</div>
@@ -14104,8 +14288,8 @@ function calendarTemplate(c) {
 			${when(c.view === "month", () => monthGrid(c))}
 			${when(c.view === "year", () => yearGrid(c))}
 
-			<div class="ml-calendar__footer">
-				<button type="button" class="ml-calendar__today-btn" @click=${c.goToToday}>Today</button>
+			<div part="footer" class="ml-calendar__footer">
+				<button type="button" part="today-btn" class="ml-calendar__today-btn" @click=${c.goToToday}>Today</button>
 			</div>
 		</div>
 	`;
@@ -15003,7 +15187,7 @@ CalendarComponent = __decorate([MelodicComponent({
 })], CalendarComponent);
 function datePickerTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-date-picker": true,
 		[`ml-date-picker--${c.size}`]: true,
 		"ml-date-picker--error": !!c.error,
@@ -15011,15 +15195,16 @@ function datePickerTemplate(c) {
 		"ml-date-picker--open": c.isOpen
 	})}>
 			${when(!!c.label, () => html`
-				<label id="label" class="ml-date-picker__label">
+				<label id="label" part="label" class="ml-date-picker__label">
 					${c.label}
-					${when(c.required, () => html`<span class="ml-date-picker__required">*</span>`)}
+					${when(c.required, () => html`<span part="required" class="ml-date-picker__required">*</span>`)}
 				</label>
 			`)}
 
-			<div class="ml-date-picker__trigger">
+			<div part="trigger" class="ml-date-picker__trigger">
 				<input
 					type="text"
+					part="input"
 					class="ml-date-picker__input"
 					.value=${c.displayValue}
 					placeholder=${c.placeholder}
@@ -15038,17 +15223,18 @@ function datePickerTemplate(c) {
 				/>
 				<button
 					type="button"
+					part="calendar-btn"
 					class="ml-date-picker__calendar-btn"
 					?disabled=${c.disabled}
 					aria-label="Open calendar"
 					tabindex="-1"
 					@click=${c.toggleCalendar}
 				>
-					<ml-icon icon="calendar-blank" size="sm" class="ml-date-picker__icon"></ml-icon>
+					<ml-icon icon="calendar-blank" size="sm" part="icon" class="ml-date-picker__icon"></ml-icon>
 				</button>
 			</div>
 
-			<div class="ml-date-picker__popover" popover="auto">
+			<div part="popover" class="ml-date-picker__popover" popover="auto">
 				<ml-calendar
 					value=${c.value}
 					min=${c.min}
@@ -15061,7 +15247,7 @@ function datePickerTemplate(c) {
 				></ml-calendar>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-date-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-date-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -15121,6 +15307,14 @@ const datePickerStyles = () => css`
 	 * Transition
 	 * --ml-date-picker-transition-duration: var(--ml-duration-150)
 	 * --ml-date-picker-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-date-picker-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-date-picker-sm-font-size: var(--ml-text-sm)
+	 * --ml-date-picker-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-date-picker-md-font-size: var(--ml-text-sm)
+	 * --ml-date-picker-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-date-picker-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -15208,18 +15402,18 @@ const datePickerStyles = () => css`
 
 	/* Sizes */
 	.ml-date-picker--sm .ml-date-picker__input {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-date-picker--md .ml-date-picker__input {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-date-picker--lg .ml-date-picker__input {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Calendar button */
@@ -15537,7 +15731,7 @@ DatePickerComponent = __decorate([MelodicComponent({
 })], DatePickerComponent);
 function timePickerTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-time-picker": true,
 		[`ml-time-picker--${c.size}`]: true,
 		"ml-time-picker--error": !!c.error,
@@ -15545,15 +15739,16 @@ function timePickerTemplate(c) {
 		"ml-time-picker--open": c.isOpen
 	})}>
 			${when(!!c.label, () => html`
-				<label id="label" class="ml-time-picker__label">
+				<label id="label" part="label" class="ml-time-picker__label">
 					${c.label}
-					${when(c.required, () => html`<span class="ml-time-picker__required">*</span>`)}
+					${when(c.required, () => html`<span part="required" class="ml-time-picker__required">*</span>`)}
 				</label>
 			`)}
 
-			<div class="ml-time-picker__trigger">
+			<div part="trigger" class="ml-time-picker__trigger">
 				<input
 					type="time"
+					part="input"
 					class="ml-time-picker__input"
 					.value=${c.value}
 					min=${c.min}
@@ -15575,26 +15770,28 @@ function timePickerTemplate(c) {
 				/>
 				<button
 					type="button"
+					part="clock-btn"
 					class="ml-time-picker__clock-btn"
 					?disabled=${c.disabled}
 					aria-label="Open time picker"
 					tabindex="-1"
 					@click=${c.togglePopover}
 				>
-					<ml-icon icon="clock" size="sm" class="ml-time-picker__icon"></ml-icon>
+					<ml-icon icon="clock" size="sm" part="icon" class="ml-time-picker__icon"></ml-icon>
 				</button>
 			</div>
 
-			<div class="ml-time-picker__popover" popover="auto">
-				<div class="ml-time-picker__spinner-group">
+			<div part="popover" class="ml-time-picker__popover" popover="auto">
+				<div part="spinner-group" class="ml-time-picker__spinner-group">
 					<!-- Hour spinner -->
-					<div class="ml-time-picker__spinner">
-						<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment hour" @click=${c.incrementHour}>
+					<div part="spinner" class="ml-time-picker__spinner">
+						<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Increment hour" @click=${c.incrementHour}>
 							<ml-icon icon="caret-up" size="sm"></ml-icon>
 						</button>
 						<input
 							type="text"
 							inputmode="numeric"
+							part="spin-input"
 							class="ml-time-picker__spin-input"
 							.value=${c.displayHour}
 							aria-label="Hour"
@@ -15603,21 +15800,22 @@ function timePickerTemplate(c) {
 							@blur=${c.handleHourBlur}
 							@keydown=${c.handleSpinnerKeyDown}
 						/>
-						<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement hour" @click=${c.decrementHour}>
+						<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Decrement hour" @click=${c.decrementHour}>
 							<ml-icon icon="caret-down" size="sm"></ml-icon>
 						</button>
 					</div>
 
-					<span class="ml-time-picker__separator">:</span>
+					<span part="separator" class="ml-time-picker__separator">:</span>
 
 					<!-- Minute spinner -->
-					<div class="ml-time-picker__spinner">
-						<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment minute" @click=${c.incrementMinute}>
+					<div part="spinner" class="ml-time-picker__spinner">
+						<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Increment minute" @click=${c.incrementMinute}>
 							<ml-icon icon="caret-up" size="sm"></ml-icon>
 						</button>
 						<input
 							type="text"
 							inputmode="numeric"
+							part="spin-input"
 							class="ml-time-picker__spin-input"
 							.value=${c.displayMinute}
 							aria-label="Minute"
@@ -15626,20 +15824,21 @@ function timePickerTemplate(c) {
 							@blur=${c.handleMinuteBlur}
 							@keydown=${c.handleSpinnerKeyDown}
 						/>
-						<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement minute" @click=${c.decrementMinute}>
+						<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Decrement minute" @click=${c.decrementMinute}>
 							<ml-icon icon="caret-down" size="sm"></ml-icon>
 						</button>
 					</div>
 
 					${when(c.showSeconds, () => html`
-						<span class="ml-time-picker__separator">:</span>
-						<div class="ml-time-picker__spinner">
-							<button type="button" class="ml-time-picker__spin-btn" aria-label="Increment second" @click=${c.incrementSecond}>
+						<span part="separator" class="ml-time-picker__separator">:</span>
+						<div part="spinner" class="ml-time-picker__spinner">
+							<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Increment second" @click=${c.incrementSecond}>
 								<ml-icon icon="caret-up" size="sm"></ml-icon>
 							</button>
 							<input
 								type="text"
 								inputmode="numeric"
+								part="spin-input"
 								class="ml-time-picker__spin-input"
 								.value=${c.displaySecond}
 								aria-label="Second"
@@ -15648,28 +15847,28 @@ function timePickerTemplate(c) {
 								@blur=${c.handleSecondBlur}
 								@keydown=${c.handleSpinnerKeyDown}
 							/>
-							<button type="button" class="ml-time-picker__spin-btn" aria-label="Decrement second" @click=${c.decrementSecond}>
+							<button type="button" part="spin-btn" class="ml-time-picker__spin-btn" aria-label="Decrement second" @click=${c.decrementSecond}>
 								<ml-icon icon="caret-down" size="sm"></ml-icon>
 							</button>
 						</div>
 					`)}
 
 					${when(c.use12Hour, () => html`
-						<div class="ml-time-picker__period">
-							<button type="button" class="ml-time-picker__period-btn" @click=${c.togglePeriod}>
+						<div part="period" class="ml-time-picker__period">
+							<button type="button" part="period-btn" class="ml-time-picker__period-btn" @click=${c.togglePeriod}>
 								${c.editPeriod}
 							</button>
 						</div>
 					`)}
 				</div>
 
-				<div class="ml-time-picker__footer">
-					<button type="button" class="ml-time-picker__now-btn" @click=${c.handleNowClick}>Now</button>
-					<button type="button" class="ml-time-picker__confirm-btn" @click=${c.confirmSelection}>OK</button>
+				<div part="footer" class="ml-time-picker__footer">
+					<button type="button" part="now-btn" class="ml-time-picker__now-btn" @click=${c.handleNowClick}>Now</button>
+					<button type="button" part="confirm-btn" class="ml-time-picker__confirm-btn" @click=${c.confirmSelection}>OK</button>
 				</div>
 			</div>
 
-			${when(!!c.error, () => html`<span id="error" class="ml-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-time-picker__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-time-picker__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -15776,6 +15975,14 @@ const timePickerStyles = () => css`
 	 * Transition
 	 * --ml-time-picker-transition-duration: var(--ml-duration-150)
 	 * --ml-time-picker-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-time-picker-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-time-picker-sm-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-time-picker-md-font-size: var(--ml-text-sm)
+	 * --ml-time-picker-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-time-picker-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -15873,18 +16080,18 @@ const timePickerStyles = () => css`
 
 	/* Sizes */
 	.ml-time-picker--sm .ml-time-picker__input {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-time-picker--md .ml-time-picker__input {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-time-picker--lg .ml-time-picker__input {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-time-picker-padding, var(--ml-time-picker-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-time-picker-font-size, var(--ml-time-picker-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Clock button */
@@ -16496,20 +16703,21 @@ TimePickerComponent = __decorate([MelodicComponent({
 })], TimePickerComponent);
 function dateTimePickerTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-date-time-picker": true,
 		[`ml-date-time-picker--${c.size}`]: true,
 		"ml-date-time-picker--error": !!c.error,
 		"ml-date-time-picker--disabled": c.disabled
 	})}>
 			${when(!!c.label, () => html`
-				<label id="label" class="ml-date-time-picker__label">
+				<label id="label" part="label" class="ml-date-time-picker__label">
 					${c.label}
-					${when(c.required, () => html`<span class="ml-date-time-picker__required">*</span>`)}
+					${when(c.required, () => html`<span part="required" class="ml-date-time-picker__required">*</span>`)}
 				</label>
 			`)}
 
 			<div
+				part="row"
 				class="ml-date-time-picker__row"
 				role="group"
 				aria-labelledby=${c.label ? "label" : void 0}
@@ -16529,7 +16737,7 @@ function dateTimePickerTemplate(c) {
 					placeholder="Select date"
 				></ml-date-picker>
 
-				<span class="ml-date-time-picker__divider"></span>
+				<span part="divider" class="ml-date-time-picker__divider"></span>
 
 				<ml-time-picker
 					.value=${c.timeValue}
@@ -16544,15 +16752,15 @@ function dateTimePickerTemplate(c) {
 				></ml-time-picker>
 
 				${when(!!c.tzLabelText, () => html`
-					<span class="ml-date-time-picker__tz-label" aria-label="Timezone">${c.tzLabelText}</span>
+					<span part="tz-label" class="ml-date-time-picker__tz-label" aria-label="Timezone">${c.tzLabelText}</span>
 				`)}
 			</div>
 
 			${when(c.showViewerHint, () => html`
-				<span class="ml-date-time-picker__viewer-hint">${c.viewerHintText}</span>
+				<span part="viewer-hint" class="ml-date-time-picker__viewer-hint">${c.viewerHintText}</span>
 			`)}
 
-			${when(!!c.error, () => html`<span id="error" class="ml-date-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id="error" part="error" class="ml-date-time-picker__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-date-time-picker__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -17101,6 +17309,7 @@ DateTimePickerComponent = __decorate([MelodicComponent({
 function autocompleteTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-autocomplete": true,
 		[`ml-autocomplete--${c.size}`]: true,
@@ -17112,14 +17321,15 @@ function autocompleteTemplate(c) {
 	})}
 		>
 			${when(!!c.label, () => html`
-					<label class="ml-autocomplete__label">
+					<label part="label" class="ml-autocomplete__label">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-autocomplete__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-autocomplete__required">*</span>`)}
 					</label>
 				`)}
 
-			<div class="ml-autocomplete__control">
+			<div part="control" class="ml-autocomplete__control">
 				<div
+					part="trigger"
 					class="ml-autocomplete__trigger"
 					@click=${c.handleInputClick}
 				>
@@ -17128,26 +17338,28 @@ function autocompleteTemplate(c) {
 
 				<div
 					id=${c.listboxId}
+					part="dropdown"
 					class="ml-autocomplete__dropdown"
 					role="listbox"
 					popover="manual"
 				>
-					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption(c, option, index)) : c.loading ? html`<div class="ml-autocomplete__loading">
+					${!c.isOpen && !c.optionsRendered ? "" : c.filteredOptions.length ? repeat(c.filteredOptions, (option) => option.value, (option, index) => renderOption(c, option, index)) : c.loading ? html`<div part="loading" class="ml-autocomplete__loading">
 								<ml-spinner size="sm"></ml-spinner>
 								<span>Searching...</span>
-							</div>` : html`<div class="ml-autocomplete__empty">No results found</div>`}
+							</div>` : html`<div part="empty" class="ml-autocomplete__empty">No results found</div>`}
 				</div>
 			</div>
 
-			${when(!!c.error, () => html`<span id=${c.errorId} class="ml-autocomplete__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id=${c.hintId} class="ml-autocomplete__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span id=${c.errorId} part="error" class="ml-autocomplete__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span id=${c.hintId} part="hint" class="ml-autocomplete__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
 function renderSingleValue(c) {
 	const showClear = !c.multiple && c.hasValue && !c.disabled;
 	return html`
-		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" part="search-icon" class="ml-autocomplete__search-icon"></ml-icon>`)}
 		<input
+			part="input"
 			class="ml-autocomplete__input"
 			type="text"
 			role="combobox"
@@ -17169,7 +17381,7 @@ function renderSingleValue(c) {
 			autocomplete="off"
 		/>
 		${when(showClear, () => html`
-				<button type="button" class="ml-autocomplete__clear" aria-label="Clear selection" @click=${c.handleClear}>
+				<button type="button" part="clear" class="ml-autocomplete__clear" aria-label="Clear selection" @click=${c.handleClear}>
 					<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 				</button>
 			`)}
@@ -17177,19 +17389,20 @@ function renderSingleValue(c) {
 }
 function renderMultiValue(c) {
 	return html`
-		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
-		<span class="ml-autocomplete__tags">
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" part="search-icon" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		<span part="tags" class="ml-autocomplete__tags">
 			${repeat(c.selectedOptions, (option) => option.value, (option) => html`
-					<span class="ml-autocomplete__tag">
-						${option.avatarUrl ? html`<img class="ml-autocomplete__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />` : html``}
-						<span class="ml-autocomplete__tag-label">${option.label}</span>
-						<button type="button" class="ml-autocomplete__tag-remove" aria-label="Remove ${option.label}" @click=${(event) => c.handleTagRemove(event, option.value)}>
+					<span part="tag" class="ml-autocomplete__tag">
+						${option.avatarUrl ? html`<img part="tag-avatar" class="ml-autocomplete__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />` : html``}
+						<span part="tag-label" class="ml-autocomplete__tag-label">${option.label}</span>
+						<button type="button" part="tag-remove" class="ml-autocomplete__tag-remove" aria-label="Remove ${option.label}" @click=${(event) => c.handleTagRemove(event, option.value)}>
 							<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 						</button>
 					</span>
 				`)}
 		</span>
 		<input
+			part="input"
 			class="ml-autocomplete__input"
 			type="text"
 			role="combobox"
@@ -17218,6 +17431,7 @@ function renderOption(c, option, index) {
 	return html`
 		<div
 			id=${c.optionId(index)}
+			part="option"
 			class=${classMap({
 		"ml-autocomplete__option": true,
 		"ml-autocomplete__option--selected": isSelected,
@@ -17229,13 +17443,13 @@ function renderOption(c, option, index) {
 			aria-disabled=${option.disabled || false}
 			@click=${(e) => c.handleOptionClick(e, option)}
 		>
-			${when(!!option.avatarUrl, () => html`<img class="ml-autocomplete__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
-			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" class="ml-autocomplete__option-icon"></ml-icon>`)}
-			<span class="ml-autocomplete__option-content">
-				<span class="ml-autocomplete__option-label">${option.label}</span>
-				${when(!!option.subtitle, () => html`<span class="ml-autocomplete__option-subtitle">${option.subtitle}</span>`)}
+			${when(!!option.avatarUrl, () => html`<img part="option-avatar" class="ml-autocomplete__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
+			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" part="option-icon" class="ml-autocomplete__option-icon"></ml-icon>`)}
+			<span part="option-content" class="ml-autocomplete__option-content">
+				<span part="option-label" class="ml-autocomplete__option-label">${option.label}</span>
+				${when(!!option.subtitle, () => html`<span part="option-subtitle" class="ml-autocomplete__option-subtitle">${option.subtitle}</span>`)}
 			</span>
-			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" class="ml-autocomplete__option-check"></ml-icon>`)}
+			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" part="option-check" class="ml-autocomplete__option-check"></ml-icon>`)}
 		</div>
 	`;
 }
@@ -17329,6 +17543,14 @@ const autocompleteStyles = () => css`
 	 * Transition
 	 * --ml-autocomplete-transition-duration: var(--ml-duration-150)
 	 * --ml-autocomplete-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-autocomplete-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-autocomplete-sm-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-autocomplete-md-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-autocomplete-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -17666,18 +17888,18 @@ const autocompleteStyles = () => css`
 
 	/* Size variants */
 	.ml-autocomplete--sm .ml-autocomplete__trigger {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-autocomplete--md .ml-autocomplete__trigger {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-autocomplete--lg .ml-autocomplete__trigger {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Disabled state */
@@ -18155,18 +18377,18 @@ function getColorForExtension(ext) {
 }
 function fileIconTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-file-icon": true,
 		[`ml-file-icon--${c.size}`]: true,
 		[`ml-file-icon--${c.resolvedColor}`]: true
 	})}>
-			<svg viewBox="0 0 40 48" fill="none" class="ml-file-icon__svg">
+			<svg viewBox="0 0 40 48" fill="none" part="svg" class="ml-file-icon__svg">
 				<!-- Document body -->
-				<path d="M0 4C0 1.79 1.79 0 4 0H24L40 16V44C40 46.21 38.21 48 36 48H4C1.79 48 0 46.21 0 44V4Z" class="ml-file-icon__body" />
+				<path d="M0 4C0 1.79 1.79 0 4 0H24L40 16V44C40 46.21 38.21 48 36 48H4C1.79 48 0 46.21 0 44V4Z" part="body" class="ml-file-icon__body" />
 				<!-- Folded corner -->
-				<path d="M24 0L40 16H28C25.79 16 24 14.21 24 12V0Z" class="ml-file-icon__fold" />
+				<path d="M24 0L40 16H28C25.79 16 24 14.21 24 12V0Z" part="fold" class="ml-file-icon__fold" />
 			</svg>
-			${when(!!c.extension, () => html`<span class="ml-file-icon__badge">${c.displayExtension}</span>`)}
+			${when(!!c.extension, () => html`<span part="badge" class="ml-file-icon__badge">${c.displayExtension}</span>`)}
 		</div>
 	`;
 }
@@ -18319,13 +18541,14 @@ FileIconComponent = __decorate([MelodicComponent({
 })], FileIconComponent);
 function fileUploadTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-file-upload": true,
 		"ml-file-upload--disabled": c.disabled,
 		"ml-file-upload--error": !!c.error,
 		"ml-file-upload--drag-over": c.dragOver
 	})}>
 			<div
+				part="dropzone"
 				class="ml-file-upload__dropzone"
 				role="button"
 				tabindex=${c.disabled ? "-1" : "0"}
@@ -18343,19 +18566,20 @@ function fileUploadTemplate(c) {
 				@dragleave=${c.handleDragLeave}
 				@drop=${c.handleDrop}
 			>
-				<div class="ml-file-upload__icon">
+				<div part="icon" class="ml-file-upload__icon">
 					<ml-icon icon=${c.icon} size="lg"></ml-icon>
 				</div>
-				<div class="ml-file-upload__text">
-					<span class="ml-file-upload__label">${c.label}</span>
+				<div part="text" class="ml-file-upload__text">
+					<span part="label" class="ml-file-upload__label">${c.label}</span>
 					${when(!!c.sublabel, () => html`
-						<span class="ml-file-upload__sublabel">${c.sublabel}</span>
+						<span part="sublabel" class="ml-file-upload__sublabel">${c.sublabel}</span>
 					`)}
 				</div>
 			</div>
 
 			<input
 				type="file"
+				part="input"
 				class="ml-file-upload__input"
 				accept=${c.accept}
 				?multiple=${c.multiple}
@@ -18365,7 +18589,7 @@ function fileUploadTemplate(c) {
 				aria-hidden="true"
 			/>
 
-			${when(!!c.error, () => html`<span class="ml-file-upload__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span class="ml-file-upload__hint">${c.hint}</span>`)}`)}
+			${when(!!c.error, () => html`<span part="error" class="ml-file-upload__error">${c.error}</span>`, () => html`${when(!!c.hint, () => html`<span part="hint" class="ml-file-upload__hint">${c.hint}</span>`)}`)}
 		</div>
 	`;
 }
@@ -18727,23 +18951,24 @@ FileUploadComponent = __decorate([MelodicComponent({
 })], FileUploadComponent);
 function fileUploadItemTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-file-item": true,
 		[`ml-file-item--${c.status}`]: true
 	})}>
-			<div class="ml-file-item__icon">
+			<div part="icon" class="ml-file-item__icon">
 				<ml-file-icon extension=${c.extension} size="md"></ml-file-icon>
 			</div>
 
-			<div class="ml-file-item__content">
-				<div class="ml-file-item__header">
-					<div class="ml-file-item__info">
-						<span class="ml-file-item__name">${c.name}</span>
+			<div part="content" class="ml-file-item__content">
+				<div part="header" class="ml-file-item__header">
+					<div part="info" class="ml-file-item__info">
+						<span part="name" class="ml-file-item__name">${c.name}</span>
 						${when(!!c.size, () => html`
-							<span class="ml-file-item__size">${c.size}</span>
+							<span part="size" class="ml-file-item__size">${c.size}</span>
 						`)}
 					</div>
 					<button
+						part="remove"
 						class="ml-file-item__remove"
 						type="button"
 						aria-label="Remove file"
@@ -18754,25 +18979,25 @@ function fileUploadItemTemplate(c) {
 				</div>
 
 				${when(c.status === "uploading", () => html`
-					<div class="ml-file-item__progress">
-						<div class="ml-file-item__progress-track">
-							<div class="ml-file-item__progress-fill" style=${styleMap({ width: `${c.progressWidth}%` })}></div>
+					<div part="progress" class="ml-file-item__progress">
+						<div part="progress-track" class="ml-file-item__progress-track">
+							<div part="progress-fill" class="ml-file-item__progress-fill" style=${styleMap({ width: `${c.progressWidth}%` })}></div>
 						</div>
-						<span class="ml-file-item__progress-text">${c.displayProgress}</span>
+						<span part="progress-text" class="ml-file-item__progress-text">${c.displayProgress}</span>
 					</div>
 				`)}
 
 				${when(c.status === "complete", () => html`
-					<div class="ml-file-item__status-row">
+					<div part="status-row" class="ml-file-item__status-row">
 						<ml-icon icon="check-circle" size="sm"></ml-icon>
 						<span>Complete</span>
 					</div>
 				`)}
 
 				${when(c.status === "error", () => html`
-					<div class="ml-file-item__status-row ml-file-item__status-row--error">
-						<span class="ml-file-item__error-text">${c.error || "Upload failed"}</span>
-						<button class="ml-file-item__retry" type="button" @click=${c.handleRetry}>Try again</button>
+					<div part="status-row" class="ml-file-item__status-row ml-file-item__status-row--error">
+						<span part="error-text" class="ml-file-item__error-text">${c.error || "Upload failed"}</span>
+						<button part="retry" class="ml-file-item__retry" type="button" @click=${c.handleRetry}>Try again</button>
 					</div>
 				`)}
 			</div>
@@ -19025,25 +19250,26 @@ FileUploadItemComponent = __decorate([MelodicComponent({
 function alertTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-alert": true,
 		[`ml-alert--${c.variant}`]: true
 	})}
 			role="alert"
 		>
-			<div class="ml-alert__icon">
+			<div part="icon" class="ml-alert__icon">
 				<slot name="icon">${c.renderDefaultIcon()}</slot>
 			</div>
 
-			<div class="ml-alert__content">
-				${when(!!c.alertTitle, () => html`<div class="ml-alert__title">${c.alertTitle}</div>`)}
-				<div class="ml-alert__message">
+			<div part="content" class="ml-alert__content">
+				${when(!!c.alertTitle, () => html`<div part="title" class="ml-alert__title">${c.alertTitle}</div>`)}
+				<div part="message" class="ml-alert__message">
 					<slot></slot>
 				</div>
 			</div>
 
 			${when(c.dismissible, () => html`
-					<button class="ml-alert__dismiss" @click=${c.handleDismiss} aria-label="Dismiss">
+					<button part="dismiss" class="ml-alert__dismiss" @click=${c.handleDismiss} aria-label="Dismiss">
 						<ml-icon icon="x" size="sm"></ml-icon>
 					</button>
 				`)}
@@ -19094,6 +19320,12 @@ const alertStyles = () => css`
 	 * --ml-alert-error-border: var(--ml-color-error-border, var(--ml-color-border))
 	 * --ml-alert-error-text: var(--ml-color-error-text, var(--ml-color-text))
 	 * --ml-alert-error-icon: var(--ml-color-error, var(--ml-color-text-secondary))
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-alert-bg: unset (every variant; falls back to the variant token)
+	 * --ml-alert-border-color: unset (every variant; falls back to the variant token)
+	 * --ml-alert-color: unset (every variant; falls back to the variant token)
+	 * --ml-alert-icon-color: unset (every variant; falls back to the variant token)
 	 */
 
 	:host {
@@ -19119,43 +19351,43 @@ const alertStyles = () => css`
 	}
 
 	.ml-alert--info {
-		background-color: var(--ml-alert-info-bg, var(--ml-color-info-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-info-border, var(--ml-color-info-border, var(--ml-color-border)));
-		color: var(--ml-alert-info-text, var(--ml-color-info-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-info-bg, var(--ml-color-info-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-info-border, var(--ml-color-info-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-info-text, var(--ml-color-info-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--info .ml-alert__icon {
-		color: var(--ml-alert-info-icon, var(--ml-color-info, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-info-icon, var(--ml-color-info, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--success {
-		background-color: var(--ml-alert-success-bg, var(--ml-color-success-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-success-border, var(--ml-color-success-border, var(--ml-color-border)));
-		color: var(--ml-alert-success-text, var(--ml-color-success-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-success-bg, var(--ml-color-success-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-success-border, var(--ml-color-success-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-success-text, var(--ml-color-success-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--success .ml-alert__icon {
-		color: var(--ml-alert-success-icon, var(--ml-color-success, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-success-icon, var(--ml-color-success, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--warning {
-		background-color: var(--ml-alert-warning-bg, var(--ml-color-warning-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-warning-border, var(--ml-color-warning-border, var(--ml-color-border)));
-		color: var(--ml-alert-warning-text, var(--ml-color-warning-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-warning-bg, var(--ml-color-warning-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-warning-border, var(--ml-color-warning-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-warning-text, var(--ml-color-warning-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--warning .ml-alert__icon {
-		color: var(--ml-alert-warning-icon, var(--ml-color-warning, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-warning-icon, var(--ml-color-warning, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--error {
-		background-color: var(--ml-alert-error-bg, var(--ml-color-error-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-error-border, var(--ml-color-error-border, var(--ml-color-border)));
-		color: var(--ml-alert-error-text, var(--ml-color-error-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-error-bg, var(--ml-color-error-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-error-border, var(--ml-color-error-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-error-text, var(--ml-color-error-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--error .ml-alert__icon {
-		color: var(--ml-alert-error-icon, var(--ml-color-error, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-error-icon, var(--ml-color-error, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert__icon {
@@ -19368,21 +19600,22 @@ ToastService = __decorate([Injectable()], ToastService);
 function toastTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-toast": true,
 		[`ml-toast--${c.variant}`]: true
 	})}
 			role=${c.innerRole}
 		>
-			<div class="ml-toast__icon">
+			<div part="icon" class="ml-toast__icon">
 				${c.renderIcon()}
 			</div>
-			<div class="ml-toast__content">
-				${when(!!c.toastTitle, () => html`<div class="ml-toast__title">${c.toastTitle}</div>`)}
-				${when(!!c.message, () => html`<div class="ml-toast__message">${c.message}</div>`)}
+			<div part="content" class="ml-toast__content">
+				${when(!!c.toastTitle, () => html`<div part="title" class="ml-toast__title">${c.toastTitle}</div>`)}
+				${when(!!c.message, () => html`<div part="message" class="ml-toast__message">${c.message}</div>`)}
 			</div>
 			${when(c.dismissible, () => html`
-					<button class="ml-toast__dismiss" @click=${c.dismiss} aria-label="Dismiss">
+					<button part="dismiss" class="ml-toast__dismiss" @click=${c.dismiss} aria-label="Dismiss">
 						<ml-icon icon="x" size="sm"></ml-icon>
 					</button>
 				`)}
@@ -19638,6 +19871,7 @@ ToastComponent = __decorate([MelodicComponent({
 function toastContainerTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-toast-container": true,
 		[`ml-toast-container--${c.position}`]: true
@@ -19751,50 +19985,51 @@ function linearTemplate(c) {
 	const showFloatingTop = c.labelPosition === "floating-top" && c.showValue;
 	const showFloatingBottom = c.labelPosition === "floating-bottom" && c.showValue;
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-progress": true,
 		[`ml-progress--${c.variant}`]: true,
 		[`ml-progress--${c.size}`]: true,
 		"ml-progress--label-right": showRight
 	})}>
 			${when(showHeader, () => html`
-				<div class="ml-progress__header">
-					${when(!!c.label, () => html`<span class="ml-progress__label">${c.label}</span>`)}
-					${when(c.showValue, () => html`<span class="ml-progress__value">${c.displayValue}</span>`)}
+				<div part="header" class="ml-progress__header">
+					${when(!!c.label, () => html`<span part="label" class="ml-progress__label">${c.label}</span>`)}
+					${when(c.showValue, () => html`<span part="value" class="ml-progress__value">${c.displayValue}</span>`)}
 				</div>
 			`)}
 
-			<div class="ml-progress__bar-row">
-				<div class="ml-progress__track-wrapper">
+			<div part="bar-row" class="ml-progress__bar-row">
+				<div part="track-wrapper" class="ml-progress__track-wrapper">
 					${when(showFloatingTop, () => html`
-						<div class="ml-progress__floating ml-progress__floating--top" style=${styleMap({ left: `${c.percentage}%` })}>
-							<span class="ml-progress__floating-value">${c.displayValue}</span>
-							<span class="ml-progress__floating-arrow ml-progress__floating-arrow--down"></span>
+						<div part="floating" class="ml-progress__floating ml-progress__floating--top" style=${styleMap({ left: `${c.percentage}%` })}>
+							<span part="floating-value" class="ml-progress__floating-value">${c.displayValue}</span>
+							<span part="floating-arrow" class="ml-progress__floating-arrow ml-progress__floating-arrow--down"></span>
 						</div>
 					`)}
 
-					<div class="ml-progress__track" role="progressbar" aria-valuenow=${c.clampedValue} aria-valuemin="0" aria-valuemax=${c.ariaMax} aria-label=${c.label || "Progress"}>
-						<div class="ml-progress__fill" style=${styleMap({ width: `${c.percentage}%` })}></div>
+					<div part="track" class="ml-progress__track" role="progressbar" aria-valuenow=${c.clampedValue} aria-valuemin="0" aria-valuemax=${c.ariaMax} aria-label=${c.label || "Progress"}>
+						<div part="fill" class="ml-progress__fill" style=${styleMap({ width: `${c.percentage}%` })}></div>
 					</div>
 
 					${when(showFloatingBottom, () => html`
-						<div class="ml-progress__floating ml-progress__floating--bottom" style=${styleMap({ left: `${c.percentage}%` })}>
-							<span class="ml-progress__floating-arrow ml-progress__floating-arrow--up"></span>
-							<span class="ml-progress__floating-value">${c.displayValue}</span>
+						<div part="floating" class="ml-progress__floating ml-progress__floating--bottom" style=${styleMap({ left: `${c.percentage}%` })}>
+							<span part="floating-arrow" class="ml-progress__floating-arrow ml-progress__floating-arrow--up"></span>
+							<span part="floating-value" class="ml-progress__floating-value">${c.displayValue}</span>
 						</div>
 					`)}
 				</div>
 
-				${when(showRight, () => html`<span class="ml-progress__value">${c.displayValue}</span>`)}
+				${when(showRight, () => html`<span part="value" class="ml-progress__value">${c.displayValue}</span>`)}
 			</div>
 
-			${when(showBottom, () => html`<span class="ml-progress__value ml-progress__value--bottom">${c.displayValue}</span>`)}
+			${when(showBottom, () => html`<span part="value" class="ml-progress__value ml-progress__value--bottom">${c.displayValue}</span>`)}
 		</div>
 	`;
 }
 function circleTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-progress-circle": true,
 		[`ml-progress-circle--${c.variant}`]: true,
@@ -19810,9 +20045,11 @@ function circleTemplate(c) {
 				width=${c.svgSize}
 				height=${c.svgSize}
 				viewBox="0 0 ${c.svgSize} ${c.svgSize}"
+				part="svg"
 				class="ml-progress-circle__svg"
 			>
 				<circle
+					part="track"
 					class="ml-progress-circle__track"
 					cx=${c.svgCenter}
 					cy=${c.svgCenter}
@@ -19821,6 +20058,7 @@ function circleTemplate(c) {
 					stroke-width=${c.circleStroke}
 				/>
 				<circle
+					part="fill"
 					class="ml-progress-circle__fill"
 					cx=${c.svgCenter}
 					cy=${c.svgCenter}
@@ -19834,9 +20072,9 @@ function circleTemplate(c) {
 				/>
 			</svg>
 			${when(c.showValue || !!c.label, () => html`
-				<div class="ml-progress-circle__center">
-					${when(c.showValue, () => html`<span class="ml-progress-circle__value">${c.displayValue}</span>`)}
-					${when(!!c.label, () => html`<span class="ml-progress-circle__label">${c.label}</span>`)}
+				<div part="center" class="ml-progress-circle__center">
+					${when(c.showValue, () => html`<span part="value" class="ml-progress-circle__value">${c.displayValue}</span>`)}
+					${when(!!c.label, () => html`<span part="label" class="ml-progress-circle__label">${c.label}</span>`)}
 				</div>
 			`)}
 		</div>
@@ -19845,6 +20083,7 @@ function circleTemplate(c) {
 function halfCircleTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-progress-half": true,
 		[`ml-progress-half--${c.variant}`]: true,
@@ -19860,9 +20099,11 @@ function halfCircleTemplate(c) {
 				width=${c.svgSize}
 				height=${c.svgCenter + c.circleStroke}
 				viewBox="0 0 ${c.svgSize} ${c.svgCenter + c.circleStroke}"
+				part="svg"
 				class="ml-progress-half__svg"
 			>
 				<path
+					part="track"
 					class="ml-progress-half__track"
 					d="M ${c.circleStroke} ${c.svgCenter} A ${c.circleRadius} ${c.circleRadius} 0 0 1 ${c.svgSize - c.circleStroke} ${c.svgCenter}"
 					fill="none"
@@ -19870,6 +20111,7 @@ function halfCircleTemplate(c) {
 					stroke-linecap="round"
 				/>
 				<path
+					part="fill"
 					class="ml-progress-half__fill"
 					d="M ${c.circleStroke} ${c.svgCenter} A ${c.circleRadius} ${c.circleRadius} 0 0 1 ${c.svgSize - c.circleStroke} ${c.svgCenter}"
 					fill="none"
@@ -19880,9 +20122,9 @@ function halfCircleTemplate(c) {
 				/>
 			</svg>
 			${when(c.showValue || !!c.label, () => html`
-				<div class="ml-progress-half__center">
-					${when(c.showValue, () => html`<span class="ml-progress-half__value">${c.displayValue}</span>`)}
-					${when(!!c.label, () => html`<span class="ml-progress-half__label">${c.label}</span>`)}
+				<div part="center" class="ml-progress-half__center">
+					${when(c.showValue, () => html`<span part="value" class="ml-progress-half__value">${c.displayValue}</span>`)}
+					${when(!!c.label, () => html`<span part="label" class="ml-progress-half__label">${c.label}</span>`)}
 				</div>
 			`)}
 		</div>
@@ -19952,6 +20194,23 @@ const progressStyles = () => css`
 	 * --ml-progress-half-label-color: var(--ml-color-text-muted)
 	 * --ml-progress-half-label-margin-top: var(--ml-space-0-5)
 	 * --ml-progress-half-center-padding-bottom: var(--ml-space-1)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-progress-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-circle-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-circle-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-circle-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-circle-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-half-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-half-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-half-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-half-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-circle-lg-label-font-size: var(--ml-text-sm)
+	 * --ml-progress-circle-lg-label-margin-top: var(--ml-space-1)
+	 * --ml-progress-half-lg-label-font-size: var(--ml-text-sm)
 	 */
 
 	:host {
@@ -20020,7 +20279,7 @@ const progressStyles = () => css`
 
 	.ml-progress__fill {
 		height: 100%;
-		background-color: var(--ml-progress-fill-color, var(--ml-color-primary));
+		background-color: var(--ml-progress-fill-color, var(--_ml-progress-fill-color, var(--ml-color-primary)));
 		border-radius: var(--ml-progress-fill-radius, var(--ml-radius-full));
 		transition: width var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
@@ -20073,19 +20332,19 @@ const progressStyles = () => css`
 
 	/* Linear color variants */
 	.ml-progress--primary .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-primary);
+		--_ml-progress-fill-color: var(--ml-progress-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress--success .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-success);
+		--_ml-progress-fill-color: var(--ml-progress-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress--warning .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-warning);
+		--_ml-progress-fill-color: var(--ml-progress-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress--error .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-error);
+		--_ml-progress-fill-color: var(--ml-progress-error-fill-color, var(--ml-color-error));
 	}
 
 	/* ===================== CIRCLE ===================== */
@@ -20106,7 +20365,7 @@ const progressStyles = () => css`
 	}
 
 	.ml-progress-circle__fill {
-		stroke: var(--ml-progress-circle-fill-color, var(--ml-color-primary));
+		stroke: var(--ml-progress-circle-fill-color, var(--_ml-progress-circle-fill-color, var(--ml-color-primary)));
 		transition: stroke-dashoffset var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
 
@@ -20149,25 +20408,25 @@ const progressStyles = () => css`
 	}
 
 	.ml-progress-circle--lg .ml-progress-circle__label {
-		font-size: var(--ml-text-sm);
-		margin-top: var(--ml-space-1);
+		font-size: var(--ml-progress-circle-label-font-size, var(--ml-progress-circle-lg-label-font-size, var(--ml-text-sm)));
+		margin-top: var(--ml-progress-circle-label-margin-top, var(--ml-progress-circle-lg-label-margin-top, var(--ml-space-1)));
 	}
 
 	/* Circle color variants */
 	.ml-progress-circle--primary .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-primary);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress-circle--success .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-success);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress-circle--warning .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-warning);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress-circle--error .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-error);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-error-fill-color, var(--ml-color-error));
 	}
 
 	/* ===================== HALF CIRCLE ===================== */
@@ -20188,7 +20447,7 @@ const progressStyles = () => css`
 	}
 
 	.ml-progress-half__fill {
-		stroke: var(--ml-progress-half-fill-color, var(--ml-color-primary));
+		stroke: var(--ml-progress-half-fill-color, var(--_ml-progress-half-fill-color, var(--ml-color-primary)));
 		transition: stroke-dashoffset var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
 
@@ -20232,24 +20491,24 @@ const progressStyles = () => css`
 	}
 
 	.ml-progress-half--lg .ml-progress-half__label {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-progress-half-label-font-size, var(--ml-progress-half-lg-label-font-size, var(--ml-text-sm)));
 	}
 
 	/* Half circle color variants */
 	.ml-progress-half--primary .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-primary);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress-half--success .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-success);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress-half--warning .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-warning);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress-half--error .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-error);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-error-fill-color, var(--ml-color-error));
 	}
 `;
 var ProgressComponent = class ProgressComponent$1 {
@@ -20324,6 +20583,7 @@ ProgressComponent = __decorate([MelodicComponent({
 function cardTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-card": true,
 		[`ml-card--${c.variant}`]: true,
@@ -20335,16 +20595,16 @@ function cardTemplate(c) {
 			@click=${c.handleClick}
 			@keydown=${c.handleKeyDown}
 		>
-			<div class=${classMap({
+			<div part="header" class=${classMap({
 		"ml-card__header": true,
 		"ml-card__header--hidden": !c.hasHeader
 	})}>
 				<slot name="header"></slot>
 			</div>
-			<div class="ml-card__body">
+			<div part="body" class="ml-card__body">
 				<slot></slot>
 			</div>
-			<div class=${classMap({
+			<div part="footer" class=${classMap({
 		"ml-card__footer": true,
 		"ml-card__footer--hidden": !c.hasFooter
 	})}>
@@ -20385,25 +20645,31 @@ const cardStyles = () => css`
 	 * Transition
 	 * --ml-card-transition-duration: var(--ml-duration-200)
 	 * --ml-card-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-card-shadow: none (default and elevated variants: see below)
+	 * --ml-card-default-shadow: var(--ml-shadow-xs)
+	 * --ml-card-elevated-border-color: var(--ml-color-border-muted)
+	 * --ml-card-elevated-shadow: var(--ml-shadow-md)
+	 * --ml-card-filled-bg: var(--ml-color-surface-raised)
+	 * --ml-card-filled-border-color: transparent
 	 */
 
 	:host {
 		display: block;
-
-		/* Shadow */
-		--ml-card-shadow: none;
 	}
 
 	.ml-card {
 		background-color: var(--ml-card-bg, var(--ml-color-surface));
 		border-radius: var(--ml-card-border-radius, var(--ml-radius-lg));
+		box-shadow: var(--ml-card-shadow, none);
 		overflow: hidden;
 		height: 100%;
 	}
 
 	.ml-card--default {
 		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-border-color, var(--ml-color-border));
-		box-shadow: var(--ml-shadow-xs);
+		box-shadow: var(--ml-card-shadow, var(--ml-card-default-shadow, var(--ml-shadow-xs)));
 	}
 
 	.ml-card--outlined {
@@ -20411,13 +20677,13 @@ const cardStyles = () => css`
 	}
 
 	.ml-card--elevated {
-		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-color-border-muted);
-		box-shadow: var(--ml-shadow-md);
+		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-border-color, var(--ml-card-elevated-border-color, var(--ml-color-border-muted)));
+		box-shadow: var(--ml-card-shadow, var(--ml-card-elevated-shadow, var(--ml-shadow-md)));
 	}
 
 	.ml-card--filled {
-		background-color: var(--ml-color-surface-raised);
-		border: var(--ml-card-border-width, var(--ml-border)) solid transparent;
+		background-color: var(--ml-card-bg, var(--ml-card-filled-bg, var(--ml-color-surface-raised)));
+		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-filled-border-color, transparent);
 	}
 
 	.ml-card--hoverable {
@@ -20520,6 +20786,7 @@ CardComponent = __decorate([MelodicComponent({
 function dividerTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-divider": true,
 		[`ml-divider--${c.orientation}`]: true,
@@ -20528,7 +20795,7 @@ function dividerTemplate(c) {
 			role="separator"
 			aria-orientation=${c.orientation}
 		>
-			<span class="ml-divider__label">
+			<span part="label" class="ml-divider__label">
 				<slot></slot>
 			</span>
 		</div>
@@ -20649,7 +20916,7 @@ DividerComponent = __decorate([MelodicComponent({
 })], DividerComponent);
 function stackTemplate(c) {
 	return html`
-		<div class="ml-stack" style=${styleMap(c.getStyles())}>
+		<div part="base" class="ml-stack" style=${styleMap(c.getStyles())}>
 			<slot></slot>
 		</div>
 	`;
@@ -20730,7 +20997,7 @@ StackComponent = __decorate([MelodicComponent({
 })], StackComponent);
 function containerTemplate(c) {
 	return html`
-		<div class="ml-container" style=${styleMap(c.getStyles())}>
+		<div part="base" class="ml-container" style=${styleMap(c.getStyles())}>
 			<slot></slot>
 		</div>
 	`;
@@ -20795,6 +21062,7 @@ ContainerComponent = __decorate([MelodicComponent({
 function avatarTemplate(c) {
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 		"ml-avatar": true,
 		[`ml-avatar--${c.size}`]: true,
@@ -20803,8 +21071,8 @@ function avatarTemplate(c) {
 			role="img"
 			aria-label=${c.alt || c.initials || "Avatar"}
 		>
-			${when(!!c.src && !c.imageError, () => html` <img class="ml-avatar__image" src="${c.src}" alt="${c.alt}" @error=${c.handleImageError} /> `, () => html`${when(!!c.initials, () => html`<span class="ml-avatar__initials">${c.getInitials()}</span>`, () => html`
-							<span class="ml-avatar__fallback">
+			${when(!!c.src && !c.imageError, () => html` <img part="image" class="ml-avatar__image" src="${c.src}" alt="${c.alt}" @error=${c.handleImageError} /> `, () => html`${when(!!c.initials, () => html`<span part="initials" class="ml-avatar__initials">${c.getInitials()}</span>`, () => html`
+							<span part="fallback" class="ml-avatar__fallback">
 								<slot>
 									<ml-icon icon="user" format="fill"></ml-icon>
 								</slot>
@@ -20828,6 +21096,9 @@ const avatarStyles = () => css`
 	 *
 	 * Avatar: fallback icon
 	 * --ml-avatar-fallback-color: var(--ml-color-text-subtle)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-avatar-rounded-radius: var(--ml-radius)
 	 */
 
 	:host {
@@ -20849,7 +21120,7 @@ const avatarStyles = () => css`
 	}
 
 	.ml-avatar--rounded {
-		border-radius: var(--ml-radius);
+		border-radius: var(--ml-avatar-radius, var(--ml-avatar-rounded-radius, var(--ml-radius)));
 	}
 
 	.ml-avatar--xs {
@@ -20953,6 +21224,7 @@ function badgeTemplate(c) {
 	const customStyle = c.color ? `--ml-badge-bg: ${c.color}; --ml-badge-color: #fff` : "";
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 		"ml-badge": true,
 		[`ml-badge--${c.variant}`]: !c.color,
@@ -20963,7 +21235,7 @@ function badgeTemplate(c) {
 	})}
 			style=${customStyle}
 		>
-			${c.dot ? html`<span class="ml-badge__dot"></span>` : ""}
+			${c.dot ? html`<span part="dot" class="ml-badge__dot"></span>` : ""}
 			<slot></slot>
 		</span>
 	`;
@@ -21000,33 +21272,44 @@ const badgeStyles = () => css`
 	 * Badge: secondary variant
 	 * --ml-badge-secondary-color: var(--ml-color-text-secondary)
 	 *
-	 * Badge: custom variant (consumer API: --ml-badge-bg / --ml-badge-color)
+	 * Short names, for every variant (--ml-badge-background / --ml-badge-text win over them)
+	 * --ml-badge-bg: unset
+	 * --ml-badge-color: unset
+	 *
+	 * Badge: custom variant
 	 * --ml-badge-custom-color: var(--ml-badge-color, #fff)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-badge-xs-padding: 1px var(--ml-space-1-5)
+	 * --ml-badge-xs-font-size: 0.6875rem
+	 * --ml-badge-sm-padding: 2px var(--ml-space-2)
+	 * --ml-badge-sm-font-size: var(--ml-text-xs)
+	 * --ml-badge-md-padding: var(--ml-space-1) var(--ml-space-3)
+	 * --ml-badge-md-font-size: var(--ml-text-xs)
+	 * --ml-badge-lg-padding: var(--ml-space-1) var(--ml-space-4)
+	 * --ml-badge-lg-font-size: var(--ml-text-sm)
+	 * --ml-badge-secondary-bg: var(--ml-badge-default-bg)
+	 * --ml-badge-secondary-border: var(--ml-badge-default-border)
 	 */
 
 	:host {
 		display: inline-block;
-
-		/* ── Badge: colors (default variant; variant classes reassign) ──
-		   --ml-badge-background     - background color
-		   --ml-badge-border-color   - border color
-		   --ml-badge-text           - text color */
 	}
 
 	.ml-badge {
 		display: inline-flex;
 		align-items: center;
 		gap: var(--ml-badge-gap, var(--ml-space-1-5));
-		padding: var(--ml-badge-padding, var(--ml-space-1) var(--ml-space-3));
+		padding: var(--ml-badge-padding, var(--_ml-badge-padding, var(--ml-space-1) var(--ml-space-3)));
 		font-family: var(--ml-badge-font, var(--ml-font-sans));
-		font-size: var(--ml-badge-font-size, var(--ml-text-xs));
+		font-size: var(--ml-badge-font-size, var(--_ml-badge-font-size, var(--ml-text-xs)));
 		font-weight: var(--ml-badge-font-weight, var(--ml-font-medium));
 		line-height: 1;
 		white-space: nowrap;
-		color: var(--ml-badge-text, var(--ml-badge-default-text));
-		background-color: var(--ml-badge-background, var(--ml-badge-default-bg));
+		color: var(--ml-badge-text, var(--_ml-badge-text, var(--ml-badge-default-text)));
+		background-color: var(--ml-badge-background, var(--ml-badge-bg, var(--_ml-badge-background, var(--ml-badge-default-bg))));
 		border-radius: var(--ml-badge-radius, var(--ml-radius-md));
-		border: var(--ml-badge-border-width, var(--ml-border)) solid var(--ml-badge-border-color, var(--ml-badge-default-border));
+		border: var(--ml-badge-border-width, var(--ml-border)) solid var(--ml-badge-border-color, var(--_ml-badge-border-color, var(--ml-badge-default-border)));
 	}
 
 	.ml-badge--pill {
@@ -21052,68 +21335,68 @@ const badgeStyles = () => css`
 
 	/* ── Size variants: reassign base spacing/typography properties ── */
 	.ml-badge--xs {
-		--ml-badge-padding: 1px var(--ml-space-1-5);
-		--ml-badge-font-size: 0.6875rem;
+		--_ml-badge-padding: var(--ml-badge-xs-padding, 1px var(--ml-space-1-5));
+		--_ml-badge-font-size: var(--ml-badge-xs-font-size, 0.6875rem);
 	}
 
 	.ml-badge--sm {
-		--ml-badge-padding: 2px var(--ml-space-2);
-		--ml-badge-font-size: var(--ml-text-xs);
+		--_ml-badge-padding: var(--ml-badge-sm-padding, 2px var(--ml-space-2));
+		--_ml-badge-font-size: var(--ml-badge-sm-font-size, var(--ml-text-xs));
 	}
 
 	.ml-badge--md {
-		--ml-badge-padding: var(--ml-space-1) var(--ml-space-3);
-		--ml-badge-font-size: var(--ml-text-xs);
+		--_ml-badge-padding: var(--ml-badge-md-padding, var(--ml-space-1) var(--ml-space-3));
+		--_ml-badge-font-size: var(--ml-badge-md-font-size, var(--ml-text-xs));
 	}
 
 	.ml-badge--lg {
-		--ml-badge-padding: var(--ml-space-1) var(--ml-space-4);
-		--ml-badge-font-size: var(--ml-text-sm);
+		--_ml-badge-padding: var(--ml-badge-lg-padding, var(--ml-space-1) var(--ml-space-4));
+		--_ml-badge-font-size: var(--ml-badge-lg-font-size, var(--ml-text-sm));
 	}
 
 	/* ── Color variants: reassign base color properties ── */
 	.ml-badge--default {
-		--ml-badge-background: var(--ml-badge-default-bg);
-		--ml-badge-border-color: var(--ml-badge-default-border);
-		--ml-badge-text: var(--ml-badge-default-text);
+		--_ml-badge-background: var(--ml-badge-default-bg);
+		--_ml-badge-border-color: var(--ml-badge-default-border);
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-default-text));
 	}
 
 	.ml-badge--primary {
-		--ml-badge-background: var(--ml-badge-primary-bg);
-		--ml-badge-border-color: var(--ml-badge-primary-border);
-		--ml-badge-text: var(--ml-badge-primary-text);
+		--_ml-badge-background: var(--ml-badge-primary-bg);
+		--_ml-badge-border-color: var(--ml-badge-primary-border);
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-primary-text));
 	}
 
 	.ml-badge--secondary {
-		--ml-badge-background: var(--ml-badge-default-bg);
-		--ml-badge-border-color: var(--ml-badge-default-border);
-		--ml-badge-text: var(--ml-badge-secondary-color, var(--ml-color-text-secondary));
+		--_ml-badge-background: var(--ml-badge-secondary-bg, var(--ml-badge-default-bg));
+		--_ml-badge-border-color: var(--ml-badge-secondary-border, var(--ml-badge-default-border));
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-secondary-color, var(--ml-color-text-secondary)));
 	}
 
 	.ml-badge--success {
-		--ml-badge-background: var(--ml-badge-success-bg);
-		--ml-badge-border-color: var(--ml-badge-success-border);
-		--ml-badge-text: var(--ml-badge-success-text);
+		--_ml-badge-background: var(--ml-badge-success-bg);
+		--_ml-badge-border-color: var(--ml-badge-success-border);
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-success-text));
 	}
 
 	.ml-badge--warning {
-		--ml-badge-background: var(--ml-badge-warning-bg);
-		--ml-badge-border-color: var(--ml-badge-warning-border);
-		--ml-badge-text: var(--ml-badge-warning-text);
+		--_ml-badge-background: var(--ml-badge-warning-bg);
+		--_ml-badge-border-color: var(--ml-badge-warning-border);
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-warning-text));
 	}
 
 	.ml-badge--error {
-		--ml-badge-background: var(--ml-badge-error-bg);
-		--ml-badge-border-color: var(--ml-badge-error-border);
-		--ml-badge-text: var(--ml-badge-error-text);
+		--_ml-badge-background: var(--ml-badge-error-bg);
+		--_ml-badge-border-color: var(--ml-badge-error-border);
+		--_ml-badge-text: var(--ml-badge-color, var(--ml-badge-error-text));
 	}
 
 	/* Custom variant keeps its documented consumer API: set --ml-badge-bg and
 	   optionally --ml-badge-color on the host. */
 	.ml-badge--custom {
-		--ml-badge-background: var(--ml-badge-bg, transparent);
-		--ml-badge-border-color: transparent;
-		--ml-badge-text: var(--ml-badge-custom-color, var(--ml-badge-color, #fff));
+		--_ml-badge-background: var(--ml-badge-bg, transparent);
+		--_ml-badge-border-color: transparent;
+		--_ml-badge-text: var(--ml-badge-custom-color, var(--ml-badge-color, #fff));
 	}
 `;
 var BadgeComponent = class BadgeComponent$1 {
@@ -21141,6 +21424,7 @@ function badgeGroupTemplate(c) {
 	const isTrailing = c.badgePosition === "trailing";
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 		"ml-badge-group": true,
 		"ml-badge-group--pill": c.theme === "pill",
@@ -21151,12 +21435,12 @@ function badgeGroupTemplate(c) {
 		[`ml-badge-group--${c.variant}`]: true
 	})}
 		>
-			${when(!isTrailing && !!c.label, () => html`<span class="ml-badge-group__label ml-badge-group__label--${c.variant}">${c.label}</span>`)}
-			<span class="ml-badge-group__text">
+			${when(!isTrailing && !!c.label, () => html`<span part="label" class="ml-badge-group__label ml-badge-group__label--${c.variant}">${c.label}</span>`)}
+			<span part="text" class="ml-badge-group__text">
 				<slot></slot>
 			</span>
-			${when(isTrailing && !!c.label, () => html`<span class="ml-badge-group__label ml-badge-group__label--${c.variant}">${c.label}</span>`)}
-			${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm" class="ml-badge-group__icon"></ml-icon>`)}
+			${when(isTrailing && !!c.label, () => html`<span part="label" class="ml-badge-group__label ml-badge-group__label--${c.variant}">${c.label}</span>`)}
+			${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm" part="icon" class="ml-badge-group__icon"></ml-icon>`)}
 		</span>
 	`;
 }
@@ -21339,6 +21623,7 @@ function tagTemplate(c) {
 	const dotColor = c.resolvedDotColor;
 	return html`
 		<span
+			part="base"
 			class=${classMap({
 		"ml-tag": true,
 		[`ml-tag--${c.size}`]: true,
@@ -21347,6 +21632,7 @@ function tagTemplate(c) {
 		>
 			${c.checkable ? html`
 				<button
+					part="checkbox"
 					class=${classMap({
 		"ml-tag__checkbox": true,
 		"ml-tag__checkbox--checked": c.checked
@@ -21365,16 +21651,17 @@ function tagTemplate(c) {
 					` : ""}
 				</button>
 			` : ""}
-			${c.icon ? html`<ml-icon class="ml-tag__icon" icon=${c.icon} size="sm"></ml-icon>` : ""}
-			${avatarSrc ? html`<img class="ml-tag__avatar" src=${avatarSrc} alt="" />` : ""}
-			${c.dot ? html`<span class=${classMap({
+			${c.icon ? html`<ml-icon part="icon" class="ml-tag__icon" icon=${c.icon} size="sm"></ml-icon>` : ""}
+			${avatarSrc ? html`<img part="avatar" class="ml-tag__avatar" src=${avatarSrc} alt="" />` : ""}
+			${c.dot ? html`<span part="dot" class=${classMap({
 		"ml-tag__dot": true,
 		[`ml-tag__dot--${dotColor}`]: true
 	})}></span>` : ""}
-			<span class="ml-tag__content" id="content"><slot></slot></span>
-			${c.count ? html`<span class="ml-tag__count">${c.count}</span>` : ""}
+			<span part="content" class="ml-tag__content" id="content"><slot></slot></span>
+			${c.count ? html`<span part="count" class="ml-tag__count">${c.count}</span>` : ""}
 			${c.closable ? html`
 				<button
+					part="close"
 					class="ml-tag__close"
 					type="button"
 					aria-label="Remove"
@@ -21693,6 +21980,7 @@ defineLegacyAliases(TagComponent.prototype, "ml-tag", {
 function listTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-list": true,
 		[`ml-list--${c.variant}`]: true,
@@ -21762,19 +22050,19 @@ function watchSlots(shadow, onChange) {
 }
 function listItemTemplate(c) {
 	return html`
-		<div class="ml-li">
-			<div class=${classMap({
+		<div part="base" class="ml-li">
+			<div part="leading" class=${classMap({
 		"ml-li__leading": true,
 		"ml-li__leading--hidden": !c.hasLeadingSlot
 	})}>
 				<slot name="leading"></slot>
 			</div>
-			<div class="ml-li__content">
-				${when(!!c.primary, () => html`<span class="ml-li__primary">${c.primary}</span>`)}
-				${when(!!c.secondary, () => html`<span class="ml-li__secondary">${c.secondary}</span>`)}
+			<div part="content" class="ml-li__content">
+				${when(!!c.primary, () => html`<span part="primary" class="ml-li__primary">${c.primary}</span>`)}
+				${when(!!c.secondary, () => html`<span part="secondary" class="ml-li__secondary">${c.secondary}</span>`)}
 				<slot></slot>
 			</div>
-			<div class=${classMap({
+			<div part="trailing" class=${classMap({
 		"ml-li__trailing": true,
 		"ml-li__trailing--hidden": !c.hasTrailingSlot
 	})}>
@@ -21946,6 +22234,7 @@ ListItemComponent = __decorate([MelodicComponent({
 function activityFeedTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-activity-feed": true,
 		[`ml-activity-feed--${c.variant}`]: true
@@ -22002,9 +22291,9 @@ ActivityFeedComponent = __decorate([MelodicComponent({
 })], ActivityFeedComponent);
 function activityFeedItemTemplate(c) {
 	return html`
-		<article class="ml-afi">
-			<div class="ml-afi__left">
-				<div class="ml-afi__avatar">
+		<article part="base" class="ml-afi">
+			<div part="left" class="ml-afi__left">
+				<div part="avatar" class="ml-afi__avatar">
 					<slot name="avatar">
 						<ml-avatar
 							size=${c.avatarSize}
@@ -22013,16 +22302,17 @@ function activityFeedItemTemplate(c) {
 						></ml-avatar>
 					</slot>
 				</div>
-				<div class="ml-afi__connector"></div>
+				<div part="connector" class="ml-afi__connector"></div>
 			</div>
-			<div class="ml-afi__body">
-				<div class="ml-afi__header">
-					<div class="ml-afi__meta">
-						${when(!!c.name, () => html`<span class="ml-afi__name">${c.name}</span>`)}
-						${when(!!c.timestamp, () => html`<span class="ml-afi__timestamp">${c.timestamp}</span>`)}
+			<div part="body" class="ml-afi__body">
+				<div part="header" class="ml-afi__header">
+					<div part="meta" class="ml-afi__meta">
+						${when(!!c.name, () => html`<span part="name" class="ml-afi__name">${c.name}</span>`)}
+						${when(!!c.timestamp, () => html`<span part="timestamp" class="ml-afi__timestamp">${c.timestamp}</span>`)}
 					</div>
 					${when(c.indicator, () => html`
 							<span
+								part="indicator"
 								class=${classMap({
 		"ml-afi__indicator": true,
 		[`ml-afi__indicator--${c.indicatorColor}`]: c.isPresetColor
@@ -22031,11 +22321,11 @@ function activityFeedItemTemplate(c) {
 							></span>
 						`)}
 				</div>
-				${when(!!c.subtitle, () => html`<div class="ml-afi__subtitle">${c.subtitle}</div>`)}
-				<div class="ml-afi__description">
+				${when(!!c.subtitle, () => html`<div part="subtitle" class="ml-afi__subtitle">${c.subtitle}</div>`)}
+				<div part="description" class="ml-afi__description">
 					<slot></slot>
 				</div>
-				<div class=${classMap({
+				<div part="content" class=${classMap({
 		"ml-afi__content": true,
 		"ml-afi__content--hidden": !c.hasContentSlot
 	})}>
@@ -22635,7 +22925,7 @@ var TableCore = class {
 };
 function tableTemplate(c) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-table": true,
 		[`ml-table--${c.size}`]: true,
 		"ml-table--striped": c.striped,
@@ -22646,23 +22936,24 @@ function tableTemplate(c) {
 		"ml-table--loading": c.loading
 	})}>
 			${when(!!c.tableTitle || !!c.description, () => html`
-				<div class="ml-table__header">
-					<div class="ml-table__header-text">
-						${when(!!c.tableTitle, () => html`<h3 class="ml-table__title">${c.tableTitle}</h3>`)}
-						${when(!!c.description, () => html`<p class="ml-table__description">${c.description}</p>`)}
+				<div part="header" class="ml-table__header">
+					<div part="header-text" class="ml-table__header-text">
+						${when(!!c.tableTitle, () => html`<h3 part="title" class="ml-table__title">${c.tableTitle}</h3>`)}
+						${when(!!c.description, () => html`<p part="description" class="ml-table__description">${c.description}</p>`)}
 					</div>
 					<slot name="header-actions"></slot>
 				</div>
 			`)}
 
-			<div class="ml-table__wrapper">
+			<div part="wrapper" class="ml-table__wrapper">
 				<table aria-rowcount=${c.virtual ? c.sortedRows.length + 1 : void 0} aria-busy=${c.loading ? "true" : void 0}>
 					<thead>
 						<tr aria-rowindex=${c.virtual ? 1 : void 0}>
 							${when(c.selectable, () => html`
-								<th class="ml-table__check-cell">
+								<th part="check-cell" class="ml-table__check-cell">
 									<input
 										type="checkbox"
+										part="checkbox"
 										class="ml-table__checkbox"
 										.checked=${c.allSelected}
 										.indeterminate=${c.someSelected}
@@ -22687,10 +22978,10 @@ function tableTemplate(c) {
 									@keydown=${(e) => c.handleHeaderKeyDown(col, e)}
 									aria-sort=${col.sortable ? c.sortKey === col.key ? c.sortDirection === "asc" ? "ascending" : "descending" : "none" : void 0}
 								>
-									<span class="ml-table__th-content">
+									<span part="th-content" class="ml-table__th-content">
 										${col.label}
 										${when(!!col.sortable, () => html`
-											<span class="ml-table__sort-icon">
+											<span part="sort-icon" class="ml-table__sort-icon">
 												${c.sortKey === col.key ? c.sortDirection === "asc" ? html`<ml-icon icon="caret-up" size="xs"></ml-icon>` : html`<ml-icon icon="caret-down" size="xs"></ml-icon>` : html`<ml-icon icon="caret-up-down" size="xs"></ml-icon>`}
 											</span>
 										`)}
@@ -22701,7 +22992,7 @@ function tableTemplate(c) {
 					</thead>
 					<tbody>
 						${when(c.virtual && c.topSpacerHeight > 0, () => html`
-							<tr class="ml-table__spacer" aria-hidden="true">
+							<tr part="spacer" class="ml-table__spacer" aria-hidden="true">
 								<td colspan="${c.colCount}" style="height: ${c.topSpacerHeight}px"></td>
 							</tr>
 						`)}
@@ -22720,9 +23011,10 @@ function tableTemplate(c) {
 									@keydown=${(e) => c.handleRowKeyDown(row, absoluteIndex, e)}
 								>
 									${when(c.selectable, () => html`
-										<td class="ml-table__check-cell">
+										<td part="check-cell" class="ml-table__check-cell">
 											<input
 												type="checkbox"
+												part="checkbox"
 												class="ml-table__checkbox"
 												.checked=${c.isRowSelected(absoluteIndex)}
 												@change=${(e) => c.handleSelectRow(absoluteIndex, e)}
@@ -22746,26 +23038,26 @@ function tableTemplate(c) {
 							`;
 	})}
 						${when(c.virtual && c.bottomSpacerHeight > 0, () => html`
-							<tr class="ml-table__spacer" aria-hidden="true">
+							<tr part="spacer" class="ml-table__spacer" aria-hidden="true">
 								<td colspan="${c.colCount}" style="height: ${c.bottomSpacerHeight}px"></td>
 							</tr>
 						`)}
 					</tbody>
 				</table>
-				<div class="ml-table__state" role="status">
-					<div class=${classMap({
+				<div part="state" class="ml-table__state" role="status">
+					<div part="loading" class=${classMap({
 		"ml-table__loading": true,
 		"ml-table__state--hidden": !c.loading,
 		"ml-table__state--sr-only": c.loading && c.sortedRows.length > 0
 	})}><slot name="loading">${c.loadingText}</slot></div>
-					<div class=${classMap({
+					<div part="empty" class=${classMap({
 		"ml-table__empty": true,
 		"ml-table__state--hidden": !c.showEmpty
 	})}><slot name="empty">${c.emptyText}</slot></div>
 				</div>
 			</div>
 
-			<div class=${classMap({
+			<div part="footer" class=${classMap({
 		"ml-table__footer": true,
 		"ml-table__footer--visible": c.hasFooter
 	})}>
@@ -23290,7 +23582,7 @@ function dataGridTemplate(c) {
 	const lastPage = c.totalPages;
 	const pinStyle = (col) => layout.pinStyles.get(col.key) ?? "";
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-data-grid": true,
 		[`ml-data-grid--${c.size}`]: true,
 		"ml-data-grid--striped": c.striped,
@@ -23301,24 +23593,25 @@ function dataGridTemplate(c) {
 	})}>
 
 			${when(!!c.gridTitle || !!c.description, () => html`
-				<div class="ml-data-grid__toolbar">
-					<div class="ml-data-grid__toolbar-text">
-						${when(!!c.gridTitle, () => html`<h3 class="ml-data-grid__title">${c.gridTitle}</h3>`)}
-						${when(!!c.description, () => html`<p class="ml-data-grid__description">${c.description}</p>`)}
+				<div part="toolbar" class="ml-data-grid__toolbar">
+					<div part="toolbar-text" class="ml-data-grid__toolbar-text">
+						${when(!!c.gridTitle, () => html`<h3 part="title" class="ml-data-grid__title">${c.gridTitle}</h3>`)}
+						${when(!!c.description, () => html`<p part="description" class="ml-data-grid__description">${c.description}</p>`)}
 					</div>
 					<slot name="toolbar-actions"></slot>
 				</div>
 			`)}
 
-			<div class="ml-data-grid__viewport">
-				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? "true" : void 0}>
+			<div part="viewport" class="ml-data-grid__viewport">
+				<div part="inner" class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? "true" : void 0}>
 
 					<!-- Header row -->
-					<div class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
+					<div part="header-row" class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
 						${when(c.selectable, () => html`
-							<div class="ml-data-grid__th ml-data-grid__check-cell" role="columnheader">
+							<div part="th" class="ml-data-grid__th ml-data-grid__check-cell" role="columnheader">
 								<input
 									type="checkbox"
+									part="checkbox"
 									class="ml-data-grid__checkbox"
 									.checked=${c.allSelected}
 									.indeterminate=${c.someSelected}
@@ -23329,6 +23622,7 @@ function dataGridTemplate(c) {
 						`)}
 						${repeat(layout.columns, (col) => col.key, (col) => html`
 							<div
+								part="th"
 								class=${classMap({
 		"ml-data-grid__th": true,
 		[`ml-data-grid__th--${col.align ?? "left"}`]: true,
@@ -23355,16 +23649,17 @@ function dataGridTemplate(c) {
 								role="columnheader"
 								aria-sort=${c.sortKey === col.key ? c.sortDirection === "asc" ? "ascending" : "descending" : "none"}
 							>
-								<span class="ml-data-grid__th-content">
+								<span part="th-content" class="ml-data-grid__th-content">
 									${col.label}
 									${when(!!col.sortable, () => html`
-										<span class="ml-data-grid__sort-icon">
+										<span part="sort-icon" class="ml-data-grid__sort-icon">
 											${c.sortKey === col.key ? c.sortDirection === "asc" ? html`<ml-icon icon="caret-up" size="xs"></ml-icon>` : html`<ml-icon icon="caret-down" size="xs"></ml-icon>` : html`<ml-icon icon="caret-up-down" size="xs"></ml-icon>`}
 										</span>
 									`)}
 								</span>
 								${when(col.resizable !== false, () => html`
 									<div
+										part="resize-handle"
 										class="ml-data-grid__resize-handle"
 										@pointerdown=${(e) => c.handleResizeStart(col.key, e)}
 										@pointermove=${(e) => c.handleResizeMove(col.key, e)}
@@ -23380,12 +23675,13 @@ function dataGridTemplate(c) {
 
 					<!-- Filter row -->
 					${when(c.showFilterRow, () => html`
-						<div class="ml-data-grid__filter-row" style="grid-template-columns: ${gtc}" role="row">
+						<div part="filter-row" class="ml-data-grid__filter-row" style="grid-template-columns: ${gtc}" role="row">
 							${when(c.selectable, () => html`
-								<div class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
+								<div part="filter-cell" class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
 							`)}
 							${repeat(layout.columns, (col) => col.key, (col) => html`
 								<div
+									part="filter-cell"
 									class=${classMap({
 		"ml-data-grid__filter-cell": true,
 		"ml-data-grid__filter-cell--pinned-left": col.pinned === "left",
@@ -23397,6 +23693,7 @@ function dataGridTemplate(c) {
 									${when(!!col.filterable, () => html`
 										<input
 											type="text"
+											part="filter-input"
 											class="ml-data-grid__filter-input"
 											placeholder="Filter..."
 											aria-label=${`Filter ${col.label}`}
@@ -23411,12 +23708,13 @@ function dataGridTemplate(c) {
 
 					<!-- Virtual top spacer -->
 					${when(c.virtual && c.topSpacerHeight > 0, () => html`
-						<div class="ml-data-grid__top-spacer" style="height: ${c.topSpacerHeight}px" aria-hidden="true"></div>
+						<div part="top-spacer" class="ml-data-grid__top-spacer" style="height: ${c.topSpacerHeight}px" aria-hidden="true"></div>
 					`)}
 
 					<!-- Data rows -->
 					${repeat(c.visibleRows, (row, i) => c.getRowKey(row, c.startIndex + i), (row, i) => html`
 							<div
+								part="row"
 								class=${classMap({
 		"ml-data-grid__row": true,
 		"ml-data-grid__row--selected": c.isRowSelected(c.startIndex + i),
@@ -23430,9 +23728,10 @@ function dataGridTemplate(c) {
 								@keydown=${(e) => c.handleRowKeyDown(row, c.startIndex + i, e)}
 							>
 								${when(c.selectable, () => html`
-									<div class="ml-data-grid__td ml-data-grid__check-cell" role="cell">
+									<div part="td" class="ml-data-grid__td ml-data-grid__check-cell" role="cell">
 										<input
 											type="checkbox"
+											part="checkbox"
 											class="ml-data-grid__checkbox"
 											.checked=${c.isRowSelected(c.startIndex + i)}
 											@change=${(e) => c.handleSelectRow(c.startIndex + i, e)}
@@ -23443,6 +23742,7 @@ function dataGridTemplate(c) {
 								`)}
 								${repeat(layout.columns, (col) => col.key, (col) => html`
 									<div
+										part="td"
 										class=${classMap({
 		"ml-data-grid__td": true,
 		[`ml-data-grid__td--${col.align ?? "left"}`]: true,
@@ -23462,18 +23762,18 @@ function dataGridTemplate(c) {
 
 					<!-- Virtual bottom spacer -->
 					${when(c.virtual && c.bottomSpacerHeight > 0, () => html`
-						<div class="ml-data-grid__bottom-spacer" style="height: ${c.bottomSpacerHeight}px" aria-hidden="true"></div>
+						<div part="bottom-spacer" class="ml-data-grid__bottom-spacer" style="height: ${c.bottomSpacerHeight}px" aria-hidden="true"></div>
 					`)}
 
 				</div>
 
-				<div class="ml-data-grid__state" role="status">
-					<div class=${classMap({
+				<div part="state" class="ml-data-grid__state" role="status">
+					<div part="loading" class=${classMap({
 		"ml-data-grid__loading": true,
 		"ml-data-grid__state--hidden": !c.loading,
 		"ml-data-grid__state--sr-only": c.loading && c.processedRows.length > 0
 	})}><slot name="loading">${c.loadingText}</slot></div>
-					<div class=${classMap({
+					<div part="empty" class=${classMap({
 		"ml-data-grid__empty": true,
 		"ml-data-grid__state--hidden": !c.showEmpty
 	})}><slot name="empty">${c.emptyText}</slot></div>
@@ -23481,33 +23781,37 @@ function dataGridTemplate(c) {
 			</div>
 
 			<!-- Footer / Pagination -->
-			<div class="ml-data-grid__footer">
-				<span class="ml-data-grid__footer-count">
+			<div part="footer" class="ml-data-grid__footer">
+				<span part="footer-count" class="ml-data-grid__footer-count">
 					${when(c.selectable && c.selectedCount > 0, () => html`${c.selectedCount} of ${c.totalRows} rows selected`, () => html`${c.totalRows} rows`)}
 				</span>
-				<div class="ml-data-grid__footer-pagination">
+				<div part="footer-pagination" class="ml-data-grid__footer-pagination">
 					${when(lastPage > 1, () => html`
-						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
-						<div class="ml-data-grid__page-controls">
+						<span part="page-info" class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
+						<div part="page-controls" class="ml-data-grid__page-controls">
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
 								@click=${() => c.goToPage(1)}
 								aria-label="First page"
 							><ml-icon icon="caret-double-left" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
 								@click=${() => c.goToPage(Math.min(c.currentPage - 1, lastPage))}
 								aria-label="Previous page"
 							><ml-icon icon="caret-left" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(c.currentPage + 1)}
 								aria-label="Next page"
 							><ml-icon icon="caret-right" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(lastPage)}
@@ -24958,38 +25262,39 @@ var VIEW_LABELS = {
 };
 function renderDefaultHeaderLeft(c) {
 	return html`
-		<div class="ml-cv__today-badge">
-			<span class="ml-cv__today-badge-month">${c.todayMonthAbbrev}</span>
-			<span class="ml-cv__today-badge-day">${c.todayDayNumber}</span>
+		<div part="today-badge" class="ml-cv__today-badge">
+			<span part="today-badge-month" class="ml-cv__today-badge-month">${c.todayMonthAbbrev}</span>
+			<span part="today-badge-day" class="ml-cv__today-badge-day">${c.todayDayNumber}</span>
 		</div>
-		<div class="ml-cv__title-group">
-			<div class="ml-cv__title-row">
-				<h2 class="ml-cv__title">${c.headerTitle}</h2>
-				${when(c.view !== "day", () => html` <span class="ml-cv__week-badge">Week ${c.weekNumber}</span> `)}
+		<div part="title-group" class="ml-cv__title-group">
+			<div part="title-row" class="ml-cv__title-row">
+				<h2 part="title" class="ml-cv__title">${c.headerTitle}</h2>
+				${when(c.view !== "day", () => html` <span part="week-badge" class="ml-cv__week-badge">Week ${c.weekNumber}</span> `)}
 			</div>
-			<span class="ml-cv__subtitle">${c.headerSubtitle}</span>
+			<span part="subtitle" class="ml-cv__subtitle">${c.headerSubtitle}</span>
 		</div>
 	`;
 }
 function renderDefaultHeaderActions(c) {
 	return html`
 		${when(!c.hideNav, () => html`
-				<div class="ml-cv__nav-group">
-					<button type="button" class="ml-cv__nav-btn" aria-label="Previous" @click=${c.navigatePrev}>
+				<div part="nav-group" class="ml-cv__nav-group">
+					<button type="button" part="nav-btn" class="ml-cv__nav-btn" aria-label="Previous" @click=${c.navigatePrev}>
 						<ml-icon icon="caret-left" size="sm"></ml-icon>
 					</button>
-					<button type="button" class="ml-cv__nav-btn" aria-label="Next" @click=${c.navigateNext}>
+					<button type="button" part="nav-btn" class="ml-cv__nav-btn" aria-label="Next" @click=${c.navigateNext}>
 						<ml-icon icon="caret-right" size="sm"></ml-icon>
 					</button>
 				</div>
 			`)}
 
-		${when(!c.hideTodayButton, () => html`<button type="button" class="ml-cv__today-btn" @click=${c.goToToday}>Today</button>`)}
+		${when(!c.hideTodayButton, () => html`<button type="button" part="today-btn" class="ml-cv__today-btn" @click=${c.goToToday}>Today</button>`)}
 
 		${when(!c.hideViewSelector, () => html`
-				<div class="ml-cv__view-dropdown">
+				<div part="view-dropdown" class="ml-cv__view-dropdown">
 					<button
 						type="button"
+						part="view-trigger"
 						class=${classMap({
 		"ml-cv__view-trigger": true,
 		"ml-cv__view-trigger--open": c.isViewDropdownOpen
@@ -25000,9 +25305,10 @@ function renderDefaultHeaderActions(c) {
 						<ml-icon icon="caret-down" size="xs"></ml-icon>
 					</button>
 					${when(c.isViewDropdownOpen, () => html`
-							<div class="ml-cv__view-menu">
+							<div part="view-menu" class="ml-cv__view-menu">
 								<button
 									type="button"
+									part="view-option"
 									class=${classMap({
 		"ml-cv__view-option": true,
 		"ml-cv__view-option--active": c.view === "month"
@@ -25013,6 +25319,7 @@ function renderDefaultHeaderActions(c) {
 								</button>
 								<button
 									type="button"
+									part="view-option"
 									class=${classMap({
 		"ml-cv__view-option": true,
 		"ml-cv__view-option--active": c.view === "week"
@@ -25023,6 +25330,7 @@ function renderDefaultHeaderActions(c) {
 								</button>
 								<button
 									type="button"
+									part="view-option"
 									class=${classMap({
 		"ml-cv__view-option": true,
 		"ml-cv__view-option--active": c.view === "day"
@@ -25037,7 +25345,7 @@ function renderDefaultHeaderActions(c) {
 			`)}
 
 		${when(!c.hideAddButton, () => html`
-				<button type="button" class="ml-cv__add-btn" @click=${c.handleAddEvent}>
+				<button type="button" part="add-btn" class="ml-cv__add-btn" @click=${c.handleAddEvent}>
 					<ml-icon icon="plus" size="xs"></ml-icon>
 					${c.addButtonText}
 				</button>
@@ -25046,12 +25354,12 @@ function renderDefaultHeaderActions(c) {
 }
 function renderHeader(c) {
 	return html`
-		<div class="ml-cv__header">
-			<div class="ml-cv__header-left">
+		<div part="header" class="ml-cv__header">
+			<div part="header-left" class="ml-cv__header-left">
 				${when(c.hasHeaderLeftSlot, () => html`<slot name="header-left"></slot>`, () => renderDefaultHeaderLeft(c))}
 			</div>
 
-			<div class="ml-cv__header-right">
+			<div part="header-right" class="ml-cv__header-right">
 				${when(c.hasHeaderActionsSlot, () => html`<slot name="header-actions"></slot>`, () => renderDefaultHeaderActions(c))}
 			</div>
 		</div>
@@ -25061,6 +25369,7 @@ function renderEventPill(c, event, iso) {
 	const color = event.color || "blue";
 	return html`
 		<div
+			part="event-pill"
 			class=${classMap({
 		"ml-cv__event-pill": true,
 		[`ml-cv__event-pill--${color}`]: true
@@ -25075,9 +25384,9 @@ function renderEventPill(c, event, iso) {
 			@keydown=${(e) => c.handleEventKeyDown(event, e)}
 		>
 			${when(!event.allDay && getEventDays(event).first === iso, () => html`
-				<span class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
+				<span part="event-pill-time" class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
 			`)}
-			<span class="ml-cv__event-pill-title">${event.title}</span>
+			<span part="event-pill-title" class="ml-cv__event-pill-title">${event.title}</span>
 		</div>
 	`;
 }
@@ -25089,12 +25398,12 @@ function renderMonthView(c) {
 	const todayDayIndex = (/* @__PURE__ */ new Date()).getDay();
 	const weekStartsOn = c.weekStartsOn;
 	return html`
-		<div class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
-			<div class="ml-cv__weekday-header" role="row">
+		<div part="month" class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
+			<div part="weekday-header" class="ml-cv__weekday-header" role="row">
 				${repeat(headers, (h) => h.short, (h, i) => {
 		const dayIndex = (weekStartsOn + i) % 7;
 		return html`
-						<div class=${classMap({
+						<div part="weekday" class=${classMap({
 			"ml-cv__weekday": true,
 			"ml-cv__weekday--today": dayIndex === todayDayIndex
 		})} role="columnheader" aria-label=${h.full}>${h.short}</div>
@@ -25102,13 +25411,14 @@ function renderMonthView(c) {
 	})}
 			</div>
 
-			<div class="ml-cv__month-grid" role="rowgroup">
-				${repeat(weeks, (week) => week[0].iso, (week) => html`<div class="ml-cv__week-row" role="row">
+			<div part="month-grid" class="ml-cv__month-grid" role="rowgroup">
+				${repeat(weeks, (week) => week[0].iso, (week) => html`<div part="week-row" class="ml-cv__week-row" role="row">
 				${repeat(week, (day) => day.iso, (day) => {
 		const visible = day.events.slice(0, c.maxVisibleEvents);
 		const overflow = day.events.length - c.maxVisibleEvents;
 		return html`
 						<div
+							part="day-cell"
 							class=${classMap({
 			"ml-cv__day-cell": true,
 			"ml-cv__day-cell--other-month": !day.isCurrentMonth
@@ -25120,16 +25430,17 @@ function renderMonthView(c) {
 							@click=${() => c.handleDateClick(day.iso)}
 							@keydown=${(e) => c.handleDayKeyDown(day.iso, e)}
 						>
-							<div class=${classMap({
+							<div part="day-number" class=${classMap({
 			"ml-cv__day-number": true,
 			"ml-cv__day-number--today": day.isToday
 		})}>${day.date}</div>
 
-							<div class="ml-cv__day-events">
+							<div part="day-events" class="ml-cv__day-events">
 								${repeat(visible, (e) => e.id, (e) => renderEventPill(c, e, day.iso))}
 								${when(overflow > 0, () => html`
 									<button
 										type="button"
+										part="more-link"
 										class="ml-cv__more-link"
 										@click=${(e) => {
 			e.stopPropagation();
@@ -25141,6 +25452,7 @@ function renderMonthView(c) {
 
 							<button
 								type="button"
+								part="day-add"
 								class="ml-cv__day-add"
 								aria-label="Add event"
 								@click=${(e) => {
@@ -25160,6 +25472,7 @@ function renderTimeEvent$1(c, pe, colIndex) {
 	const color = pe.event.color || "blue";
 	return html`
 		<div
+			part="time-event"
 			class=${classMap({
 		"ml-cv__time-event": true,
 		[`ml-cv__time-event--${color}`]: true
@@ -25173,8 +25486,8 @@ function renderTimeEvent$1(c, pe, colIndex) {
 	}}
 			@keydown=${(e) => c.handleEventKeyDown(pe.event, e)}
 		>
-			<div class="ml-cv__time-event-title">${pe.event.title}</div>
-			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
+			<div part="time-event-title" class="ml-cv__time-event-title">${pe.event.title}</div>
+			<div part="time-event-time" class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
 		</div>
 	`;
 }
@@ -25182,39 +25495,40 @@ function renderWeekView(c) {
 	const columns = c.weekColumns;
 	const timeSlots = c.timeSlots;
 	return html`
-		<div class="ml-cv__time-layout">
-			<div class="ml-cv__time-header ml-cv__time-header--week">
-				<div class="ml-cv__time-header-gutter"></div>
+		<div part="time-layout" class="ml-cv__time-layout">
+			<div part="time-header" class="ml-cv__time-header ml-cv__time-header--week">
+				<div part="time-header-gutter" class="ml-cv__time-header-gutter"></div>
 				${repeat(columns, (col) => col.date, (col) => html`
-					<div class=${classMap({
+					<div part="time-header-day" class=${classMap({
 		"ml-cv__time-header-day": true,
 		"ml-cv__time-header-day--today": col.isToday
 	})}>
-						<span class="ml-cv__time-header-label">${col.dayLabel}</span>
-						<span class="ml-cv__time-header-number">${col.dayNumber}</span>
+						<span part="time-header-label" class="ml-cv__time-header-label">${col.dayLabel}</span>
+						<span part="time-header-number" class="ml-cv__time-header-number">${col.dayNumber}</span>
 					</div>
 				`)}
 			</div>
 
 			${when(columns.some((col) => (col.allDayEvents ?? []).length > 0), () => html`
-				<div class="ml-cv__all-day">
-					<div class="ml-cv__all-day-label">All day</div>
+				<div part="all-day" class="ml-cv__all-day">
+					<div part="all-day-label" class="ml-cv__all-day-label">All day</div>
 					${repeat(columns, (col) => col.date, (col) => html`
-						<div class="ml-cv__all-day-cell">
+						<div part="all-day-cell" class="ml-cv__all-day-cell">
 							${repeat(col.allDayEvents ?? [], (event) => event.id, (event) => renderEventPill(c, event, col.date))}
 						</div>
 					`)}
 				</div>
 			`)}
 
-			<div class="ml-cv__time-scroll">
-				<div class="ml-cv__time-body ml-cv__time-body--week" style="--cv-rows: ${48};">
+			<div part="time-scroll" class="ml-cv__time-scroll">
+				<div part="time-body" class="ml-cv__time-body ml-cv__time-body--week" style="--cv-rows: ${48};">
 					<!-- Time gutter column -->
-					<div class="ml-cv__time-gutter" style="grid-row: 1 / ${49}; grid-column: 1;"></div>
+					<div part="time-gutter" class="ml-cv__time-gutter" style="grid-row: 1 / ${49}; grid-column: 1;"></div>
 
 					<!-- Day columns (background grid lines) -->
 					${repeat(columns, (col) => col.date, (_col, colIdx) => html`
 						<div
+							part="time-column"
 							class=${classMap({
 		"ml-cv__time-column": true,
 		"ml-cv__time-column--last": colIdx === 6
@@ -25225,12 +25539,12 @@ function renderWeekView(c) {
 
 					<!-- Row grid lines -->
 					${repeat(timeSlots, (_slot, i) => `row-${i}`, (_, i) => html`
-						<div class="ml-cv__time-row" style="grid-row: ${i + 1}; grid-column: 1 / ${columns.length + 2};"></div>
+						<div part="time-row" class="ml-cv__time-row" style="grid-row: ${i + 1}; grid-column: 1 / ${columns.length + 2};"></div>
 					`)}
 
 					<!-- Time slot labels in gutter -->
 					${repeat(timeSlots, (_slot, i) => `label-${i}`, (slot, i) => html`
-						<div class="ml-cv__time-label" style="grid-row: ${i + 1}; grid-column: 1;">${slot.label}</div>
+						<div part="time-label" class="ml-cv__time-label" style="grid-row: ${i + 1}; grid-column: 1;">${slot.label}</div>
 					`)}
 
 					<!-- Events placed on the grid -->
@@ -25248,6 +25562,7 @@ function renderTimeEvent(c, pe) {
 	const color = pe.event.color || "blue";
 	return html`
 		<div
+			part="time-event"
 			class=${classMap({
 		"ml-cv__time-event": true,
 		[`ml-cv__time-event--${color}`]: true
@@ -25261,8 +25576,8 @@ function renderTimeEvent(c, pe) {
 	}}
 			@keydown=${(e) => c.handleEventKeyDown(pe.event, e)}
 		>
-			<div class="ml-cv__time-event-title">${pe.event.title}</div>
-			<div class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
+			<div part="time-event-title" class="ml-cv__time-event-title">${pe.event.title}</div>
+			<div part="time-event-time" class="ml-cv__time-event-time">${formatTime(pe.event.start)} – ${formatTime(pe.event.end)}</div>
 		</div>
 	`;
 }
@@ -25272,29 +25587,30 @@ function renderMiniCalendar(c) {
 	const dots = c.miniCalendarDots;
 	const selectedIso = c.currentIsoDate;
 	return html`
-		<div class="ml-cv__mini-cal">
-			<div class="ml-cv__mini-cal-header">
-				<span class="ml-cv__mini-cal-title">${c.miniCalendarTitle}</span>
-				<div class="ml-cv__mini-cal-nav">
-					<button type="button" class="ml-cv__mini-cal-btn" aria-label="Previous month" @click=${c.miniCalPrevMonth}>
+		<div part="mini-cal" class="ml-cv__mini-cal">
+			<div part="mini-cal-header" class="ml-cv__mini-cal-header">
+				<span part="mini-cal-title" class="ml-cv__mini-cal-title">${c.miniCalendarTitle}</span>
+				<div part="mini-cal-nav" class="ml-cv__mini-cal-nav">
+					<button type="button" part="mini-cal-btn" class="ml-cv__mini-cal-btn" aria-label="Previous month" @click=${c.miniCalPrevMonth}>
 						<ml-icon icon="caret-left" size="xs"></ml-icon>
 					</button>
-					<button type="button" class="ml-cv__mini-cal-btn" aria-label="Next month" @click=${c.miniCalNextMonth}>
+					<button type="button" part="mini-cal-btn" class="ml-cv__mini-cal-btn" aria-label="Next month" @click=${c.miniCalNextMonth}>
 						<ml-icon icon="caret-right" size="xs"></ml-icon>
 					</button>
 				</div>
 			</div>
 
-			<div class="ml-cv__mini-cal-weekdays">
+			<div part="mini-cal-weekdays" class="ml-cv__mini-cal-weekdays">
 				${repeat(miniHeaders, (_h, i) => i, (h) => html`
-					<div class="ml-cv__mini-cal-weekday">${h}</div>
+					<div part="mini-cal-weekday" class="ml-cv__mini-cal-weekday">${h}</div>
 				`)}
 			</div>
 
-			<div class="ml-cv__mini-cal-grid">
+			<div part="mini-cal-grid" class="ml-cv__mini-cal-grid">
 				${repeat(miniGrid, (day) => day.iso, (day) => html`
 					<button
 						type="button"
+						part="mini-cal-day"
 						class=${classMap({
 		"ml-cv__mini-cal-day": true,
 		"ml-cv__mini-cal-day--other": !day.isCurrentMonth,
@@ -25304,7 +25620,7 @@ function renderMiniCalendar(c) {
 						@click=${() => c.handleMiniCalSelect(day.iso)}
 					>
 						${day.date}
-						${when(dots.has(day.iso), () => html`<span class="ml-cv__mini-cal-dot"></span>`)}
+						${when(dots.has(day.iso), () => html`<span part="mini-cal-dot" class="ml-cv__mini-cal-dot"></span>`)}
 					</button>
 				`)}
 			</div>
@@ -25314,25 +25630,26 @@ function renderMiniCalendar(c) {
 function renderSidebarEvents(c) {
 	const events = c.dayEvents;
 	return html`
-		<div class="ml-cv__sidebar-title">Events for ${c.dayViewDateLabel}</div>
+		<div part="sidebar-title" class="ml-cv__sidebar-title">Events for ${c.dayViewDateLabel}</div>
 		${when(events.length === 0, () => html`
-			<div class="ml-cv__sidebar-empty">No events scheduled</div>
+			<div part="sidebar-empty" class="ml-cv__sidebar-empty">No events scheduled</div>
 		`)}
 		${when(events.length > 0, () => html`
-			<div class="ml-cv__sidebar-events">
+			<div part="sidebar-events" class="ml-cv__sidebar-events">
 				${repeat(events, (e) => e.id, (e) => {
 		return html`
 						<div
+							part="sidebar-event"
 							class="ml-cv__sidebar-event"
 							role="button"
 							tabindex="0"
 							@click=${() => c.handleEventClick(e)}
 							@keydown=${(event) => c.handleEventKeyDown(e, event)}
 						>
-							<div class=${`ml-cv__sidebar-event-bar ml-cv__sidebar-event-bar--${e.color || "blue"}`}></div>
-							<div class="ml-cv__sidebar-event-content">
-								<div class="ml-cv__sidebar-event-title">${e.title}</div>
-								<div class="ml-cv__sidebar-event-time">
+							<div part="sidebar-event-bar" class=${`ml-cv__sidebar-event-bar ml-cv__sidebar-event-bar--${e.color || "blue"}`}></div>
+							<div part="sidebar-event-content" class="ml-cv__sidebar-event-content">
+								<div part="sidebar-event-title" class="ml-cv__sidebar-event-title">${e.title}</div>
+								<div part="sidebar-event-time" class="ml-cv__sidebar-event-time">
 									${e.allDay ? "All day" : `${formatTime(e.start)} – ${formatTime(e.end)}`}
 								</div>
 							</div>
@@ -25347,36 +25664,36 @@ function renderDayView(c) {
 	const column = c.dayColumn;
 	const timeSlots = c.timeSlots;
 	return html`
-		<div class="ml-cv__day-layout">
-			<div class="ml-cv__day-main">
-				<div class="ml-cv__time-layout">
-					<div class="ml-cv__time-header ml-cv__time-header--day">
-						<div class="ml-cv__time-header-gutter"></div>
-						<div class=${classMap({
+		<div part="day-layout" class="ml-cv__day-layout">
+			<div part="day-main" class="ml-cv__day-main">
+				<div part="time-layout" class="ml-cv__time-layout">
+					<div part="time-header" class="ml-cv__time-header ml-cv__time-header--day">
+						<div part="time-header-gutter" class="ml-cv__time-header-gutter"></div>
+						<div part="time-header-day" class=${classMap({
 		"ml-cv__time-header-day": true,
 		"ml-cv__time-header-day--today": column.isToday
 	})}>
-							<span class="ml-cv__time-header-label">${column.dayLabel}</span>
-							<span class="ml-cv__time-header-number">${column.dayNumber}</span>
+							<span part="time-header-label" class="ml-cv__time-header-label">${column.dayLabel}</span>
+							<span part="time-header-number" class="ml-cv__time-header-number">${column.dayNumber}</span>
 						</div>
 					</div>
 
-					<div class="ml-cv__time-scroll">
-						<div class="ml-cv__time-body ml-cv__time-body--day" style="--cv-rows: ${48};">
+					<div part="time-scroll" class="ml-cv__time-scroll">
+						<div part="time-body" class="ml-cv__time-body ml-cv__time-body--day" style="--cv-rows: ${48};">
 							<!-- Time gutter column -->
-							<div class="ml-cv__time-gutter" style="grid-row: 1 / ${49}; grid-column: 1;"></div>
+							<div part="time-gutter" class="ml-cv__time-gutter" style="grid-row: 1 / ${49}; grid-column: 1;"></div>
 
 							<!-- Day column background -->
-							<div class="ml-cv__time-column" style="grid-row: 1 / ${49}; grid-column: 2;"></div>
+							<div part="time-column" class="ml-cv__time-column" style="grid-row: 1 / ${49}; grid-column: 2;"></div>
 
 							<!-- Row grid lines -->
 							${repeat(timeSlots, (_slot, i) => `row-${i}`, (_, i) => html`
-								<div class="ml-cv__time-row" style="grid-row: ${i + 1}; grid-column: 1 / 3;"></div>
+								<div part="time-row" class="ml-cv__time-row" style="grid-row: ${i + 1}; grid-column: 1 / 3;"></div>
 							`)}
 
 							<!-- Time slot labels -->
 							${repeat(timeSlots, (_slot, i) => `label-${i}`, (slot, i) => html`
-								<div class="ml-cv__time-label" style="grid-row: ${i + 1}; grid-column: 1;">${slot.label}</div>
+								<div part="time-label" class="ml-cv__time-label" style="grid-row: ${i + 1}; grid-column: 1;">${slot.label}</div>
 							`)}
 
 							<!-- Events -->
@@ -25386,7 +25703,7 @@ function renderDayView(c) {
 				</div>
 			</div>
 
-			<div class="ml-cv__day-sidebar">
+			<div part="day-sidebar" class="ml-cv__day-sidebar">
 				${renderMiniCalendar(c)}
 				${renderSidebarEvents(c)}
 			</div>
@@ -25395,7 +25712,7 @@ function renderDayView(c) {
 }
 function calendarViewTemplate(c) {
 	return html`
-		<div class="ml-cv">
+		<div part="base" class="ml-cv">
 			${renderHeader(c)}
 			${when(c.view === "month", () => renderMonthView(c))}
 			${when(c.view === "week", () => renderWeekView(c))}
@@ -26562,6 +26879,462 @@ CalendarViewComponent = __decorate([MelodicComponent({
 		"locale"
 	]
 })], CalendarViewComponent);
+function statCardTemplate(c) {
+	const iconStyle = c.iconColor ? `--ml-stat-card-icon-color: ${c.iconColor}` : "";
+	return html`
+		<div part="base" class="ml-stat-card">
+			<div part="header" class="ml-stat-card__header">
+				<span part="label" class="ml-stat-card__label">${c.label}</span>
+				${when(!!c.icon, () => html`
+					<div part="icon" class="ml-stat-card__icon" style=${iconStyle}>
+						<ml-icon icon=${c.icon} size="sm"></ml-icon>
+					</div>
+				`)}
+			</div>
+			<div part="value" class=${classMap({
+		"ml-stat-card__value": true,
+		"ml-stat-card__value--serif": c.valueFont === "serif",
+		"ml-stat-card__value--sans": c.valueFont === "sans"
+	})}>${c.value}</div>
+			${when(!!c.trend, () => html`
+				<div part="trend" class=${classMap({
+		"ml-stat-card__trend": true,
+		[`ml-stat-card__trend--${c.trendDirection}`]: true
+	})}>${c.trend}</div>
+			`)}
+		</div>
+	`;
+}
+const statCardStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Stat Card: surface
+	 * --ml-stat-card-bg: var(--ml-color-surface)
+	 * --ml-stat-card-border-width: var(--ml-border)
+	 * --ml-stat-card-border-color: var(--ml-color-border)
+	 * --ml-stat-card-radius: var(--ml-radius-lg)
+	 * --ml-stat-card-padding: var(--ml-space-5) var(--ml-space-6)
+	 * --ml-stat-card-shadow: var(--ml-shadow-xs)
+	 *
+	 * Stat Card: label
+	 * --ml-stat-card-label-font: var(--ml-font-sans)
+	 * --ml-stat-card-label-size: var(--ml-text-xs)
+	 * --ml-stat-card-label-weight: var(--ml-font-semibold)
+	 * --ml-stat-card-label-color: var(--ml-color-text-muted)
+	 *
+	 * Stat Card: icon
+	 * --ml-stat-card-icon-size: 36px
+	 * --ml-stat-card-icon-bg: var(--ml-color-surface-raised, var(--ml-color-surface-sunken))
+	 * --ml-stat-card-icon-color: var(--ml-color-text-tertiary)
+	 * --ml-stat-card-icon-radius: var(--ml-radius)
+	 *
+	 * Stat Card: value
+	 * --ml-stat-card-value-color: var(--ml-color-text)
+	 * --ml-stat-card-value-font: 'Cormorant Garamond', 'Georgia', serif
+	 * --ml-stat-card-value-size: 2.5rem
+	 * --ml-stat-card-value-weight: 300
+	 * --ml-stat-card-value-sans-size: 2rem
+	 *
+	 * Stat Card: trend
+	 * --ml-stat-card-trend-font: var(--ml-font-sans)
+	 * --ml-stat-card-trend-size: var(--ml-text-xs)
+	 * --ml-stat-card-trend-color: var(--ml-color-text-muted)
+	 * --ml-stat-card-trend-up-color: var(--ml-color-success)
+	 * --ml-stat-card-trend-down-color: var(--ml-color-error)
+	 *
+	 * --ml-stat-card-min-width: 200px
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-stat-card-value-sans-font: var(--ml-font-sans)
+	 * --ml-stat-card-value-sans-weight: var(--ml-font-bold)
+	 */
+
+	:host {
+		display: block;
+
+		min-width: var(--ml-stat-card-min-width, 200px);
+	}
+
+	.ml-stat-card {
+		background-color: var(--ml-stat-card-bg, var(--ml-color-surface));
+		border: var(--ml-stat-card-border-width, var(--ml-border)) solid var(--ml-stat-card-border-color, var(--ml-color-border));
+		border-radius: var(--ml-stat-card-radius, var(--ml-radius-lg));
+		padding: var(--ml-stat-card-padding, var(--ml-space-5) var(--ml-space-6));
+		box-shadow: var(--ml-stat-card-shadow, var(--ml-shadow-xs));
+	}
+
+	.ml-stat-card__header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--ml-space-3);
+		margin-bottom: var(--ml-space-2);
+	}
+
+	.ml-stat-card__label {
+		font-family: var(--ml-stat-card-label-font, var(--ml-font-sans));
+		font-size: var(--ml-stat-card-label-size, var(--ml-text-xs));
+		font-weight: var(--ml-stat-card-label-weight, var(--ml-font-semibold));
+		color: var(--ml-stat-card-label-color, var(--ml-color-text-muted));
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+	}
+
+	.ml-stat-card__icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--ml-stat-card-icon-size, 36px);
+		height: var(--ml-stat-card-icon-size, 36px);
+		border-radius: var(--ml-stat-card-icon-radius, var(--ml-radius));
+		background-color: var(--ml-stat-card-icon-bg, var(--ml-color-surface-raised, var(--ml-color-surface-sunken)));
+		color: var(--ml-stat-card-icon-color, var(--ml-color-text-tertiary));
+		flex-shrink: 0;
+	}
+
+	.ml-stat-card__value {
+		color: var(--ml-stat-card-value-color, var(--ml-color-text));
+		line-height: 1.1;
+		margin-bottom: var(--ml-space-1);
+	}
+
+	.ml-stat-card__value--serif {
+		font-family: var(--ml-stat-card-value-font, 'Cormorant Garamond', 'Georgia', serif);
+		font-size: var(--ml-stat-card-value-size, 2.5rem);
+		font-weight: var(--ml-stat-card-value-weight, 300);
+	}
+
+	.ml-stat-card__value--sans {
+		font-family: var(--ml-stat-card-value-sans-font, var(--ml-font-sans));
+		font-size: var(--ml-stat-card-value-sans-size, 2rem);
+		font-weight: var(--ml-stat-card-value-sans-weight, var(--ml-font-bold));
+	}
+
+	.ml-stat-card__trend {
+		font-family: var(--ml-stat-card-trend-font, var(--ml-font-sans));
+		font-size: var(--ml-stat-card-trend-size, var(--ml-text-xs));
+		color: var(--ml-stat-card-trend-color, var(--ml-color-text-muted));
+		line-height: var(--ml-leading-normal);
+	}
+
+	.ml-stat-card__trend--up {
+		color: var(--ml-stat-card-trend-up-color, var(--ml-color-success));
+	}
+
+	.ml-stat-card__trend--down {
+		color: var(--ml-stat-card-trend-down-color, var(--ml-color-error));
+	}
+
+	.ml-stat-card__trend--neutral {
+		color: var(--ml-stat-card-trend-color, var(--ml-color-text-muted));
+	}
+`;
+var StatCardComponent = class StatCardComponent$1 {
+	constructor() {
+		this.label = "";
+		this.value = "";
+		this.trend = "";
+		this.trendDirection = "neutral";
+		this.icon = "";
+		this.iconColor = "";
+		this.valueFont = "serif";
+	}
+};
+StatCardComponent = __decorate([MelodicComponent({
+	selector: "ml-stat-card",
+	template: statCardTemplate,
+	styles: statCardStyles,
+	attributes: [
+		"label",
+		"value",
+		"trend",
+		"trend-direction",
+		"icon",
+		"icon-color",
+		"value-font"
+	]
+})], StatCardComponent);
+defineLegacyAliases(StatCardComponent.prototype, "ml-stat-card", {
+	"trend-direction": "trendDirection",
+	"icon-color": "iconColor",
+	"value-font": "valueFont"
+});
+function profileCardTemplate(c) {
+	return html`
+		<div part="base" class="ml-profile-card">
+			<div part="banner" class="ml-profile-card__banner"></div>
+			<div part="identity" class="ml-profile-card__identity">
+				<div part="avatar" class="ml-profile-card__avatar">
+					<ml-avatar
+						size=${c.avatarSize}
+						src=${c.avatar}
+						initials=${c.initials}
+					></ml-avatar>
+				</div>
+				<h2 part="name" class="ml-profile-card__name">${c.name}</h2>
+				${when(!!c.subtitle, () => html`
+					<p part="subtitle" class="ml-profile-card__subtitle">${c.subtitle}</p>
+				`)}
+			</div>
+			<div part="section" class=${classMap({
+		"ml-profile-card__section": true,
+		"ml-profile-card__actions": true,
+		"ml-profile-card__section--hidden": !c.hasActions
+	})}>
+				<slot name="actions"></slot>
+			</div>
+			<div part="section" class=${classMap({
+		"ml-profile-card__section": true,
+		"ml-profile-card__details": true,
+		"ml-profile-card__section--hidden": !c.hasDetails
+	})}>
+				<div part="section-label" class="ml-profile-card__section-label">Contact</div>
+				<slot name="details"></slot>
+			</div>
+			<div part="section" class=${classMap({
+		"ml-profile-card__section": true,
+		"ml-profile-card__tags": true,
+		"ml-profile-card__section--hidden": !c.hasTags
+	})}>
+				<div part="section-label" class="ml-profile-card__section-label">Involvement</div>
+				<slot name="tags"></slot>
+			</div>
+			<div part="section" class=${classMap({
+		"ml-profile-card__section": true,
+		"ml-profile-card__meta": true,
+		"ml-profile-card__section--hidden": !c.hasMeta
+	})}>
+				<div part="section-label" class="ml-profile-card__section-label">Details</div>
+				<slot name="meta"></slot>
+			</div>
+		</div>
+	`;
+}
+const profileCardStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Profile Card: surface
+	 * --ml-profile-card-bg: var(--ml-color-surface)
+	 * --ml-profile-card-border-width: var(--ml-border)
+	 * --ml-profile-card-border-color: var(--ml-color-border)
+	 * --ml-profile-card-radius: var(--ml-radius-lg)
+	 *
+	 * Profile Card: banner
+	 * --ml-profile-card-banner-height: 80px
+	 * --ml-profile-card-banner-from: var(--ml-color-primary)
+	 * --ml-profile-card-banner-to: var(--ml-color-primary-hover, var(--ml-color-primary))
+	 * --ml-profile-card-banner-opacity: 0.85
+	 *
+	 * Profile Card: avatar
+	 * --ml-profile-card-avatar-ring-color: var(--ml-color-border)
+	 * --ml-profile-card-avatar-shadow: var(--ml-shadow-md)
+	 *
+	 * Profile Card: name
+	 * --ml-profile-card-name-font: 'Cormorant Garamond', 'Georgia', serif
+	 * --ml-profile-card-name-size: var(--ml-text-xl)
+	 * --ml-profile-card-name-weight: var(--ml-font-semibold)
+	 * --ml-profile-card-name-color: var(--ml-color-text)
+	 *
+	 * Profile Card: subtitle
+	 * --ml-profile-card-subtitle-font: var(--ml-font-sans)
+	 * --ml-profile-card-subtitle-size: var(--ml-text-sm)
+	 * --ml-profile-card-subtitle-color: var(--ml-color-text-muted)
+	 *
+	 * Profile Card: section label
+	 * --ml-profile-card-section-label-font: var(--ml-font-sans)
+	 * --ml-profile-card-section-label-size: var(--ml-text-xs)
+	 * --ml-profile-card-section-label-weight: var(--ml-font-semibold)
+	 * --ml-profile-card-section-label-color: var(--ml-color-text-muted)
+	 *
+	 * Profile Card: details / meta text
+	 * --ml-profile-card-detail-font: var(--ml-font-sans)
+	 * --ml-profile-card-detail-size: var(--ml-text-sm)
+	 * --ml-profile-card-detail-color: var(--ml-color-text-secondary)
+	 */
+
+	:host {
+		display: block;
+	}
+
+	.ml-profile-card {
+		background-color: var(--ml-profile-card-bg, var(--ml-color-surface));
+		border: var(--ml-profile-card-border-width, var(--ml-border)) solid var(--ml-profile-card-border-color, var(--ml-color-border));
+		border-radius: var(--ml-profile-card-radius, var(--ml-radius-lg));
+	}
+
+	/* Subtle gradient banner at top */
+	.ml-profile-card__banner {
+		height: var(--ml-profile-card-banner-height, 80px);
+		border-radius: var(--ml-profile-card-radius, var(--ml-radius-lg)) var(--ml-profile-card-radius, var(--ml-radius-lg)) 0 0;
+		background: linear-gradient(
+			135deg,
+			var(--ml-profile-card-banner-from, var(--ml-color-primary)),
+			var(--ml-profile-card-banner-to, var(--ml-color-primary-hover, var(--ml-color-primary)))
+		);
+		opacity: var(--ml-profile-card-banner-opacity, 0.85);
+	}
+
+	/* Centered identity area */
+	.ml-profile-card__identity {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		padding: 0 var(--ml-space-5) var(--ml-space-4);
+		margin-top: calc(var(--ml-space-10) * -1);
+		text-align: center;
+	}
+
+	.ml-profile-card__avatar {
+		display: inline-block;
+		margin-bottom: var(--ml-space-3);
+		border-radius: var(--ml-radius-full);
+		box-shadow: 0 0 0 4px var(--ml-profile-card-bg, var(--ml-color-surface)), 0 0 0 5px var(--ml-profile-card-avatar-ring-color, var(--ml-color-border)), var(--ml-profile-card-avatar-shadow, var(--ml-shadow-md));
+		line-height: 0;
+		position: relative;
+		z-index: 1;
+	}
+
+	.ml-profile-card__avatar ml-avatar {
+		display: block;
+		--ml-avatar-border-color: var(--ml-color-border-muted, var(--ml-profile-card-border-color, var(--ml-color-border)));
+	}
+
+	.ml-profile-card__name {
+		margin: 0;
+		font-family: var(--ml-profile-card-name-font, 'Cormorant Garamond', 'Georgia', serif);
+		font-size: var(--ml-profile-card-name-size, var(--ml-text-xl));
+		font-weight: var(--ml-profile-card-name-weight, var(--ml-font-semibold));
+		color: var(--ml-profile-card-name-color, var(--ml-color-text));
+		line-height: var(--ml-leading-tight);
+	}
+
+	.ml-profile-card__subtitle {
+		margin: var(--ml-space-1) 0 0;
+		font-family: var(--ml-profile-card-subtitle-font, var(--ml-font-sans));
+		font-size: var(--ml-profile-card-subtitle-size, var(--ml-text-sm));
+		color: var(--ml-profile-card-subtitle-color, var(--ml-color-text-muted));
+	}
+
+	/* Sections */
+	.ml-profile-card__section {
+		padding: var(--ml-space-4) var(--ml-space-5);
+		border-top: var(--ml-profile-card-border-width, var(--ml-border)) solid var(--ml-profile-card-border-color, var(--ml-color-border));
+	}
+
+	.ml-profile-card__section--hidden {
+		display: none;
+	}
+
+	.ml-profile-card__section-label {
+		width: 100%;
+		font-family: var(--ml-profile-card-section-label-font, var(--ml-font-sans));
+		font-size: var(--ml-profile-card-section-label-size, var(--ml-text-xs));
+		font-weight: var(--ml-profile-card-section-label-weight, var(--ml-font-semibold));
+		color: var(--ml-profile-card-section-label-color, var(--ml-color-text-muted));
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		margin-bottom: var(--ml-space-1);
+	}
+
+	/* Actions section */
+	.ml-profile-card__actions {
+		display: flex;
+		justify-content: center;
+		gap: var(--ml-space-3);
+	}
+
+	.ml-profile-card__actions.ml-profile-card__section--hidden {
+		display: none;
+	}
+
+	/* Details section */
+	.ml-profile-card__details {
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-2);
+		font-family: var(--ml-profile-card-detail-font, var(--ml-font-sans));
+		font-size: var(--ml-profile-card-detail-size, var(--ml-text-sm));
+		color: var(--ml-profile-card-detail-color, var(--ml-color-text-secondary));
+	}
+
+	.ml-profile-card__details.ml-profile-card__section--hidden {
+		display: none;
+	}
+
+	.ml-profile-card__details ::slotted(*) {
+		display: flex;
+		align-items: center;
+		gap: var(--ml-space-2);
+	}
+
+	/* Tags section */
+	.ml-profile-card__tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--ml-space-2);
+	}
+
+	.ml-profile-card__tags.ml-profile-card__section--hidden {
+		display: none;
+	}
+
+	/* Meta section */
+	.ml-profile-card__meta {
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-space-2);
+		font-family: var(--ml-profile-card-detail-font, var(--ml-font-sans));
+		font-size: var(--ml-profile-card-detail-size, var(--ml-text-sm));
+		color: var(--ml-profile-card-detail-color, var(--ml-color-text-secondary));
+	}
+
+	.ml-profile-card__meta.ml-profile-card__section--hidden {
+		display: none;
+	}
+`;
+var ProfileCardComponent = class ProfileCardComponent$1 {
+	constructor() {
+		this.name = "";
+		this.subtitle = "";
+		this.avatar = "";
+		this.avatarSize = "lg";
+		this.hasDetails = false;
+		this.hasTags = false;
+		this.hasActions = false;
+		this.hasMeta = false;
+	}
+	get initials() {
+		return this.name.split(" ").map((part) => part.charAt(0)).join("").toUpperCase().slice(0, 2);
+	}
+	onConnect() {
+		const shadow = this.elementRef.shadowRoot;
+		if (!shadow) return;
+		watchSlots(shadow, (name, hasContent) => {
+			if (name === "details") this.hasDetails = hasContent;
+			else if (name === "tags") this.hasTags = hasContent;
+			else if (name === "actions") this.hasActions = hasContent;
+			else if (name === "meta") this.hasMeta = hasContent;
+		});
+	}
+};
+ProfileCardComponent = __decorate([MelodicComponent({
+	selector: "ml-profile-card",
+	template: profileCardTemplate,
+	styles: profileCardStyles,
+	attributes: [
+		"name",
+		"subtitle",
+		"avatar",
+		"avatar-size"
+	]
+})], ProfileCardComponent);
+defineLegacyAliases(ProfileCardComponent.prototype, "ml-profile-card", { "avatar-size": "avatarSize" });
 const PHOSPHOR_ICON_MAP = {
 	"acorn": "",
 	"activity": "",
@@ -28098,7 +28871,7 @@ const iconTemplate = (c) => {
 	const className = c.format === "regular" ? "ph" : `ph-${c.format}`;
 	const codepoint = PHOSPHOR_ICON_MAP[c.icon] ?? "";
 	if (c.icon && !codepoint) devWarn(`unknown-icon:${c.icon}`, `<ml-icon icon="${c.icon}"> is not a known Phosphor icon name, so nothing is rendered. Check the name against https://phosphoricons.com (kebab-case, e.g. "caret-double-left").`);
-	return html`<i class="${className}" aria-hidden="true">${codepoint}</i>`;
+	return html`<i part="base" class="${className}" aria-hidden="true">${codepoint}</i>`;
 };
 const iconStyles = () => css`
 	/*
@@ -28109,6 +28882,13 @@ const iconStyles = () => css`
 	 * --ml-icon-size: 24px
 	 *
 	 * --ml-icon-color: currentColor
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-icon-xs-size: 12px
+	 * --ml-icon-sm-size: 16px
+	 * --ml-icon-md-size: 24px
+	 * --ml-icon-lg-size: 32px
+	 * --ml-icon-xl-size: 48px
 	 */
 
 	:host {
@@ -28120,24 +28900,24 @@ const iconStyles = () => css`
 	}
 
 	:host([size='xs']) {
-		--ml-icon-size: 12px;
+		--_ml-icon-size: var(--ml-icon-xs-size, 12px);
 	}
 	:host([size='sm']) {
-		--ml-icon-size: 16px;
+		--_ml-icon-size: var(--ml-icon-sm-size, 16px);
 	}
 	:host([size='md']) {
-		--ml-icon-size: 24px;
+		--_ml-icon-size: var(--ml-icon-md-size, 24px);
 	}
 	:host([size='lg']) {
-		--ml-icon-size: 32px;
+		--_ml-icon-size: var(--ml-icon-lg-size, 32px);
 	}
 	:host([size='xl']) {
-		--ml-icon-size: 48px;
+		--_ml-icon-size: var(--ml-icon-xl-size, 48px);
 	}
 
 	i {
 		font-style: normal;
-		font-size: var(--ml-icon-size, 24px);
+		font-size: var(--ml-icon-size, var(--_ml-icon-size, 24px));
 		line-height: 1;
 		speak: never;
 		-webkit-font-smoothing: antialiased;
@@ -28171,6 +28951,7 @@ function tabsTemplate(c) {
 	const tabStop = c.tabStop;
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-tabs": true,
 		[`ml-tabs--${c.variant}`]: true,
@@ -28179,6 +28960,7 @@ function tabsTemplate(c) {
 	})}
 		>
 			<div
+				part="list"
 				class="ml-tabs__list"
 				role="tablist"
 				aria-orientation=${c.orientation}
@@ -28187,7 +28969,7 @@ function tabsTemplate(c) {
 				${hasTabs ? repeat(c.tabs, (tab) => tab.value, (tab) => renderTabButton(c, tab, tab.value === tabStop)) : html`<slot name="tab" @slotchange=${c.handleTabSlotChange}></slot>`}
 			</div>
 
-			<div class="ml-tabs__panels">
+			<div part="panels" class="ml-tabs__panels">
 				<slot></slot>
 			</div>
 		</div>
@@ -28199,6 +28981,7 @@ function renderTabButton(c, tab, isTabStop) {
 		<button
 			type="button"
 			role="tab"
+			part="tab"
 			class=${classMap({
 		"ml-tabs__tab": true,
 		"ml-tabs__tab--active": isActive,
@@ -28212,7 +28995,7 @@ function renderTabButton(c, tab, isTabStop) {
 			@click=${() => c.handleTabClick(tab.value, tab.href)}
 		>
 			${when(!!tab.icon, () => html`<ml-icon icon=${tab.icon} size="sm"></ml-icon>`)}
-			<span class="ml-tabs__tab-label">${tab.label}</span>
+			<span part="tab-label" class="ml-tabs__tab-label">${tab.label}</span>
 		</button>
 	`;
 }
@@ -28757,6 +29540,7 @@ function tabTemplate(c) {
 		<button
 			type="button"
 			role="tab"
+			part="base"
 			class=${classMap({
 		"ml-tab": true,
 		"ml-tab--active": c.active,
@@ -28769,7 +29553,7 @@ function tabTemplate(c) {
 			@click=${c.handleClick}
 		>
 			${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
-			<span class="ml-tab__label">${c.label}</span>
+			<span part="label" class="ml-tab__label">${c.label}</span>
 			<slot></slot>
 		</button>
 	`;
@@ -28886,7 +29670,7 @@ TabComponent = __decorate([MelodicComponent({
 })], TabComponent);
 function tabPanelTemplate(c) {
 	return html`
-		<div class="ml-tab-panel" role="tabpanel" aria-label=${c.panelLabel || c.value}>
+		<div part="base" class="ml-tab-panel" role="tabpanel" aria-label=${c.panelLabel || c.value}>
 			<slot></slot>
 		</div>
 	`;
@@ -28933,8 +29717,8 @@ TabPanelComponent = __decorate([MelodicComponent({
 })], TabPanelComponent);
 function breadcrumbTemplate(_c) {
 	return html`
-		<nav class="ml-breadcrumb" aria-label="Breadcrumb">
-			<ol class="ml-breadcrumb__list">
+		<nav part="base" class="ml-breadcrumb" aria-label="Breadcrumb">
+			<ol part="list" class="ml-breadcrumb__list">
 				<slot></slot>
 			</ol>
 		</nav>
@@ -28986,21 +29770,22 @@ function routeAnchorClick(event, href, options = {}) {
 function breadcrumbItemTemplate(c) {
 	return html`
 		<li
+			part="base"
 			class=${classMap({
 		"ml-breadcrumb-item": true,
 		"ml-breadcrumb-item--current": c.current
 	})}
 		>
-			<span class="ml-breadcrumb-item__separator" aria-hidden="true">
+			<span part="separator" class="ml-breadcrumb-item__separator" aria-hidden="true">
 				${c.separator === "slash" ? "/" : html`<ml-icon icon="caret-right" size="sm"></ml-icon>`}
 			</span>
 			${when(!!c.href && !c.current, () => html`
-					<a class="ml-breadcrumb-item__link" href=${c.href} @click=${(event) => routeAnchorClick(event, c.href)}>
+					<a part="link" class="ml-breadcrumb-item__link" href=${c.href} @click=${(event) => routeAnchorClick(event, c.href)}>
 						${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
 						<slot></slot>
 					</a>
 				`, () => html`
-					<span class="ml-breadcrumb-item__text" aria-current=${c.current ? "page" : false}>
+					<span part="text" class="ml-breadcrumb-item__text" aria-current=${c.current ? "page" : false}>
 						${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm"></ml-icon>`)}
 						<slot></slot>
 					</span>
@@ -29090,8 +29875,9 @@ BreadcrumbItemComponent = __decorate([MelodicComponent({
 })], BreadcrumbItemComponent);
 function paginationTemplate(c) {
 	return html`
-		<nav class="ml-pagination" aria-label="Pagination">
+		<nav part="base" class="ml-pagination" aria-label="Pagination">
 			<button
+				part="btn"
 				class=${classMap({
 		"ml-pagination__btn": true,
 		"ml-pagination__btn--nav": true,
@@ -29105,11 +29891,12 @@ function paginationTemplate(c) {
 				Previous
 			</button>
 
-			<div class="ml-pagination__pages">
+			<div part="pages" class="ml-pagination__pages">
 				${repeat(c.pages, (p, i) => p.type === "page" ? `page-${p.value}` : `ellipsis-${i}`, (p) => {
-		if (p.type === "ellipsis") return html`<span class="ml-pagination__ellipsis">...</span>`;
+		if (p.type === "ellipsis") return html`<span part="ellipsis" class="ml-pagination__ellipsis">...</span>`;
 		return html`
 							<button
+								part="btn"
 								class=${classMap({
 			"ml-pagination__btn": true,
 			"ml-pagination__btn--page": true,
@@ -29126,6 +29913,7 @@ function paginationTemplate(c) {
 			</div>
 
 			<button
+				part="btn"
 				class=${classMap({
 		"ml-pagination__btn": true,
 		"ml-pagination__btn--nav": true,
@@ -29365,6 +30153,7 @@ function sidebarTemplate(c) {
 	const isCollapsed = c.collapsed;
 	return html`
 		<aside
+			part="base"
 			class=${classMap({
 		"ml-sidebar": true,
 		[`ml-sidebar--${c.variant}`]: true,
@@ -29373,39 +30162,39 @@ function sidebarTemplate(c) {
 			role="navigation"
 			@keydown=${c.handleKeyDown}
 		>
-			<div class="ml-sidebar__header">
+			<div part="header" class="ml-sidebar__header">
 				<slot name="header"></slot>
 			</div>
 
 			${when(c.hasSearch && !isCollapsed, () => html`
-				<div class="ml-sidebar__search">
+				<div part="search" class="ml-sidebar__search">
 					<slot name="search"></slot>
 				</div>
 			`)}
 
-			<div class="ml-sidebar__main">
+			<div part="main" class="ml-sidebar__main">
 				${hasNavConfig ? repeat(c.navigation, (_group, index) => `nav-group-${index}`, (group) => renderNavGroup(c, group)) : html`<slot @slotchange=${c.handleDefaultSlotChange}></slot>`}
 			</div>
 
-			<div class="ml-sidebar__footer">
+			<div part="footer" class="ml-sidebar__footer">
 				${hasFooterConfig ? html`
-						<div class="ml-sidebar__footer-nav">
+						<div part="footer-nav" class="ml-sidebar__footer-nav">
 							${repeat(c.footerNavigation, (item) => item.value, (item) => renderNavItem(c, item, 0))}
 						</div>
 					` : html`
-						<div class="ml-sidebar__footer-nav">
+						<div part="footer-nav" class="ml-sidebar__footer-nav">
 							<slot name="footer-nav"></slot>
 						</div>
 					`}
 
 				${when(c.hasFeature && !isCollapsed, () => html`
-					<div class="ml-sidebar__feature">
+					<div part="feature" class="ml-sidebar__feature">
 						<slot name="feature"></slot>
 					</div>
 				`)}
 
 				${when(c.hasUser, () => html`
-					<div class="ml-sidebar__user">
+					<div part="user" class="ml-sidebar__user">
 						<slot name="user"></slot>
 					</div>
 				`)}
@@ -29416,11 +30205,11 @@ function sidebarTemplate(c) {
 function renderNavGroup(c, group) {
 	const isCollapsed = c.collapsed;
 	return html`
-		<div class="ml-sidebar__group">
+		<div part="group" class="ml-sidebar__group">
 			${when(!!group.label && !isCollapsed, () => html`
-				<span class="ml-sidebar__group-label">${group.label}</span>
+				<span part="group-label" class="ml-sidebar__group-label">${group.label}</span>
 			`)}
-			<div class="ml-sidebar__group-items">
+			<div part="group-items" class="ml-sidebar__group-items">
 				${repeat(group.items, (item) => item.value, (item) => renderNavItem(c, item, 0))}
 			</div>
 		</div>
@@ -29453,14 +30242,14 @@ function renderNavItem(c, item, level) {
 		c.handleConfigItemClick(item.value, item.href);
 	};
 	const content = html`
-		<div class="ml-sidebar__item-leading">
+		<div part="item-leading" class="ml-sidebar__item-leading">
 			${when(!!item.icon, () => html`<ml-icon icon=${item.icon} size="sm"></ml-icon>`)}
 		</div>
 		${when(!isCollapsed, () => html`
-			<span class="ml-sidebar__item-label">${item.label}</span>
-			<div class="ml-sidebar__item-trailing">
+			<span part="item-label" class="ml-sidebar__item-label">${item.label}</span>
+			<div part="item-trailing" class="ml-sidebar__item-trailing">
 				${when(!!item.badge, () => html`
-					<span class=${classMap({
+					<span part="item-badge" class=${classMap({
 		"ml-sidebar__item-badge": true,
 		[`ml-sidebar__item-badge--${item.badgeColor || "default"}`]: true
 	})}>${item.badge}</span>
@@ -29468,6 +30257,7 @@ function renderNavItem(c, item, level) {
 				${when(!!item.external, () => html`<ml-icon icon="arrow-square-out" size="xs"></ml-icon>`)}
 				${when(hasChildren, () => html`
 					<ml-icon
+						part="item-chevron"
 						class="ml-sidebar__item-chevron"
 						icon="caret-right"
 						size="xs"
@@ -29477,9 +30267,10 @@ function renderNavItem(c, item, level) {
 		`)}
 	`;
 	return html`
-		<div class="ml-sidebar__item" style="--level: ${level}">
+		<div part="item" class="ml-sidebar__item" style="--level: ${level}">
 			${when(!!item.href && !hasChildren, () => html`
 					<a
+						part="item-link"
 						class=${linkClasses}
 						href=${item.disabled ? void 0 : item.href}
 						aria-label=${collapsedLabel}
@@ -29497,6 +30288,7 @@ function renderNavItem(c, item, level) {
 				`, () => html`
 					<button
 						type="button"
+						part="item-link"
 						class=${linkClasses}
 						aria-label=${collapsedLabel}
 						aria-current=${isActive ? "page" : void 0}
@@ -29508,7 +30300,7 @@ function renderNavItem(c, item, level) {
 					</button>
 				`)}
 			${when(hasChildren && isExpanded && !isCollapsed, () => html`
-				<div class="ml-sidebar__item-submenu">
+				<div part="item-submenu" class="ml-sidebar__item-submenu">
 					${repeat(item.children, (child) => child.value, (child) => renderNavItem(c, child, level + 1))}
 				</div>
 			`)}
@@ -29625,6 +30417,17 @@ const sidebarStyles = () => css`
 	 *
 	 * Chevron transition
 	 * --ml-sidebar-chevron-transition: var(--ml-duration-200) var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-sidebar-badge-primary-bg: var(--ml-color-primary-subtle)
+	 * --ml-sidebar-badge-primary-color: var(--ml-color-primary)
+	 * --ml-sidebar-badge-success-bg: var(--ml-color-success-subtle)
+	 * --ml-sidebar-badge-success-color: var(--ml-color-success)
+	 * --ml-sidebar-badge-warning-bg: var(--ml-color-warning-subtle)
+	 * --ml-sidebar-badge-warning-color: var(--ml-color-warning)
+	 * --ml-sidebar-badge-error-bg: var(--ml-color-error-subtle)
+	 * --ml-sidebar-badge-error-color: var(--ml-color-error)
+	 * --ml-sidebar-slim-width: 64px
 	 */
 
 	:host {
@@ -29647,13 +30450,13 @@ const sidebarStyles = () => css`
 
 	/* Slim variant - collapsed (icons only) */
 	.ml-sidebar--slim {
-		--ml-sidebar-width: 64px;
+		width: var(--ml-sidebar-slim-width, 64px);
 		overflow: hidden;
 	}
 
 	/* Slim variant - expanded on hover */
 	.ml-sidebar--slim:not(.ml-sidebar--collapsed) {
-		--ml-sidebar-width: 280px;
+		width: var(--ml-sidebar-width, 280px);
 		box-shadow: var(--ml-sidebar-slim-expanded-shadow, var(--ml-shadow-lg));
 		z-index: 50;
 		position: relative;
@@ -29875,23 +30678,23 @@ const sidebarStyles = () => css`
 	}
 
 	.ml-sidebar__item-badge--primary {
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		background-color: var(--ml-sidebar-badge-primary-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-sidebar-badge-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-sidebar__item-badge--success {
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		background-color: var(--ml-sidebar-badge-success-bg, var(--ml-color-success-subtle));
+		color: var(--ml-sidebar-badge-success-color, var(--ml-color-success));
 	}
 
 	.ml-sidebar__item-badge--warning {
-		background-color: var(--ml-color-warning-subtle);
-		color: var(--ml-color-warning);
+		background-color: var(--ml-sidebar-badge-warning-bg, var(--ml-color-warning-subtle));
+		color: var(--ml-sidebar-badge-warning-color, var(--ml-color-warning));
 	}
 
 	.ml-sidebar__item-badge--error {
-		background-color: var(--ml-color-error-subtle);
-		color: var(--ml-color-error);
+		background-color: var(--ml-sidebar-badge-error-bg, var(--ml-color-error-subtle));
+		color: var(--ml-sidebar-badge-error-color, var(--ml-color-error));
 	}
 
 	.ml-sidebar__item-link--active .ml-sidebar__item-badge {
@@ -30122,11 +30925,11 @@ SidebarComponent = __decorate([MelodicComponent({
 })], SidebarComponent);
 function sidebarGroupTemplate(c) {
 	return html`
-		<div class="ml-sidebar-group">
+		<div part="base" class="ml-sidebar-group">
 			${when(!!c.label && !c.collapsed, () => html`
-				<span class="ml-sidebar-group__label">${c.label}</span>
+				<span part="label" class="ml-sidebar-group__label">${c.label}</span>
 			`)}
-			<div class="ml-sidebar-group__items">
+			<div part="items" class="ml-sidebar-group__items">
 				<slot></slot>
 			</div>
 		</div>
@@ -30191,17 +30994,17 @@ function sidebarItemTemplate(c) {
 	const level = parseInt(c.level, 10) || 0;
 	const isCollapsed = c.collapsed;
 	const content = html`
-		<div class="ml-sidebar-item__leading">
+		<div part="leading" class="ml-sidebar-item__leading">
 			<slot name="leading">
 				${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm" format=${c.iconFormat || "regular"}></ml-icon>`)}
 			</slot>
 		</div>
 		${when(!isCollapsed, () => html`
-			<span class="ml-sidebar-item__label">${c.label}</span>
-			<div class="ml-sidebar-item__trailing">
+			<span part="label" class="ml-sidebar-item__label">${c.label}</span>
+			<div part="trailing" class="ml-sidebar-item__trailing">
 				<slot name="trailing">
 					${when(!!c.badge, () => html`
-						<span class=${classMap({
+						<span part="badge" class=${classMap({
 		"ml-sidebar-item__badge": true,
 		[`ml-sidebar-item__badge--${c.badgeColor}`]: true
 	})}>${c.badge}</span>
@@ -30210,6 +31013,7 @@ function sidebarItemTemplate(c) {
 				</slot>
 				${when(c.hasChildren, () => html`
 					<ml-icon
+						part="chevron"
 						class="ml-sidebar-item__chevron"
 						icon="caret-right"
 						size="xs"
@@ -30228,9 +31032,10 @@ function sidebarItemTemplate(c) {
 		"ml-sidebar-item__link--has-children": c.hasChildren
 	});
 	return html`
-		<div class="ml-sidebar-item" style="--level: ${level}">
+		<div part="base" class="ml-sidebar-item" style="--level: ${level}">
 			${when(!!c.href && !c.hasChildren, () => html`
 					<a
+						part="link"
 						class=${linkClasses}
 						href=${c.disabled ? void 0 : c.href}
 						aria-label=${collapsedLabel}
@@ -30248,6 +31053,7 @@ function sidebarItemTemplate(c) {
 				`, () => html`
 					<button
 						type="button"
+						part="link"
 						class=${linkClasses}
 						aria-label=${collapsedLabel}
 						aria-current=${c.active ? "page" : void 0}
@@ -30259,7 +31065,7 @@ function sidebarItemTemplate(c) {
 					</button>
 				`)}
 			${when(c.hasChildren && c.expanded && !isCollapsed, () => html`
-				<div class="ml-sidebar-item__submenu">
+				<div part="submenu" class="ml-sidebar-item__submenu">
 					<slot @slotchange=${c.handleSlotChange}></slot>
 				</div>
 			`)}
@@ -30334,6 +31140,16 @@ const sidebarItemStyles = () => css`
 	 *
 	 * Chevron transition
 	 * --ml-sidebar-item-chevron-transition: var(--ml-duration-200) var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-sidebar-item-badge-primary-bg: var(--ml-color-primary-subtle)
+	 * --ml-sidebar-item-badge-primary-color: var(--ml-color-primary)
+	 * --ml-sidebar-item-badge-success-bg: var(--ml-color-success-subtle)
+	 * --ml-sidebar-item-badge-success-color: var(--ml-color-success)
+	 * --ml-sidebar-item-badge-warning-bg: var(--ml-color-warning-subtle)
+	 * --ml-sidebar-item-badge-warning-color: var(--ml-color-warning)
+	 * --ml-sidebar-item-badge-error-bg: var(--ml-color-error-subtle)
+	 * --ml-sidebar-item-badge-error-color: var(--ml-color-error)
 	 */
 
 	:host {
@@ -30461,23 +31277,23 @@ const sidebarItemStyles = () => css`
 	}
 
 	.ml-sidebar-item__badge--primary {
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		background-color: var(--ml-sidebar-item-badge-primary-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-sidebar-item-badge-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-sidebar-item__badge--success {
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		background-color: var(--ml-sidebar-item-badge-success-bg, var(--ml-color-success-subtle));
+		color: var(--ml-sidebar-item-badge-success-color, var(--ml-color-success));
 	}
 
 	.ml-sidebar-item__badge--warning {
-		background-color: var(--ml-color-warning-subtle);
-		color: var(--ml-color-warning);
+		background-color: var(--ml-sidebar-item-badge-warning-bg, var(--ml-color-warning-subtle));
+		color: var(--ml-sidebar-item-badge-warning-color, var(--ml-color-warning));
 	}
 
 	.ml-sidebar-item__badge--error {
-		background-color: var(--ml-color-error-subtle);
-		color: var(--ml-color-error);
+		background-color: var(--ml-sidebar-item-badge-error-bg, var(--ml-color-error-subtle));
+		color: var(--ml-sidebar-item-badge-error-color, var(--ml-color-error));
 	}
 
 	.ml-sidebar-item__link--active .ml-sidebar-item__badge {
@@ -30576,6 +31392,7 @@ function stepsTemplate(c) {
 	const tabStop = c.tabStop;
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-steps": true,
 		[`ml-steps--${c.variant}`]: true,
@@ -30584,6 +31401,7 @@ function stepsTemplate(c) {
 	})}
 		>
 			<div
+				part="list"
 				class="ml-steps__list"
 				role="tablist"
 				aria-orientation=${c.orientation}
@@ -30593,12 +31411,12 @@ function stepsTemplate(c) {
 			</div>
 
 			${when(isCompact, () => html`
-				<div class="ml-steps__compact-label">
+				<div part="compact-label" class="ml-steps__compact-label">
 					Step ${c.getCurrentStepNumber()} of ${c.getTotalSteps()}
 				</div>
 			`)}
 
-			<div class="ml-steps__panels">
+			<div part="panels" class="ml-steps__panels">
 				<slot></slot>
 			</div>
 		</div>
@@ -30613,6 +31431,7 @@ function renderConfigStep(c, step, index, isTabStop) {
 	const isCompact = c.compact;
 	return html`
 		<div
+			part="step"
 			class=${classMap({
 		"ml-step": true,
 		[`ml-step--${status}`]: true,
@@ -30645,47 +31464,47 @@ function renderConfigStep(c, step, index, isTabStop) {
 }
 function renderBarStep$1(_c, step) {
 	return html`
-		<div class="ml-step__bar"></div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${step.label}</span>
-			${when(!!step.description, () => html`<span class="ml-step__description">${step.description}</span>`)}
+		<div part="bar" class="ml-step__bar"></div>
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${step.label}</span>
+			${when(!!step.description, () => html`<span part="description" class="ml-step__description">${step.description}</span>`)}
 		</div>
 	`;
 }
 function renderStandardStep$1(c, step, index, isFirst, isLast, status) {
 	return html`
-		<div class="ml-step__track">
-			<div class="ml-step__connector-before ${isFirst ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
-			<div class="ml-step__indicator">
+		<div part="track" class="ml-step__track">
+			<div part="connector-before" class="ml-step__connector-before ${isFirst ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
+			<div part="indicator" class="ml-step__indicator">
 				${renderConfigIndicator(c, step, index, status)}
 			</div>
-			<div class="ml-step__connector-after ${isLast ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
+			<div part="connector-after" class="ml-step__connector-after ${isLast ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
 		</div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${step.label}</span>
-			${when(!!step.description, () => html`<span class="ml-step__description">${step.description}</span>`)}
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${step.label}</span>
+			${when(!!step.description, () => html`<span part="description" class="ml-step__description">${step.description}</span>`)}
 		</div>
 	`;
 }
 function renderCompactDot(_c, _status) {
-	return html`<div class="ml-step__dot"></div>`;
+	return html`<div part="dot" class="ml-step__dot"></div>`;
 }
 function renderConfigIndicator(c, step, index, status) {
 	switch (c.variant) {
 		case "numbered": return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
 					${when(status === "completed", () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
 					${when(status !== "completed", () => html`<span>${index + 1}</span>`)}
 				</div>
 			`;
 		case "circles": return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--circles">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--circles">
 					${when(status === "completed", () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
-					${when(status !== "completed", () => html`<div class="ml-step__indicator-dot"></div>`)}
+					${when(status !== "completed", () => html`<div part="indicator-dot" class="ml-step__indicator-dot"></div>`)}
 				</div>
 			`;
 		case "icons": return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--icons">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--icons">
 					<ml-icon icon=${step.icon || "circle"} size="sm"></ml-icon>
 				</div>
 			`;
@@ -30774,6 +31593,12 @@ const stepsStyles = () => css`
 	 * --ml-steps-desc-font-size: var(--ml-text-xs)
 	 * --ml-steps-desc-color: var(--ml-color-text-muted)
 	 * --ml-steps-desc-line-height: var(--ml-leading-normal)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-steps-primary-color: var(--ml-color-primary)
+	 * --ml-steps-success-color: var(--ml-color-success)
+	 * --ml-steps-primary-subtle-bg: var(--ml-color-primary-subtle)
+	 * --ml-steps-success-subtle-bg: var(--ml-color-success-subtle)
 	 */
 
 	:host {
@@ -30955,16 +31780,16 @@ const stepsStyles = () => css`
 
 	/* Connector coloring - completed */
 	.ml-step--completed.ml-step--primary .ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--completed.ml-step--success .ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 	.ml-step--completed.ml-step--primary.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -30972,8 +31797,8 @@ const stepsStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-steps-success-color, var(--ml-color-success)) 0,
+			var(--ml-steps-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -30981,8 +31806,8 @@ const stepsStyles = () => css`
 	.ml-step--completed.ml-step--primary.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -30990,8 +31815,8 @@ const stepsStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-steps-success-color, var(--ml-color-success)) 0,
+			var(--ml-steps-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -30999,16 +31824,16 @@ const stepsStyles = () => css`
 
 	/* Connector coloring - current (before colored, after gray) */
 	.ml-step--current.ml-step--primary .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--current.ml-step--success .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 	.ml-step--current.ml-step--primary.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31016,8 +31841,8 @@ const stepsStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-steps-success-color, var(--ml-color-success)) 0,
+			var(--ml-steps-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31025,8 +31850,8 @@ const stepsStyles = () => css`
 	.ml-step--current.ml-step--primary.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-steps-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31034,8 +31859,8 @@ const stepsStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-steps-success-color, var(--ml-color-success)) 0,
+			var(--ml-steps-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31078,26 +31903,26 @@ const stepsStyles = () => css`
 	}
 
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--numbered {
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-primary);
-		color: var(--ml-color-primary);
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-primary-color, var(--ml-color-primary));
+		color: var(--ml-steps-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-steps-upcoming-bg, var(--ml-color-surface));
 	}
 
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--numbered {
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-success);
-		color: var(--ml-color-success);
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-success-color, var(--ml-color-success));
+		color: var(--ml-steps-success-color, var(--ml-color-success));
 		background-color: var(--ml-steps-upcoming-bg, var(--ml-color-surface));
 	}
 
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-primary-color, var(--ml-color-primary));
 		color: var(--ml-steps-completed-indicator-text, #fff);
 	}
 
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-success);
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-success-color, var(--ml-color-success));
 		color: var(--ml-steps-completed-indicator-text, #fff);
 	}
 
@@ -31124,30 +31949,30 @@ const stepsStyles = () => css`
 	}
 
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--circles {
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-primary);
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-steps-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--primary .ml-step__indicator-dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--circles {
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-success);
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-success-color, var(--ml-color-success));
 		background-color: var(--ml-steps-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--success .ml-step__indicator-dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-primary-color, var(--ml-color-primary));
 		color: var(--ml-steps-completed-indicator-text, #fff);
 	}
 
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-success);
-		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
+		border: var(--ml-steps-indicator-border-width, 2px) solid var(--ml-steps-success-color, var(--ml-color-success));
 		color: var(--ml-steps-completed-indicator-text, #fff);
 	}
 
@@ -31172,15 +31997,15 @@ const stepsStyles = () => css`
 	}
 
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-primary);
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		border-color: var(--ml-steps-primary-color, var(--ml-color-primary));
+		background-color: var(--ml-steps-primary-subtle-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-success);
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		border-color: var(--ml-steps-success-color, var(--ml-color-success));
+		background-color: var(--ml-steps-success-subtle-bg, var(--ml-color-success-subtle));
+		color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -31202,12 +32027,12 @@ const stepsStyles = () => css`
 
 	.ml-step--bar.ml-step--current.ml-step--primary .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--primary .ml-step__bar {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--bar.ml-step--current.ml-step--success .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--success .ml-step__bar {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 
 	.ml-step--bar.ml-step--vertical {
@@ -31250,12 +32075,12 @@ const stepsStyles = () => css`
 
 	.ml-step--compact.ml-step--current.ml-step--primary .ml-step__dot,
 	.ml-step--compact.ml-step--completed.ml-step--primary .ml-step__dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--compact.ml-step--current.ml-step--success .ml-step__dot,
 	.ml-step--compact.ml-step--completed.ml-step--success .ml-step__dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -31282,11 +32107,11 @@ const stepsStyles = () => css`
 	}
 
 	.ml-step--current.ml-step--primary .ml-step__label {
-		color: var(--ml-color-primary);
+		color: var(--ml-steps-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--current.ml-step--success .ml-step__label {
-		color: var(--ml-color-success);
+		color: var(--ml-steps-success-color, var(--ml-color-success));
 	}
 
 	.ml-step__description {
@@ -31531,6 +32356,7 @@ function stepTemplate(c) {
 	const isCompact = c.compact;
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-step": true,
 		[`ml-step--${c.status}`]: true,
@@ -31562,31 +32388,31 @@ function stepTemplate(c) {
 }
 function renderBarStep(c) {
 	return html`
-		<div class="ml-step__bar"></div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${c.label}</span>
-			${when(!!c.description, () => html`<span class="ml-step__description">${c.description}</span>`)}
+		<div part="bar" class="ml-step__bar"></div>
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${c.label}</span>
+			${when(!!c.description, () => html`<span part="description" class="ml-step__description">${c.description}</span>`)}
 		</div>
 	`;
 }
 function renderStandardStep(c) {
 	return html`
-		<div class="ml-step__track">
-			<div class="ml-step__connector-before ${c.first ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
-			<div class="ml-step__indicator">
+		<div part="track" class="ml-step__track">
+			<div part="connector-before" class="ml-step__connector-before ${c.first ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
+			<div part="indicator" class="ml-step__indicator">
 				${renderIndicator(c)}
 			</div>
-			<div class="ml-step__connector-after ${c.last ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
+			<div part="connector-after" class="ml-step__connector-after ${c.last ? "ml-step__connector--hidden" : `ml-step__connector--${c.connector}`}"></div>
 		</div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${c.label}</span>
-			${when(!!c.description, () => html`<span class="ml-step__description">${c.description}</span>`)}
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${c.label}</span>
+			${when(!!c.description, () => html`<span part="description" class="ml-step__description">${c.description}</span>`)}
 		</div>
 	`;
 }
 function renderCompactStep(_c) {
 	return html`
-		<div class="ml-step__dot"></div>
+		<div part="dot" class="ml-step__dot"></div>
 	`;
 }
 function renderIndicator(c) {
@@ -31600,7 +32426,7 @@ function renderIndicator(c) {
 function renderNumberedIndicator(c) {
 	const isCompleted = c.status === "completed";
 	return html`
-		<div class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
+		<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
 			${when(isCompleted, () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
 			${when(!isCompleted, () => html`<span>${c.stepNumber}</span>`)}
 		</div>
@@ -31609,15 +32435,15 @@ function renderNumberedIndicator(c) {
 function renderCirclesIndicator(c) {
 	const isCompleted = c.status === "completed";
 	return html`
-		<div class="ml-step__indicator-inner ml-step__indicator-inner--circles">
+		<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--circles">
 			${when(isCompleted, () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
-			${when(!isCompleted, () => html`<div class="ml-step__indicator-dot"></div>`)}
+			${when(!isCompleted, () => html`<div part="indicator-dot" class="ml-step__indicator-dot"></div>`)}
 		</div>
 	`;
 }
 function renderIconsIndicator(c) {
 	return html`
-		<div class="ml-step__indicator-inner ml-step__indicator-inner--icons">
+		<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--icons">
 			<ml-icon icon=${c.icon || "circle"} size="sm"></ml-icon>
 		</div>
 	`;
@@ -31692,6 +32518,12 @@ const stepStyles = () => css`
 	 * --ml-step-desc-font-size: var(--ml-text-xs)
 	 * --ml-step-desc-color: var(--ml-color-text-muted)
 	 * --ml-step-desc-line-height: var(--ml-leading-normal)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-step-primary-color: var(--ml-color-primary)
+	 * --ml-step-success-color: var(--ml-color-success)
+	 * --ml-step-primary-subtle-bg: var(--ml-color-primary-subtle)
+	 * --ml-step-success-subtle-bg: var(--ml-color-success-subtle)
 	 */
 
 	:host {
@@ -31829,17 +32661,17 @@ const stepStyles = () => css`
 
 	/* Connector coloring - Completed: both halves colored */
 	.ml-step--completed.ml-step--primary .ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--completed.ml-step--success .ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--completed.ml-step--primary .ml-step--horizontal .ml-step__connector--dotted,
 	.ml-step--completed.ml-step--primary.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31847,8 +32679,8 @@ const stepStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31856,8 +32688,8 @@ const stepStyles = () => css`
 	.ml-step--completed.ml-step--primary.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31865,8 +32697,8 @@ const stepStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31874,16 +32706,16 @@ const stepStyles = () => css`
 
 	/* Current: before-connector colored, after-connector gray */
 	.ml-step--current.ml-step--primary .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--current.ml-step--success .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--current.ml-step--primary.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31891,8 +32723,8 @@ const stepStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31900,8 +32732,8 @@ const stepStyles = () => css`
 	.ml-step--current.ml-step--primary.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31909,8 +32741,8 @@ const stepStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -31957,29 +32789,29 @@ const stepStyles = () => css`
 
 	/* Numbered - Current (primary) */
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--numbered {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
-		color: var(--ml-color-primary);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 
 	/* Numbered - Current (success) */
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--numbered {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
-		color: var(--ml-color-success);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
+		color: var(--ml-step-success-color, var(--ml-color-success));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 
 	/* Numbered - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
 	/* Numbered - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-success);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
@@ -32010,33 +32842,33 @@ const stepStyles = () => css`
 
 	/* Circles - Current (primary) */
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--circles {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--primary .ml-step__indicator-dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Circles - Current (success) */
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--circles {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--success .ml-step__indicator-dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* Circles - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
 	/* Circles - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-success);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
@@ -32066,16 +32898,16 @@ const stepStyles = () => css`
 
 	/* Icons - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-primary);
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		border-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		background-color: var(--ml-step-primary-subtle-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Icons - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-success);
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		border-color: var(--ml-step-success-color, var(--ml-color-success));
+		background-color: var(--ml-step-success-subtle-bg, var(--ml-color-success-subtle));
+		color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -32098,13 +32930,13 @@ const stepStyles = () => css`
 	/* Bar - Current & Completed (primary) */
 	.ml-step--bar.ml-step--current.ml-step--primary .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--primary .ml-step__bar {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Bar - Current & Completed (success) */
 	.ml-step--bar.ml-step--current.ml-step--success .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--success .ml-step__bar {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* Bar - Vertical */
@@ -32147,16 +32979,16 @@ const stepStyles = () => css`
 	}
 
 	.ml-step--compact.ml-step--current.ml-step--primary .ml-step__dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--compact.ml-step--current.ml-step--success .ml-step__dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--compact.ml-step--completed.ml-step--primary .ml-step__dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--compact.ml-step--completed.ml-step--success .ml-step__dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -32183,11 +33015,11 @@ const stepStyles = () => css`
 	}
 
 	.ml-step--current.ml-step--primary .ml-step__label {
-		color: var(--ml-color-primary);
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--current.ml-step--success .ml-step__label {
-		color: var(--ml-color-success);
+		color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	.ml-step__description {
@@ -32254,7 +33086,7 @@ StepComponent = __decorate([MelodicComponent({
 defineLegacyAliases(StepComponent.prototype, "ml-step", { "step-number": "stepNumber" });
 function stepPanelTemplate(c) {
 	return html`
-		<div class="ml-step-panel" role="tabpanel" aria-label=${c.panelLabel || c.value}>
+		<div part="base" class="ml-step-panel" role="tabpanel" aria-label=${c.panelLabel || c.value}>
 			<slot></slot>
 		</div>
 	`;
@@ -32284,16 +33116,16 @@ StepPanelComponent = __decorate([MelodicComponent({
 	styles: stepPanelStyles,
 	attributes: ["value"]
 })], StepPanelComponent);
-const dialogTemplate = () => html`<dialog class="ml-dialog">
-		<div class="ml-dialog-header">
+const dialogTemplate = () => html`<dialog part="base" class="ml-dialog">
+		<div part="header" class="ml-dialog-header">
 			<slot name="dialog-header"></slot>
 		</div>
 
-		<div class="ml-dialog-body">
+		<div part="body" class="ml-dialog-body">
 			<slot></slot>
 		</div>
 
-		<div class="ml-dialog-footer">
+		<div part="footer" class="ml-dialog-footer">
 			<slot name="dialog-footer"></slot>
 		</div>
 	</dialog> `;
@@ -32795,6 +33627,7 @@ function drawerTemplate(c) {
 	const size = c.size === "sm" || c.size === "md" || c.size === "lg" || c.size === "xl" ? c.size : "md";
 	return html`
 		<dialog
+			part="base"
 			class=${classMap({
 		"ml-drawer": true,
 		"ml-drawer--left": side === "left",
@@ -32805,21 +33638,21 @@ function drawerTemplate(c) {
 		"ml-drawer--xl": size === "xl"
 	})}
 		>
-			<div class="ml-drawer__panel">
-				<div class="ml-drawer__header">
-					<div class="ml-drawer__header-content">
+			<div part="panel" class="ml-drawer__panel">
+				<div part="header" class="ml-drawer__header">
+					<div part="header-content" class="ml-drawer__header-content">
 						<slot name="drawer-header"></slot>
 					</div>
 					${when(c.showClose, () => html`
-							<button class="ml-drawer__close" @click=${c.close} aria-label="Close">
+							<button part="close" class="ml-drawer__close" @click=${c.close} aria-label="Close">
 								<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 							</button>
 						`)}
 				</div>
-				<div class="ml-drawer__body">
+				<div part="body" class="ml-drawer__body">
 					<slot></slot>
 				</div>
-				<div class="ml-drawer__footer">
+				<div part="footer" class="ml-drawer__footer">
 					<slot name="drawer-footer"></slot>
 				</div>
 			</div>
@@ -33190,17 +34023,18 @@ DrawerComponent = __decorate([MelodicComponent({
 })], DrawerComponent);
 function dropdownTemplate(c) {
 	return html`
-		<div class="ml-dropdown">
-			<div class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
+		<div part="base" class="ml-dropdown">
+			<div part="trigger" class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div
+				part="menu"
 				class="ml-dropdown__menu"
 				role="menu"
 				popover="auto"
 			>
 				<slot></slot>
-				${when(c.arrow, () => html`<div class="ml-dropdown__arrow"></div>`)}
+				${when(c.arrow, () => html`<div part="arrow" class="ml-dropdown__arrow"></div>`)}
 			</div>
 		</div>
 	`;
@@ -33550,6 +34384,7 @@ DropdownComponent = __decorate([MelodicComponent({
 function dropdownItemTemplate(c) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-dropdown-item": true,
 		"ml-dropdown-item--focused": c.focused,
@@ -33558,9 +34393,9 @@ function dropdownItemTemplate(c) {
 	})}
 			@click=${c.handleClick}
 		>
-			${when(!!c.icon, () => html`<ml-icon class="ml-dropdown-item__icon" icon=${c.icon} size="sm"></ml-icon>`)}
-			<span class="ml-dropdown-item__label"><slot></slot></span>
-			${when(!!c.addon, () => html`<span class="ml-dropdown-item__addon">${c.addon}</span>`)}
+			${when(!!c.icon, () => html`<ml-icon part="icon" class="ml-dropdown-item__icon" icon=${c.icon} size="sm"></ml-icon>`)}
+			<span part="label" class="ml-dropdown-item__label"><slot></slot></span>
+			${when(!!c.addon, () => html`<span part="addon" class="ml-dropdown-item__addon">${c.addon}</span>`)}
 		</div>
 	`;
 }
@@ -33718,7 +34553,7 @@ DropdownItemComponent = __decorate([MelodicComponent({
 	]
 })], DropdownItemComponent);
 function dropdownSeparatorTemplate() {
-	return html`<div class="ml-dropdown-separator" role="separator"></div>`;
+	return html`<div part="base" class="ml-dropdown-separator" role="separator"></div>`;
 }
 const dropdownSeparatorStyles = () => css`
 	:host {
@@ -33739,8 +34574,8 @@ DropdownSeparatorComponent = __decorate([MelodicComponent({
 })], DropdownSeparatorComponent);
 function dropdownGroupTemplate(c) {
 	return html`
-		<div class="ml-dropdown-group" role="group">
-			${when(!!c.label, () => html`<div class="ml-dropdown-group__label">${c.label}</div>`)}
+		<div part="base" class="ml-dropdown-group" role="group">
+			${when(!!c.label, () => html`<div part="label" class="ml-dropdown-group__label">${c.label}</div>`)}
 			<slot></slot>
 		</div>
 	`;
@@ -33773,18 +34608,19 @@ DropdownGroupComponent = __decorate([MelodicComponent({
 })], DropdownGroupComponent);
 function popoverTemplate(c) {
 	return html`
-		<div class="ml-popover">
-			<div class="ml-popover__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
+		<div part="base" class="ml-popover">
+			<div part="trigger" class="ml-popover__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div
+				part="content"
 				class="ml-popover__content"
 				popover=${c.manual ? "manual" : "auto"}
 				role="dialog"
 				aria-label=${c.label || void 0}
 			>
 				<slot></slot>
-				${when(c.arrow, () => html`<div class="ml-popover__arrow"></div>`)}
+				${when(c.arrow, () => html`<div part="arrow" class="ml-popover__arrow"></div>`)}
 			</div>
 		</div>
 	`;
@@ -34026,6 +34862,7 @@ function appShellTemplate(c) {
 	const isMobile = c.mobile;
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 		"ml-app-shell": true,
 		"ml-app-shell--sidebar-right": sidebarRight,
@@ -34038,6 +34875,7 @@ function appShellTemplate(c) {
 		>
 			${when(isMobile, () => html`
 				<div
+					part="backdrop"
 					class=${classMap({
 		"ml-app-shell__backdrop": true,
 		"ml-app-shell__backdrop--visible": mobileOpen
@@ -34048,6 +34886,7 @@ function appShellTemplate(c) {
 
 			<aside
 				id="app-shell-sidebar"
+				part="sidebar"
 				class=${classMap({
 		"ml-app-shell__sidebar": true,
 		"ml-app-shell__sidebar--mobile-open": mobileOpen
@@ -34058,10 +34897,11 @@ function appShellTemplate(c) {
 				<slot name="sidebar"></slot>
 			</aside>
 
-			<div class="ml-app-shell__main">
-				<header class="ml-app-shell__header">
+			<div part="main" class="ml-app-shell__main">
+				<header part="header" class="ml-app-shell__header">
 					${when(isMobile, () => html`
 						<button
+							part="menu-btn"
 							class="ml-app-shell__menu-btn"
 							type="button"
 							aria-label="Toggle navigation"
@@ -34077,7 +34917,7 @@ function appShellTemplate(c) {
 					<slot name="header"></slot>
 				</header>
 
-				<div class="ml-app-shell__content">
+				<div part="content" class="ml-app-shell__content">
 					<slot></slot>
 				</div>
 			</div>
@@ -34396,6 +35236,7 @@ function heroSectionTemplate(c) {
 	const isSplit = c.variant === "split" || c.variant === "split-reverse";
 	return html`
 		<section
+			part="base"
 			class=${classMap({
 		"ml-hero": true,
 		[`ml-hero--${c.variant}`]: true,
@@ -34403,50 +35244,50 @@ function heroSectionTemplate(c) {
 		[`ml-hero--bg-${c.background}`]: c.background !== "none"
 	})}
 		>
-			<div class="ml-hero__container">
-				<div class="ml-hero__content">
+			<div part="container" class="ml-hero__container">
+				<div part="content" class="ml-hero__content">
 					<slot name="eyebrow">
 						${when(false, () => html``)}
 					</slot>
 
 					<slot name="title">
 						${when(!!c.heroTitle, () => html`
-							<h1 class="ml-hero__title">${c.heroTitle}</h1>
+							<h1 part="title" class="ml-hero__title">${c.heroTitle}</h1>
 						`)}
 					</slot>
 
 					<slot name="description">
 						${when(!!c.description, () => html`
-							<p class="ml-hero__description">${c.description}</p>
+							<p part="description" class="ml-hero__description">${c.description}</p>
 						`)}
 					</slot>
 
-					<div class="ml-hero__actions">
+					<div part="actions" class="ml-hero__actions">
 						<slot name="actions"></slot>
 					</div>
 
 					${when(!isSplit, () => html`
-						<div class="ml-hero__social-proof">
+						<div part="social-proof" class="ml-hero__social-proof">
 							<slot name="social-proof"></slot>
 						</div>
 					`)}
 				</div>
 
 				${when(isSplit, () => html`
-					<div class="ml-hero__media">
+					<div part="media" class="ml-hero__media">
 						<slot name="media"></slot>
 					</div>
 				`)}
 
 				${when(!isSplit, () => html`
-					<div class="ml-hero__media ml-hero__media--below">
+					<div part="media" class="ml-hero__media ml-hero__media--below">
 						<slot name="media"></slot>
 					</div>
 				`)}
 			</div>
 
 			${when(isSplit, () => html`
-				<div class="ml-hero__social-proof">
+				<div part="social-proof" class="ml-hero__social-proof">
 					<slot name="social-proof"></slot>
 				</div>
 			`)}
@@ -34514,6 +35355,13 @@ const heroSectionStyles = () => css`
 	 *
 	 * Social proof
 	 * --ml-hero-social-proof-margin: var(--ml-space-10)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-hero-lg-mobile-padding: var(--ml-space-16) var(--ml-space-4)
+	 * --ml-hero-md-mobile-padding: var(--ml-space-12) var(--ml-space-4)
+	 * --ml-hero-sm-mobile-padding: var(--ml-space-8) var(--ml-space-4)
+	 * --ml-hero-lg-mobile-title-size: var(--ml-text-3xl)
+	 * --ml-hero-md-mobile-title-size: var(--ml-text-2xl)
 	 */
 
 	:host {
@@ -34753,25 +35601,25 @@ const heroSectionStyles = () => css`
 		}
 
 		.ml-hero--lg {
-			padding: var(--ml-space-16) var(--ml-space-4);
+			padding: var(--ml-hero-lg-mobile-padding, var(--ml-space-16) var(--ml-space-4));
 		}
 
 		.ml-hero--md {
-			padding: var(--ml-space-12) var(--ml-space-4);
+			padding: var(--ml-hero-md-mobile-padding, var(--ml-space-12) var(--ml-space-4));
 		}
 
 		.ml-hero--sm {
-			padding: var(--ml-space-8) var(--ml-space-4);
+			padding: var(--ml-hero-sm-mobile-padding, var(--ml-space-8) var(--ml-space-4));
 		}
 
 		.ml-hero--lg .ml-hero__title,
 		.ml-hero--lg ::slotted([slot="title"]) {
-			font-size: var(--ml-text-3xl);
+			font-size: var(--ml-hero-lg-mobile-title-size, var(--ml-text-3xl));
 		}
 
 		.ml-hero--md .ml-hero__title,
 		.ml-hero--md ::slotted([slot="title"]) {
-			font-size: var(--ml-text-2xl);
+			font-size: var(--ml-hero-md-mobile-title-size, var(--ml-text-2xl));
 		}
 	}
 `;
@@ -34809,36 +35657,37 @@ function pageHeaderTemplate(c) {
 	const hasDescription = !!(c.description || c.hasDescriptionSlot);
 	return html`
 		<header
+			part="base"
 			class=${classMap({
 		"ml-page-header": true,
 		[`ml-page-header--${c.variant}`]: true,
 		"ml-page-header--divider": c.divider
 	})}
 		>
-			<div class=${classMap({
+			<div part="breadcrumb" class=${classMap({
 		"ml-page-header__breadcrumb": true,
 		"ml-page-header__section--empty": !c.hasBreadcrumb
 	})}>
 				<slot name="breadcrumb"></slot>
 			</div>
 
-			<div class="ml-page-header__main">
-				<div class="ml-page-header__content">
-					<div class=${classMap({
+			<div part="main" class="ml-page-header__main">
+				<div part="content" class="ml-page-header__content">
+					<div part="title" class=${classMap({
 		"ml-page-header__title": true,
 		"ml-page-header__section--empty": !hasTitle
 	})}>
 						<slot name="title">${when(!!c.headerTitle, () => html`<h1>${c.headerTitle}</h1>`)}</slot>
 					</div>
 
-					<div class=${classMap({
+					<div part="description" class=${classMap({
 		"ml-page-header__description": true,
 		"ml-page-header__section--empty": !hasDescription
 	})}>
 						<slot name="description">${when(!!c.description, () => html`<p>${c.description}</p>`)}</slot>
 					</div>
 
-					<div class=${classMap({
+					<div part="meta" class=${classMap({
 		"ml-page-header__meta": true,
 		"ml-page-header__section--empty": !c.hasMeta
 	})}>
@@ -34846,7 +35695,7 @@ function pageHeaderTemplate(c) {
 					</div>
 				</div>
 
-				<div class=${classMap({
+				<div part="actions" class=${classMap({
 		"ml-page-header__actions": true,
 		"ml-page-header__section--empty": !c.hasActions
 	})}>
@@ -34854,7 +35703,7 @@ function pageHeaderTemplate(c) {
 				</div>
 			</div>
 
-			<div class=${classMap({
+			<div part="tabs" class=${classMap({
 		"ml-page-header__tabs": true,
 		"ml-page-header__section--empty": !c.hasTabs
 	})}>
@@ -35123,54 +35972,249 @@ PageHeaderComponent = __decorate([MelodicComponent({
 		"description"
 	]
 })], PageHeaderComponent);
+function sanitizeHref(url) {
+	const value = String(url ?? "");
+	return isSafeUrl(value) ? value : `unsafe:${value}`;
+}
+function pageSectionTemplate(c) {
+	const showHeader = !!(c.sectionTitle || c.subtitle || c.actionLabel || c.hasAction);
+	return html`
+		<section part="base" class=${classMap({
+		"ml-page-section": true,
+		[`ml-page-section--pad-${c.padding}`]: true
+	})}>
+			<div part="header" class=${classMap({
+		"ml-page-section__header": true,
+		"ml-page-section__header--hidden": !showHeader
+	})}>
+				<div part="heading" class="ml-page-section__heading">
+					${when(!!c.sectionTitle, () => html`
+						<h2 part="title" class="ml-page-section__title">${c.sectionTitle}</h2>
+					`)}
+					${when(!!c.subtitle, () => html`
+						<p part="subtitle" class="ml-page-section__subtitle">${c.subtitle}</p>
+					`)}
+				</div>
+				<div part="action" class="ml-page-section__action">
+					<slot name="action">
+						${when(!!c.actionLabel, () => html`
+							<a
+								part="action-link"
+								class="ml-page-section__action-link"
+								href=${sanitizeHref(c.actionHref)}
+								@click=${(event) => routeAnchorClick(event, sanitizeHref(c.actionHref))}
+							>${c.actionLabel}</a>
+						`)}
+					</slot>
+				</div>
+			</div>
+			<div part="content" class="ml-page-section__content">
+				<slot></slot>
+			</div>
+		</section>
+	`;
+}
+const pageSectionStyles = () => css`
+	/*
+	 * Tokens. Rules read each one with its default as the var() fallback,
+	 * so a value set on the element or inherited from any ancestor wins.
+	 *
+	 * Header spacing
+	 * --ml-page-section-gap: var(--ml-space-4)
+	 * --ml-page-section-heading-gap: var(--ml-space-1)
+	 *
+	 * Title
+	 * --ml-page-section-title-font: 'Cormorant Garamond', 'Georgia', serif
+	 * --ml-page-section-title-size: var(--ml-text-2xl)
+	 * --ml-page-section-title-weight: var(--ml-font-semibold)
+	 * --ml-page-section-title-color: var(--ml-color-text)
+	 * --ml-page-section-title-line-height: var(--ml-leading-tight)
+	 *
+	 * Subtitle
+	 * --ml-page-section-subtitle-font: var(--ml-font-sans)
+	 * --ml-page-section-subtitle-size: var(--ml-text-sm)
+	 * --ml-page-section-subtitle-color: var(--ml-color-text-muted)
+	 * --ml-page-section-subtitle-line-height: var(--ml-leading-normal)
+	 *
+	 * Action link
+	 * --ml-page-section-action-font: var(--ml-font-sans)
+	 * --ml-page-section-action-size: var(--ml-text-sm)
+	 * --ml-page-section-action-weight: var(--ml-font-medium)
+	 * --ml-page-section-action-color: var(--ml-color-primary)
+	 * --ml-page-section-action-hover-color: var(--ml-color-primary-hover)
+	 * --ml-page-section-action-transition: var(--ml-duration-150)
+	 *
+	 * Content padding variants
+	 * --ml-page-section-pad-sm: var(--ml-space-2) 0
+	 * --ml-page-section-pad-md: var(--ml-space-4) 0
+	 * --ml-page-section-pad-lg: var(--ml-space-6) 0
+	 */
+
+	:host {
+		display: block;
+	}
+
+	.ml-page-section__header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--ml-page-section-gap, var(--ml-space-4));
+		margin-bottom: var(--ml-page-section-gap, var(--ml-space-4));
+	}
+
+	/* Header is always rendered (so the action slot's slotchange can fire);
+	   an empty header is hidden instead of omitted. */
+	.ml-page-section__header--hidden {
+		display: none;
+	}
+
+	.ml-page-section__heading {
+		display: flex;
+		flex-direction: column;
+		gap: var(--ml-page-section-heading-gap, var(--ml-space-1));
+	}
+
+	.ml-page-section__title {
+		margin: 0;
+		font-family: var(--ml-page-section-title-font, 'Cormorant Garamond', 'Georgia', serif);
+		font-size: var(--ml-page-section-title-size, var(--ml-text-2xl));
+		font-weight: var(--ml-page-section-title-weight, var(--ml-font-semibold));
+		color: var(--ml-page-section-title-color, var(--ml-color-text));
+		line-height: var(--ml-page-section-title-line-height, var(--ml-leading-tight));
+	}
+
+	.ml-page-section__subtitle {
+		margin: 0;
+		font-family: var(--ml-page-section-subtitle-font, var(--ml-font-sans));
+		font-size: var(--ml-page-section-subtitle-size, var(--ml-text-sm));
+		color: var(--ml-page-section-subtitle-color, var(--ml-color-text-muted));
+		line-height: var(--ml-page-section-subtitle-line-height, var(--ml-leading-normal));
+	}
+
+	.ml-page-section__action {
+		flex-shrink: 0;
+	}
+
+	.ml-page-section__action-link {
+		font-family: var(--ml-page-section-action-font, var(--ml-font-sans));
+		font-size: var(--ml-page-section-action-size, var(--ml-text-sm));
+		font-weight: var(--ml-page-section-action-weight, var(--ml-font-medium));
+		color: var(--ml-page-section-action-color, var(--ml-color-primary));
+		text-decoration: none;
+		transition: color var(--ml-page-section-action-transition, var(--ml-duration-150)) var(--ml-ease-in-out);
+	}
+
+	.ml-page-section__action-link:hover {
+		color: var(--ml-page-section-action-hover-color, var(--ml-color-primary-hover));
+		text-decoration: underline;
+	}
+
+	/* Padding variants */
+	.ml-page-section--pad-none .ml-page-section__content {
+		padding: 0;
+	}
+
+	.ml-page-section--pad-sm .ml-page-section__content {
+		padding: var(--ml-page-section-pad-sm, var(--ml-space-2) 0);
+	}
+
+	.ml-page-section--pad-md .ml-page-section__content {
+		padding: var(--ml-page-section-pad-md, var(--ml-space-4) 0);
+	}
+
+	.ml-page-section--pad-lg .ml-page-section__content {
+		padding: var(--ml-page-section-pad-lg, var(--ml-space-6) 0);
+	}
+`;
+var PageSectionComponent = class PageSectionComponent$1 {
+	constructor() {
+		this.sectionTitle = "";
+		this.subtitle = "";
+		this.actionLabel = "";
+		this.actionHref = "";
+		this.padding = "md";
+		this.hasAction = false;
+	}
+	get title() {
+		return this.sectionTitle;
+	}
+	set title(value) {
+		warnDeprecatedTitleOnce("ml-page-section", "section-title");
+		this.sectionTitle = value;
+	}
+	onCreate() {
+		const shadow = this.elementRef.shadowRoot;
+		if (!shadow) return;
+		watchSlotPresence(shadow, (name, hasContent) => {
+			if (name === "action") this.hasAction = hasContent;
+		});
+	}
+};
+PageSectionComponent = __decorate([MelodicComponent({
+	selector: "ml-page-section",
+	template: pageSectionTemplate,
+	styles: pageSectionStyles,
+	attributes: [
+		"section-title",
+		"title",
+		"subtitle",
+		"action-label",
+		"action-href",
+		"padding"
+	]
+})], PageSectionComponent);
+defineLegacyAliases(PageSectionComponent.prototype, "ml-page-section", {
+	"action-label": "actionLabel",
+	"action-href": "actionHref"
+});
 function loginPageTemplate(c) {
 	const isSplit = c.variant === "split";
 	const cardContent = html`
-		<div class="ml-auth__logo">
+		<div part="logo" class="ml-auth__logo">
 			<slot name="logo"></slot>
 		</div>
 
-		<div class="ml-auth__header">
+		<div part="header" class="ml-auth__header">
 			<!-- Native slot fallback keeps header-slot presence reactive: content
 			     assigned after mount projects and hides the default title, with no
 			     render-time querySelector snapshot involved. -->
 			<slot name="header">
-				<h1 class="ml-auth__title">${c.pageTitle}</h1>
-				<p class="ml-auth__description">${c.description}</p>
+				<h1 part="title" class="ml-auth__title">${c.pageTitle}</h1>
+				<p part="description" class="ml-auth__description">${c.description}</p>
 			</slot>
 		</div>
 
-		<div class="ml-auth__social">
+		<div part="social" class="ml-auth__social">
 			<slot name="social"></slot>
 		</div>
 
-		<div class="ml-auth__form">
+		<div part="form" class="ml-auth__form">
 			<slot name="form"></slot>
 		</div>
 
-		<div class="ml-auth__footer">
+		<div part="footer" class="ml-auth__footer">
 			<slot name="footer"></slot>
 		</div>
 	`;
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-auth": true,
 		"ml-auth--centered": !isSplit,
 		"ml-auth--split": isSplit
 	})}>
 			${when(isSplit, () => html`
-					<div class="ml-auth__form-side">
-						<div class="ml-auth__card">
+					<div part="form-side" class="ml-auth__form-side">
+						<div part="card" class="ml-auth__card">
 							${cardContent}
 						</div>
 					</div>
-					<div class="ml-auth__brand-side">
-						<div class="ml-auth__brand-content">
+					<div part="brand-side" class="ml-auth__brand-side">
+						<div part="brand-content" class="ml-auth__brand-content">
 							<slot name="brand"></slot>
 						</div>
 					</div>
 				`, () => html`
-					<div class="ml-auth__card">
+					<div part="card" class="ml-auth__card">
 						${cardContent}
 					</div>
 				`)}
@@ -35444,51 +36488,51 @@ LoginPageComponent = __decorate([MelodicComponent({
 function signupPageTemplate(c) {
 	const isSplit = c.variant === "split";
 	const cardContent = html`
-		<div class="ml-auth__logo">
+		<div part="logo" class="ml-auth__logo">
 			<slot name="logo"></slot>
 		</div>
 
-		<div class="ml-auth__header">
+		<div part="header" class="ml-auth__header">
 			<!-- Native slot fallback keeps header-slot presence reactive: content
 			     assigned after mount projects and hides the default title, with no
 			     render-time querySelector snapshot involved. -->
 			<slot name="header">
-				<h1 class="ml-auth__title">${c.pageTitle}</h1>
-				<p class="ml-auth__description">${c.description}</p>
+				<h1 part="title" class="ml-auth__title">${c.pageTitle}</h1>
+				<p part="description" class="ml-auth__description">${c.description}</p>
 			</slot>
 		</div>
 
-		<div class="ml-auth__social">
+		<div part="social" class="ml-auth__social">
 			<slot name="social"></slot>
 		</div>
 
-		<div class="ml-auth__form">
+		<div part="form" class="ml-auth__form">
 			<slot name="form"></slot>
 		</div>
 
-		<div class="ml-auth__footer">
+		<div part="footer" class="ml-auth__footer">
 			<slot name="footer"></slot>
 		</div>
 	`;
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 		"ml-auth": true,
 		"ml-auth--centered": !isSplit,
 		"ml-auth--split": isSplit
 	})}>
 			${when(isSplit, () => html`
-					<div class="ml-auth__form-side">
-						<div class="ml-auth__card">
+					<div part="form-side" class="ml-auth__form-side">
+						<div part="card" class="ml-auth__card">
 							${cardContent}
 						</div>
 					</div>
-					<div class="ml-auth__brand-side">
-						<div class="ml-auth__brand-content">
+					<div part="brand-side" class="ml-auth__brand-side">
+						<div part="brand-content" class="ml-auth__brand-content">
 							<slot name="brand"></slot>
 						</div>
 					</div>
 				`, () => html`
-					<div class="ml-auth__card">
+					<div part="card" class="ml-auth__card">
 						${cardContent}
 					</div>
 				`)}
@@ -35546,6 +36590,7 @@ function dashboardPageTemplate(c) {
 			</ml-page-header>
 
 			<div
+				part="base"
 				class=${classMap({
 		"ml-dashboard": true,
 		[`ml-dashboard--${c.layout}`]: true,
@@ -35553,18 +36598,18 @@ function dashboardPageTemplate(c) {
 	})}
 			>
 				${when(c.hasMetrics, () => html`
-					<div class="ml-dashboard__metrics">
+					<div part="metrics" class="ml-dashboard__metrics">
 						<slot name="metrics"></slot>
 					</div>
 				`)}
 
-				<div class="ml-dashboard__body">
-					<div class="ml-dashboard__main">
+				<div part="body" class="ml-dashboard__body">
+					<div part="main" class="ml-dashboard__main">
 						<slot name="main"></slot>
 					</div>
 
 					${when(showAside, () => html`
-						<div class="ml-dashboard__aside">
+						<div part="aside" class="ml-dashboard__aside">
 							<slot name="aside"></slot>
 						</div>
 					`)}
@@ -35743,6 +36788,6 @@ DashboardPageComponent = __decorate([MelodicComponent({
 		"layout"
 	]
 })], DashboardPageComponent);
-export { APP_CONFIG, AbortError, AbstractControl, ActivityFeedComponent, ActivityFeedItemComponent, AlertComponent, AppShellComponent, AutocompleteComponent, AvatarComponent, BadgeComponent, BadgeGroupComponent, Binding, BreadcrumbComponent, BreadcrumbItemComponent, ButtonComponent, ButtonGroupComponent, ButtonGroupItemComponent, CalendarComponent, CalendarViewComponent, CardComponent, CheckboxComponent, ComponentBase, ComponentStateBaseService, ContainerComponent, DashboardPageComponent, DatePickerComponent, DateTimePickerComponent, DialogComponent, DialogRef, DialogService, Directive, DividerComponent, DrawerComponent, DropdownComponent, DropdownGroupComponent, DropdownItemComponent, DropdownSeparatorComponent, EffectsBase, FileIconComponent, FileUploadComponent, FileUploadItemComponent, FormArray, FormControl, FormFieldComponent, FormGroup, HeroSectionComponent, HttpBaseError, HttpClient, HttpError, IconComponent, Inject, Injectable, InjectionEngine, Injector, InputComponent, ListComponent, ListItemComponent, LoginPageComponent, MelodicComponent, NetworkError, PageHeaderComponent, PaginationComponent, PopoverComponent, ProgressComponent, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RadioCardComponent, RadioCardGroupComponent, RadioComponent, RadioGroupComponent, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, SelectComponent, Service, SidebarComponent, SidebarGroupComponent, SidebarItemComponent, SignalEffect, SignalStoreService, SignupPageComponent, SliderComponent, SpinnerComponent, StackComponent, StepComponent, StepPanelComponent, StepsComponent, TabComponent, TabPanelComponent, TableComponent, TabsComponent, TagComponent, TemplateResult, TextareaComponent, TimePickerComponent, ToastComponent, ToastContainerComponent, ToastService, ToggleComponent, TooltipComponent, Validators, VirtualScroller, activityFeedItemStyles, activityFeedItemTemplate, activityFeedStyles, activityFeedTemplate, allTokens, announce, appShellStyles, appShellTemplate, appendQueryParams, applyGlobalStyles, applyTheme, arrow, attributeNames, attributeTypes, autoUpdate, autocompleteStyles, autocompleteTemplate, baseThemeCss, batch, bootstrap, borderTokens, breadcrumbItemStyles, breadcrumbItemTemplate, breadcrumbStyles, breadcrumbTemplate, breakpointTokens, breakpoints, buildPathFromRoute, calendarViewStyles, calendarViewTemplate, canReferenceElement, checkboxAdapter, classMap, clearCrossRootDescription, clickOutside, colorTokens, componentBaseStyles, computePosition, computed, containerStyles, containerTemplate, createAction, createAsyncValidator, createBrandTheme, createDeactivateGuard, createFocusTrap, createFormArray, createFormControl, createFormGroup, createGuard, createLiveRegion, createReducer, createResolver, createState, createTheme, createToken, createValidator, css, darkTheme, darkThemeCss, dashboardPageStyles, dashboardPageTemplate, defineConfig, defineLegacyAliases, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, drawerStyles, drawerTemplate, dropdownGroupStyles, dropdownGroupTemplate, dropdownItemStyles, dropdownItemTemplate, dropdownSeparatorStyles, dropdownSeparatorTemplate, dropdownStyles, dropdownTemplate, effect, emit, environment, findRouteByName, flip, focusFirst, focusLast, focusTrap, focusVisible, formControlDirective, formFieldStyles, formFieldTemplate, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getColorForExtension, getComponentDefinition, getComponentDefinitions, getDeepActiveElement, getEnvironment, getFirstFocusable, getFocusableControl, getFocusableElements, getGlobalMessage, getLastFocusable, getRegisteredDirectives, getResolvedTheme, getTheme, getTokenKey, hasAttributeDirective, hasLightSlot, heroSectionStyles, heroSectionTemplate, html, inject, injectOptional, injectTheme, installConsoleApi, installHistoryEvents, isDeepFocusWithin, isDevMode, isDirective, isFocusVisible, isSafeUrl, isSignal, lightTheme, lightThemeCss, listItemStyles, listItemTemplate, listStyles, listTemplate, live, loginPageStyles, loginPageTemplate, matchRouteTree, modelDirective, newID, offset, onAction, onThemeChange, pageHeaderStyles, pageHeaderTemplate, paginationStyles, paginationTemplate, parseUrlParts, portalDirective, primitiveColors, progressStyles, progressTemplate, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resetStyles, resolveEnvironment, resolveMessage, routerLinkDirective, selectStyles, selectTemplate, setActiveComponent, setActiveEffect, setCrossRootActiveDescendant, setCrossRootDescription, setCrossRootLabel, setDefaultMessage, setDevMode, shadowTokens, shift, sidebarGroupStyles, sidebarGroupTemplate, sidebarItemStyles, sidebarItemTemplate, sidebarStyles, sidebarTemplate, signal, signupPageStyles, signupPageTemplate, sliderStyles, sliderTemplate, spacingTokens, stepPanelStyles, stepPanelTemplate, stepStyles, stepTemplate, stepsStyles, stepsTemplate, styleMap, supportsAriaElementReferences, svg, tabPanelStyles, tabPanelTemplate, tabStyles, tabTemplate, tableStyles, tableTemplate, tabsStyles, tabsTemplate, textAdapter, toastContainerStyles, toastContainerTemplate, toastStyles, toastTemplate, toggleTheme, tokensToCss, tooltipDirective, transitionTokens, typographyTokens, unregisterAttributeDirective, unsafeHTML, untracked, visuallyHiddenStyles, warnDeprecatedOnce, warnDeprecatedTitleOnce, watchLightSlots, watchSlotPresence, when };
+export { APP_CONFIG, AbortError, AbstractControl, ActivityFeedComponent, ActivityFeedItemComponent, AlertComponent, AppShellComponent, AutocompleteComponent, AvatarComponent, BadgeComponent, BadgeGroupComponent, Binding, BreadcrumbComponent, BreadcrumbItemComponent, ButtonComponent, ButtonGroupComponent, ButtonGroupItemComponent, CalendarComponent, CalendarViewComponent, CardComponent, CheckboxComponent, ComponentBase, ComponentStateBaseService, ContainerComponent, DashboardPageComponent, DatePickerComponent, DateTimePickerComponent, DialogComponent, DialogRef, DialogService, Directive, DividerComponent, DrawerComponent, DropdownComponent, DropdownGroupComponent, DropdownItemComponent, DropdownSeparatorComponent, EffectsBase, FileIconComponent, FileUploadComponent, FileUploadItemComponent, FormArray, FormControl, FormFieldComponent, FormGroup, HeroSectionComponent, HttpBaseError, HttpClient, HttpError, IconComponent, Inject, Injectable, InjectionEngine, Injector, InputComponent, ListComponent, ListItemComponent, LoginPageComponent, MelodicComponent, NetworkError, PageHeaderComponent, PageSectionComponent, PaginationComponent, PopoverComponent, ProfileCardComponent, ProgressComponent, ROUTE_CONTEXT_EVENT, RX_ACTION_PROVIDERS, RX_EFFECTS_PROVIDERS, RX_INIT_STATE, RX_STATE_DEBUG, RadioCardComponent, RadioCardGroupComponent, RadioComponent, RadioGroupComponent, RouteContextEvent, RouteContextService, RouteMatcher, RouterLinkComponent, RouterLinkCore, RouterOutletComponent, RouterService, SIGNAL_MARKER, SelectComponent, Service, SidebarComponent, SidebarGroupComponent, SidebarItemComponent, SignalEffect, SignalStoreService, SignupPageComponent, SliderComponent, SpinnerComponent, StackComponent, StatCardComponent, StepComponent, StepPanelComponent, StepsComponent, TabComponent, TabPanelComponent, TableComponent, TabsComponent, TagComponent, TemplateResult, TextareaComponent, TimePickerComponent, ToastComponent, ToastContainerComponent, ToastService, ToggleComponent, TooltipComponent, Validators, VirtualScroller, activityFeedItemStyles, activityFeedItemTemplate, activityFeedStyles, activityFeedTemplate, allTokens, announce, appShellStyles, appShellTemplate, appendQueryParams, applyGlobalStyles, applyTheme, arrow, attributeNames, attributeTypes, autoUpdate, autocompleteStyles, autocompleteTemplate, baseThemeCss, batch, bootstrap, borderTokens, breadcrumbItemStyles, breadcrumbItemTemplate, breadcrumbStyles, breadcrumbTemplate, breakpointTokens, breakpoints, buildPathFromRoute, calendarViewStyles, calendarViewTemplate, canReferenceElement, checkboxAdapter, classMap, clearCrossRootDescription, clickOutside, colorTokens, componentBaseStyles, computePosition, computed, containerStyles, containerTemplate, createAction, createAsyncValidator, createBrandTheme, createDeactivateGuard, createFocusTrap, createFormArray, createFormControl, createFormGroup, createGuard, createLiveRegion, createReducer, createResolver, createState, createTheme, createToken, createValidator, css, darkTheme, darkThemeCss, dashboardPageStyles, dashboardPageTemplate, defineConfig, defineLegacyAliases, describeToken, devWarn, directive, disposeContainerParts, disposeDirectiveState, disposePart, disposeParts, drawerStyles, drawerTemplate, dropdownGroupStyles, dropdownGroupTemplate, dropdownItemStyles, dropdownItemTemplate, dropdownSeparatorStyles, dropdownSeparatorTemplate, dropdownStyles, dropdownTemplate, effect, emit, environment, findRouteByName, flip, focusFirst, focusLast, focusTrap, focusVisible, formControlDirective, formFieldStyles, formFieldTemplate, getActiveComponent, getActiveEffect, getAdapter, getAttributeDirective, getColorForExtension, getComponentDefinition, getComponentDefinitions, getDeepActiveElement, getEnvironment, getFirstFocusable, getFocusableControl, getFocusableElements, getGlobalMessage, getLastFocusable, getRegisteredDirectives, getResolvedTheme, getTheme, getTokenKey, hasAttributeDirective, hasLightSlot, heroSectionStyles, heroSectionTemplate, html, inject, injectOptional, injectTheme, installConsoleApi, installHistoryEvents, isDeepFocusWithin, isDevMode, isDirective, isFocusVisible, isSafeUrl, isSignal, lightTheme, lightThemeCss, listItemStyles, listItemTemplate, listStyles, listTemplate, live, loginPageStyles, loginPageTemplate, matchRouteTree, modelDirective, newID, offset, onAction, onThemeChange, pageHeaderStyles, pageHeaderTemplate, paginationStyles, paginationTemplate, parseUrlParts, portalDirective, primitiveColors, progressStyles, progressTemplate, props, provideConfig, provideHttp, provideRX, provideRouter, radioAdapter, refreshGlobalStyles, registerAdapter, registerAttributeDirective, registerDefaultMessages, render, repeat, repeatRaw, resetDevWarnings, resetStyles, resolveEnvironment, resolveMessage, routerLinkDirective, selectStyles, selectTemplate, setActiveComponent, setActiveEffect, setCrossRootActiveDescendant, setCrossRootDescription, setCrossRootLabel, setDefaultMessage, setDevMode, shadowTokens, shift, sidebarGroupStyles, sidebarGroupTemplate, sidebarItemStyles, sidebarItemTemplate, sidebarStyles, sidebarTemplate, signal, signupPageStyles, signupPageTemplate, sliderStyles, sliderTemplate, spacingTokens, stepPanelStyles, stepPanelTemplate, stepStyles, stepTemplate, stepsStyles, stepsTemplate, styleMap, supportsAriaElementReferences, svg, tabPanelStyles, tabPanelTemplate, tabStyles, tabTemplate, tableStyles, tableTemplate, tabsStyles, tabsTemplate, textAdapter, toastContainerStyles, toastContainerTemplate, toastStyles, toastTemplate, toggleTheme, tokensToCss, tooltipDirective, transitionTokens, typographyTokens, unregisterAttributeDirective, unsafeHTML, untracked, visuallyHiddenStyles, warnDeprecatedOnce, warnDeprecatedTitleOnce, watchLightSlots, watchSlotPresence, when };
 
 //# sourceMappingURL=melodic-components.js.map
