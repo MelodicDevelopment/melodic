@@ -18,8 +18,8 @@ import { profileCardStyles } from './profile-card.styles.js';
  *   avatar-size="lg"
  * >
  *   <div slot="details">
- *     <div class="detail-row"><ml-icon icon="envelope" size="sm"></ml-icon> sarah@example.com</div>
- *     <div class="detail-row"><ml-icon icon="phone" size="sm"></ml-icon> (555) 123-4567</div>
+ *     <div part="base" class="detail-row"><ml-icon icon="envelope" size="sm"></ml-icon> sarah@example.com</div>
+ *     <div part="base" class="detail-row"><ml-icon icon="phone" size="sm"></ml-icon> (555) 123-4567</div>
  *   </div>
  *   <div slot="tags">
  *     <ml-tag>Women's Ministry</ml-tag>

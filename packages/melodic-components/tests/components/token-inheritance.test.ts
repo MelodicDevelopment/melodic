@@ -137,4 +137,37 @@ describe('no component declares a rule-read token on its own :host', () => {
 
 		expect(offenders).toEqual([]);
 	});
+
+	/**
+	 * A variant or size class that declares the public token shadows every value
+	 * set from outside: `--ml-button-bg` was ignored on every button. Classes set
+	 * a private `--_ml-*` property instead, which the rules read after the public one.
+	 */
+	it('no variant or size class declares one of its own public tokens', () => {
+		const offenders: string[] = [];
+
+		for (const file of styleFiles(root)) {
+			const source = readFileSync(file, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+			for (const [, selector, body] of source.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+				const block = /\.(?:ml-)?([a-z-]+?)--[a-z0-9]/.exec(selector)?.[1] ?? (/:host\(\[/.test(selector) ? relative(root, file).split('/').pop()!.split('.')[0] : null);
+				for (const [, token] of block ? body.matchAll(/^\s*(--ml-[\w-]+)\s*:/gm) : []) {
+					if (token.startsWith(`--ml-${block}-`)) {
+						offenders.push(`${relative(root, file)}: ${selector.trim()} { ${token} }`);
+					}
+				}
+			}
+		}
+
+		expect(offenders).toEqual([]);
+	});
+
+	it('every component template exposes parts', () => {
+		const templates = (dir: string): string[] =>
+			readdirSync(dir).flatMap((name) => {
+				const full = join(dir, name);
+				return statSync(full).isDirectory() ? templates(full) : name.endsWith('.template.ts') ? [full] : [];
+			});
+
+		expect(templates(root).filter((file) => readFileSync(file, 'utf-8').includes('class=') && !readFileSync(file, 'utf-8').includes('part='))).toEqual([]);
+	});
 });

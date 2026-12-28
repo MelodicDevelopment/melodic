@@ -10,6 +10,7 @@ export function renderEventPill(c: CalendarViewComponent, event: CalendarEvent, 
 	// pill a button role, a tab stop and Enter/Space activation.
 	return html`
 		<div
+			part="event-pill"
 			class=${classMap({
 				'ml-cv__event-pill': true,
 				[`ml-cv__event-pill--${color}`]: true
@@ -21,9 +22,9 @@ export function renderEventPill(c: CalendarViewComponent, event: CalendarEvent, 
 			@keydown=${(e: KeyboardEvent) => c.handleEventKeyDown(event, e)}
 		>
 			${when(!event.allDay && getEventDays(event).first === iso, () => html`
-				<span class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
+				<span part="event-pill-time" class="ml-cv__event-pill-time">${formatTime(event.start)}</span>
 			`)}
-			<span class="ml-cv__event-pill-title">${event.title}</span>
+			<span part="event-pill-title" class="ml-cv__event-pill-title">${event.title}</span>
 		</div>
 	`;
 }
@@ -39,12 +40,12 @@ export function renderMonthView(c: CalendarViewComponent) {
 	const weekStartsOn = c.weekStartsOn;
 
 	return html`
-		<div class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
-			<div class="ml-cv__weekday-header" role="row">
+		<div part="month" class="ml-cv__month" role="grid" aria-label=${c.headerTitle}>
+			<div part="weekday-header" class="ml-cv__weekday-header" role="row">
 				${repeat(headers, (h: { short: string; full: string }) => h.short, (h: { short: string; full: string }, i: number) => {
 					const dayIndex = (weekStartsOn + i) % 7;
 					return html`
-						<div class=${classMap({
+						<div part="weekday" class=${classMap({
 							'ml-cv__weekday': true,
 							'ml-cv__weekday--today': dayIndex === todayDayIndex
 						})} role="columnheader" aria-label=${h.full}>${h.short}</div>
@@ -52,14 +53,15 @@ export function renderMonthView(c: CalendarViewComponent) {
 				})}
 			</div>
 
-			<div class="ml-cv__month-grid" role="rowgroup">
-				${repeat(weeks, (week: CalendarDayCell[]) => week[0].iso, (week: CalendarDayCell[]) => html`<div class="ml-cv__week-row" role="row">
+			<div part="month-grid" class="ml-cv__month-grid" role="rowgroup">
+				${repeat(weeks, (week: CalendarDayCell[]) => week[0].iso, (week: CalendarDayCell[]) => html`<div part="week-row" class="ml-cv__week-row" role="row">
 				${repeat(week, (day: CalendarDayCell) => day.iso, (day: CalendarDayCell) => {
 					const visible = day.events.slice(0, c.maxVisibleEvents);
 					const overflow = day.events.length - c.maxVisibleEvents;
 
 					return html`
 						<div
+							part="day-cell"
 							class=${classMap({
 								'ml-cv__day-cell': true,
 								'ml-cv__day-cell--other-month': !day.isCurrentMonth
@@ -71,16 +73,17 @@ export function renderMonthView(c: CalendarViewComponent) {
 							@click=${() => c.handleDateClick(day.iso)}
 							@keydown=${(e: KeyboardEvent) => c.handleDayKeyDown(day.iso, e)}
 						>
-							<div class=${classMap({
+							<div part="day-number" class=${classMap({
 								'ml-cv__day-number': true,
 								'ml-cv__day-number--today': day.isToday
 							})}>${day.date}</div>
 
-							<div class="ml-cv__day-events">
+							<div part="day-events" class="ml-cv__day-events">
 								${repeat(visible, (e: CalendarEvent) => e.id, (e: CalendarEvent) => renderEventPill(c, e, day.iso))}
 								${when(overflow > 0, () => html`
 									<button
 										type="button"
+										part="more-link"
 										class="ml-cv__more-link"
 										@click=${(e: Event) => { e.stopPropagation(); c.showMoreEvents(day.iso); }}
 									>${overflow} more...</button>
@@ -89,6 +92,7 @@ export function renderMonthView(c: CalendarViewComponent) {
 
 							<button
 								type="button"
+								part="day-add"
 								class="ml-cv__day-add"
 								aria-label="Add event"
 								@click=${(e: Event) => { e.stopPropagation(); c.handleAddEventOnDate(day.iso); }}

@@ -3,8 +3,8 @@ import type { BreadcrumbComponent } from './breadcrumb.component.js';
 
 export function breadcrumbTemplate(_c: BreadcrumbComponent) {
 	return html`
-		<nav class="ml-breadcrumb" aria-label="Breadcrumb">
-			<ol class="ml-breadcrumb__list">
+		<nav part="base" class="ml-breadcrumb" aria-label="Breadcrumb">
+			<ol part="list" class="ml-breadcrumb__list">
 				<slot></slot>
 			</ol>
 		</nav>

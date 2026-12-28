@@ -192,8 +192,11 @@ export abstract class ComponentBase extends HTMLElement {
 		this._disposables = pending?.disposables ?? new Set();
 		this._selectCache = pending?.selectCache ?? new Map();
 		this._root = this.attachShadow({ mode: 'open' });
-		applyGlobalStyles(this._root);
 		this._style = this.renderStyles();
+		// After the component's own styles, so that for rules of equal
+		// specificity the application's stylesheet wins — whether the
+		// component was created before or after the global sheets loaded.
+		applyGlobalStyles(this._root);
 
 		// Property observation and onInit run inside this component's ownership
 		// scope so resources created there (computeds, forms, selects) are
@@ -618,10 +621,9 @@ export abstract class ComponentBase extends HTMLElement {
 		const atHome = this.ownerDocument === document;
 
 		let sheets: CSSStyleSheet[] | null = null;
-		const texts: string[] = [...getGlobalStyleTexts()];
-		if (componentStyles) {
-			texts.push(getComponentStyleText(componentStyles));
-		}
+		// Global styles last, as in the constructor: the application's rules win.
+		const texts: string[] = componentStyles ? [getComponentStyleText(componentStyles)] : [];
+		texts.push(...getGlobalStyleTexts());
 
 		if (texts.length === 0) {
 			return;
@@ -630,10 +632,7 @@ export abstract class ComponentBase extends HTMLElement {
 		if (atHome) {
 			const componentSheet = componentStyles ? getComponentStyleSheet(componentStyles) : null;
 			if (!componentStyles || componentSheet) {
-				sheets = [...getGlobalStyleSheets()];
-				if (componentSheet) {
-					sheets.push(componentSheet);
-				}
+				sheets = [...(componentSheet ? [componentSheet] : []), ...getGlobalStyleSheets()];
 			}
 		} else {
 			sheets = getStyleSheetsForDocument(this.ownerDocument, texts);

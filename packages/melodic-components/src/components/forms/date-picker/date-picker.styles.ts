@@ -56,6 +56,14 @@ export const datePickerStyles = () => css`
 	 * Transition
 	 * --ml-date-picker-transition-duration: var(--ml-duration-150)
 	 * --ml-date-picker-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-date-picker-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-date-picker-sm-font-size: var(--ml-text-sm)
+	 * --ml-date-picker-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-date-picker-md-font-size: var(--ml-text-sm)
+	 * --ml-date-picker-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-date-picker-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -143,18 +151,18 @@ export const datePickerStyles = () => css`
 
 	/* Sizes */
 	.ml-date-picker--sm .ml-date-picker__input {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-date-picker--md .ml-date-picker__input {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-date-picker--lg .ml-date-picker__input {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-date-picker-padding, var(--ml-date-picker-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-date-picker-font-size, var(--ml-date-picker-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Calendar button */

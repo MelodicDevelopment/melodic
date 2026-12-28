@@ -9,6 +9,13 @@ export const iconStyles = () => css`
 	 * --ml-icon-size: 24px
 	 *
 	 * --ml-icon-color: currentColor
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-icon-xs-size: 12px
+	 * --ml-icon-sm-size: 16px
+	 * --ml-icon-md-size: 24px
+	 * --ml-icon-lg-size: 32px
+	 * --ml-icon-xl-size: 48px
 	 */
 
 	:host {
@@ -20,24 +27,24 @@ export const iconStyles = () => css`
 	}
 
 	:host([size='xs']) {
-		--ml-icon-size: 12px;
+		--_ml-icon-size: var(--ml-icon-xs-size, 12px);
 	}
 	:host([size='sm']) {
-		--ml-icon-size: 16px;
+		--_ml-icon-size: var(--ml-icon-sm-size, 16px);
 	}
 	:host([size='md']) {
-		--ml-icon-size: 24px;
+		--_ml-icon-size: var(--ml-icon-md-size, 24px);
 	}
 	:host([size='lg']) {
-		--ml-icon-size: 32px;
+		--_ml-icon-size: var(--ml-icon-lg-size, 32px);
 	}
 	:host([size='xl']) {
-		--ml-icon-size: 48px;
+		--_ml-icon-size: var(--ml-icon-xl-size, 48px);
 	}
 
 	i {
 		font-style: normal;
-		font-size: var(--ml-icon-size, 24px);
+		font-size: var(--ml-icon-size, var(--_ml-icon-size, 24px));
 		line-height: 1;
 		speak: never;
 		-webkit-font-smoothing: antialiased;

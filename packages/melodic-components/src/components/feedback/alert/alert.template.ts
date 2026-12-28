@@ -4,19 +4,20 @@ import type { AlertComponent } from './alert.component.js';
 export function alertTemplate(c: AlertComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-alert': true,
 				[`ml-alert--${c.variant}`]: true
 			})}
 			role="alert"
 		>
-			<div class="ml-alert__icon">
+			<div part="icon" class="ml-alert__icon">
 				<slot name="icon">${c.renderDefaultIcon()}</slot>
 			</div>
 
-			<div class="ml-alert__content">
-				${when(!!c.alertTitle, () => html`<div class="ml-alert__title">${c.alertTitle}</div>`)}
-				<div class="ml-alert__message">
+			<div part="content" class="ml-alert__content">
+				${when(!!c.alertTitle, () => html`<div part="title" class="ml-alert__title">${c.alertTitle}</div>`)}
+				<div part="message" class="ml-alert__message">
 					<slot></slot>
 				</div>
 			</div>
@@ -24,7 +25,7 @@ export function alertTemplate(c: AlertComponent) {
 			${when(
 				c.dismissible,
 				() => html`
-					<button class="ml-alert__dismiss" @click=${c.handleDismiss} aria-label="Dismiss">
+					<button part="dismiss" class="ml-alert__dismiss" @click=${c.handleDismiss} aria-label="Dismiss">
 						<ml-icon icon="x" size="sm"></ml-icon>
 					</button>
 				`

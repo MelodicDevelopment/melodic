@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect } from 'vitest';
-import { applyGlobalStyles, refreshGlobalStyles } from '../../src/components';
+import { applyGlobalStyles, MelodicComponent, refreshGlobalStyles } from '../../src/components';
+import { css, html } from '../../src/template';
 
 const addStyle = (css: string): HTMLStyleElement => {
 	const style = document.createElement('style');
@@ -71,5 +72,19 @@ describe('refreshGlobalStyles()', () => {
 
 		await refreshing;
 		expect(rules(root)).toEqual(['.a']);
+	});
+
+	it('puts global sheets after the component styles, whenever the component was created', async () => {
+		@MelodicComponent({ selector: 'global-order', template: () => html`<p></p>`, styles: () => css`.own { color: blue }` })
+		class GlobalOrder {}
+		void GlobalOrder;
+
+		const before = document.createElement('global-order');
+		addStyle('.global { color: red }');
+		await refreshGlobalStyles();
+		const after = document.createElement('global-order');
+
+		expect(rules(before.shadowRoot!)).toEqual(['.own', '.global']);
+		expect(rules(after.shadowRoot!)).toEqual(['.own', '.global']);
 	});
 });

@@ -59,6 +59,23 @@ export const progressStyles = () => css`
 	 * --ml-progress-half-label-color: var(--ml-color-text-muted)
 	 * --ml-progress-half-label-margin-top: var(--ml-space-0-5)
 	 * --ml-progress-half-center-padding-bottom: var(--ml-space-1)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-progress-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-circle-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-circle-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-circle-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-circle-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-half-primary-fill-color: var(--ml-color-primary)
+	 * --ml-progress-half-success-fill-color: var(--ml-color-success)
+	 * --ml-progress-half-warning-fill-color: var(--ml-color-warning)
+	 * --ml-progress-half-error-fill-color: var(--ml-color-error)
+	 * --ml-progress-circle-lg-label-font-size: var(--ml-text-sm)
+	 * --ml-progress-circle-lg-label-margin-top: var(--ml-space-1)
+	 * --ml-progress-half-lg-label-font-size: var(--ml-text-sm)
 	 */
 
 	:host {
@@ -127,7 +144,7 @@ export const progressStyles = () => css`
 
 	.ml-progress__fill {
 		height: 100%;
-		background-color: var(--ml-progress-fill-color, var(--ml-color-primary));
+		background-color: var(--ml-progress-fill-color, var(--_ml-progress-fill-color, var(--ml-color-primary)));
 		border-radius: var(--ml-progress-fill-radius, var(--ml-radius-full));
 		transition: width var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
@@ -180,19 +197,19 @@ export const progressStyles = () => css`
 
 	/* Linear color variants */
 	.ml-progress--primary .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-primary);
+		--_ml-progress-fill-color: var(--ml-progress-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress--success .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-success);
+		--_ml-progress-fill-color: var(--ml-progress-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress--warning .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-warning);
+		--_ml-progress-fill-color: var(--ml-progress-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress--error .ml-progress__fill {
-		--ml-progress-fill-color: var(--ml-color-error);
+		--_ml-progress-fill-color: var(--ml-progress-error-fill-color, var(--ml-color-error));
 	}
 
 	/* ===================== CIRCLE ===================== */
@@ -213,7 +230,7 @@ export const progressStyles = () => css`
 	}
 
 	.ml-progress-circle__fill {
-		stroke: var(--ml-progress-circle-fill-color, var(--ml-color-primary));
+		stroke: var(--ml-progress-circle-fill-color, var(--_ml-progress-circle-fill-color, var(--ml-color-primary)));
 		transition: stroke-dashoffset var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
 
@@ -256,25 +273,25 @@ export const progressStyles = () => css`
 	}
 
 	.ml-progress-circle--lg .ml-progress-circle__label {
-		font-size: var(--ml-text-sm);
-		margin-top: var(--ml-space-1);
+		font-size: var(--ml-progress-circle-label-font-size, var(--ml-progress-circle-lg-label-font-size, var(--ml-text-sm)));
+		margin-top: var(--ml-progress-circle-label-margin-top, var(--ml-progress-circle-lg-label-margin-top, var(--ml-space-1)));
 	}
 
 	/* Circle color variants */
 	.ml-progress-circle--primary .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-primary);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress-circle--success .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-success);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress-circle--warning .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-warning);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress-circle--error .ml-progress-circle__fill {
-		--ml-progress-circle-fill-color: var(--ml-color-error);
+		--_ml-progress-circle-fill-color: var(--ml-progress-circle-error-fill-color, var(--ml-color-error));
 	}
 
 	/* ===================== HALF CIRCLE ===================== */
@@ -295,7 +312,7 @@ export const progressStyles = () => css`
 	}
 
 	.ml-progress-half__fill {
-		stroke: var(--ml-progress-half-fill-color, var(--ml-color-primary));
+		stroke: var(--ml-progress-half-fill-color, var(--_ml-progress-half-fill-color, var(--ml-color-primary)));
 		transition: stroke-dashoffset var(--ml-progress-transition-duration, var(--ml-duration-300)) var(--ml-progress-transition-easing, var(--ml-ease-out));
 	}
 
@@ -339,23 +356,23 @@ export const progressStyles = () => css`
 	}
 
 	.ml-progress-half--lg .ml-progress-half__label {
-		font-size: var(--ml-text-sm);
+		font-size: var(--ml-progress-half-label-font-size, var(--ml-progress-half-lg-label-font-size, var(--ml-text-sm)));
 	}
 
 	/* Half circle color variants */
 	.ml-progress-half--primary .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-primary);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-primary-fill-color, var(--ml-color-primary));
 	}
 
 	.ml-progress-half--success .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-success);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-success-fill-color, var(--ml-color-success));
 	}
 
 	.ml-progress-half--warning .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-warning);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-warning-fill-color, var(--ml-color-warning));
 	}
 
 	.ml-progress-half--error .ml-progress-half__fill {
-		--ml-progress-half-fill-color: var(--ml-color-error);
+		--_ml-progress-half-fill-color: var(--ml-progress-half-error-fill-color, var(--ml-color-error));
 	}
 `;

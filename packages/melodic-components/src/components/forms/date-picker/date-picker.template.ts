@@ -3,7 +3,7 @@ import type { DatePickerComponent } from './date-picker.component.js';
 
 export function datePickerTemplate(c: DatePickerComponent) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-date-picker': true,
 			[`ml-date-picker--${c.size}`]: true,
 			'ml-date-picker--error': !!c.error,
@@ -11,15 +11,16 @@ export function datePickerTemplate(c: DatePickerComponent) {
 			'ml-date-picker--open': c.isOpen
 		})}>
 			${when(!!c.label, () => html`
-				<label id="label" class="ml-date-picker__label">
+				<label id="label" part="label" class="ml-date-picker__label">
 					${c.label}
-					${when(c.required, () => html`<span class="ml-date-picker__required">*</span>`)}
+					${when(c.required, () => html`<span part="required" class="ml-date-picker__required">*</span>`)}
 				</label>
 			`)}
 
-			<div class="ml-date-picker__trigger">
+			<div part="trigger" class="ml-date-picker__trigger">
 				<input
 					type="text"
+					part="input"
 					class="ml-date-picker__input"
 					.value=${c.displayValue}
 					placeholder=${c.placeholder}
@@ -38,17 +39,18 @@ export function datePickerTemplate(c: DatePickerComponent) {
 				/>
 				<button
 					type="button"
+					part="calendar-btn"
 					class="ml-date-picker__calendar-btn"
 					?disabled=${c.disabled}
 					aria-label="Open calendar"
 					tabindex="-1"
 					@click=${c.toggleCalendar}
 				>
-					<ml-icon icon="calendar-blank" size="sm" class="ml-date-picker__icon"></ml-icon>
+					<ml-icon icon="calendar-blank" size="sm" part="icon" class="ml-date-picker__icon"></ml-icon>
 				</button>
 			</div>
 
-			<div class="ml-date-picker__popover" popover="auto">
+			<div part="popover" class="ml-date-picker__popover" popover="auto">
 				<ml-calendar
 					value=${c.value}
 					min=${c.min}
@@ -63,8 +65,8 @@ export function datePickerTemplate(c: DatePickerComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span id="error" class="ml-date-picker__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" part="error" class="ml-date-picker__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-date-picker__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

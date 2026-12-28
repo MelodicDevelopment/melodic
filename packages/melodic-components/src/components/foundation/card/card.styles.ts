@@ -32,25 +32,31 @@ export const cardStyles = () => css`
 	 * Transition
 	 * --ml-card-transition-duration: var(--ml-duration-200)
 	 * --ml-card-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-card-shadow: none (default and elevated variants: see below)
+	 * --ml-card-default-shadow: var(--ml-shadow-xs)
+	 * --ml-card-elevated-border-color: var(--ml-color-border-muted)
+	 * --ml-card-elevated-shadow: var(--ml-shadow-md)
+	 * --ml-card-filled-bg: var(--ml-color-surface-raised)
+	 * --ml-card-filled-border-color: transparent
 	 */
 
 	:host {
 		display: block;
-
-		/* Shadow */
-		--ml-card-shadow: none;
 	}
 
 	.ml-card {
 		background-color: var(--ml-card-bg, var(--ml-color-surface));
 		border-radius: var(--ml-card-border-radius, var(--ml-radius-lg));
+		box-shadow: var(--ml-card-shadow, none);
 		overflow: hidden;
 		height: 100%;
 	}
 
 	.ml-card--default {
 		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-border-color, var(--ml-color-border));
-		box-shadow: var(--ml-shadow-xs);
+		box-shadow: var(--ml-card-shadow, var(--ml-card-default-shadow, var(--ml-shadow-xs)));
 	}
 
 	.ml-card--outlined {
@@ -58,13 +64,13 @@ export const cardStyles = () => css`
 	}
 
 	.ml-card--elevated {
-		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-color-border-muted);
-		box-shadow: var(--ml-shadow-md);
+		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-border-color, var(--ml-card-elevated-border-color, var(--ml-color-border-muted)));
+		box-shadow: var(--ml-card-shadow, var(--ml-card-elevated-shadow, var(--ml-shadow-md)));
 	}
 
 	.ml-card--filled {
-		background-color: var(--ml-color-surface-raised);
-		border: var(--ml-card-border-width, var(--ml-border)) solid transparent;
+		background-color: var(--ml-card-bg, var(--ml-card-filled-bg, var(--ml-color-surface-raised)));
+		border: var(--ml-card-border-width, var(--ml-border)) solid var(--ml-card-filled-border-color, transparent);
 	}
 
 	.ml-card--hoverable {

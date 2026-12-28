@@ -12,36 +12,37 @@ export function pageHeaderTemplate(c: PageHeaderComponent) {
 
 	return html`
 		<header
+			part="base"
 			class=${classMap({
 				'ml-page-header': true,
 				[`ml-page-header--${c.variant}`]: true,
 				'ml-page-header--divider': c.divider
 			})}
 		>
-			<div class=${classMap({
+			<div part="breadcrumb" class=${classMap({
 				'ml-page-header__breadcrumb': true,
 				'ml-page-header__section--empty': !c.hasBreadcrumb
 			})}>
 				<slot name="breadcrumb"></slot>
 			</div>
 
-			<div class="ml-page-header__main">
-				<div class="ml-page-header__content">
-					<div class=${classMap({
+			<div part="main" class="ml-page-header__main">
+				<div part="content" class="ml-page-header__content">
+					<div part="title" class=${classMap({
 						'ml-page-header__title': true,
 						'ml-page-header__section--empty': !hasTitle
 					})}>
 						<slot name="title">${when(!!c.headerTitle, () => html`<h1>${c.headerTitle}</h1>`)}</slot>
 					</div>
 
-					<div class=${classMap({
+					<div part="description" class=${classMap({
 						'ml-page-header__description': true,
 						'ml-page-header__section--empty': !hasDescription
 					})}>
 						<slot name="description">${when(!!c.description, () => html`<p>${c.description}</p>`)}</slot>
 					</div>
 
-					<div class=${classMap({
+					<div part="meta" class=${classMap({
 						'ml-page-header__meta': true,
 						'ml-page-header__section--empty': !c.hasMeta
 					})}>
@@ -49,7 +50,7 @@ export function pageHeaderTemplate(c: PageHeaderComponent) {
 					</div>
 				</div>
 
-				<div class=${classMap({
+				<div part="actions" class=${classMap({
 					'ml-page-header__actions': true,
 					'ml-page-header__section--empty': !c.hasActions
 				})}>
@@ -57,7 +58,7 @@ export function pageHeaderTemplate(c: PageHeaderComponent) {
 				</div>
 			</div>
 
-			<div class=${classMap({
+			<div part="tabs" class=${classMap({
 				'ml-page-header__tabs': true,
 				'ml-page-header__section--empty': !c.hasTabs
 			})}>

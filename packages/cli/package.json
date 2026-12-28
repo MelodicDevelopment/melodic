@@ -1,6 +1,6 @@
 {
 	"name": "@melodicdev/cli",
-	"version": "4.1.1",
+	"version": "4.2.0",
 	"description": "Scaffolding and code generation for Melodic apps and monorepos.",
 	"license": "MIT",
 	"repository": {

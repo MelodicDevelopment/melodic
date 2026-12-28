@@ -3,7 +3,7 @@ import type { StackComponent } from './stack.component.js';
 
 export function stackTemplate(c: StackComponent) {
 	return html`
-		<div class="ml-stack" style=${styleMap(c.getStyles())}>
+		<div part="base" class="ml-stack" style=${styleMap(c.getStyles())}>
 			<slot></slot>
 		</div>
 	`;

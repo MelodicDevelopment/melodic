@@ -7,7 +7,7 @@ import { renderDayView } from './calendar-view-day.template.js';
 
 export function calendarViewTemplate(c: CalendarViewComponent) {
 	return html`
-		<div class="ml-cv">
+		<div part="base" class="ml-cv">
 			${renderHeader(c)}
 			${when(c.view === 'month', () => renderMonthView(c))}
 			${when(c.view === 'week', () => renderWeekView(c))}

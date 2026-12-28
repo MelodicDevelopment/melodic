@@ -5,6 +5,7 @@ import type { AutocompleteOption } from './autocomplete.types.js';
 export function autocompleteTemplate(c: AutocompleteComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-autocomplete': true,
 				[`ml-autocomplete--${c.size}`]: true,
@@ -18,15 +19,16 @@ export function autocompleteTemplate(c: AutocompleteComponent) {
 			${when(
 				!!c.label,
 				() => html`
-					<label class="ml-autocomplete__label">
+					<label part="label" class="ml-autocomplete__label">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-autocomplete__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-autocomplete__required">*</span>`)}
 					</label>
 				`
 			)}
 
-			<div class="ml-autocomplete__control">
+			<div part="control" class="ml-autocomplete__control">
 				<div
+					part="trigger"
 					class="ml-autocomplete__trigger"
 					@click=${c.handleInputClick}
 				>
@@ -39,6 +41,7 @@ export function autocompleteTemplate(c: AutocompleteComponent) {
 
 				<div
 					id=${c.listboxId}
+					part="dropdown"
 					class="ml-autocomplete__dropdown"
 					role="listbox"
 					popover="manual"
@@ -55,18 +58,18 @@ export function autocompleteTemplate(c: AutocompleteComponent) {
 								(option, index) => renderOption(c, option, index)
 							)
 						: c.loading
-							? html`<div class="ml-autocomplete__loading">
+							? html`<div part="loading" class="ml-autocomplete__loading">
 								<ml-spinner size="sm"></ml-spinner>
 								<span>Searching...</span>
 							</div>`
-							: html`<div class="ml-autocomplete__empty">No results found</div>`}
+							: html`<div part="empty" class="ml-autocomplete__empty">No results found</div>`}
 				</div>
 			</div>
 
 			${when(
 				!!c.error,
-				() => html`<span id=${c.errorId} class="ml-autocomplete__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id=${c.hintId} class="ml-autocomplete__hint">${c.hint}</span>`)}`
+				() => html`<span id=${c.errorId} part="error" class="ml-autocomplete__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id=${c.hintId} part="hint" class="ml-autocomplete__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;
@@ -76,8 +79,9 @@ function renderSingleValue(c: AutocompleteComponent) {
 	const showClear = !c.multiple && c.hasValue && !c.disabled;
 
 	return html`
-		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" part="search-icon" class="ml-autocomplete__search-icon"></ml-icon>`)}
 		<input
+			part="input"
 			class="ml-autocomplete__input"
 			type="text"
 			role="combobox"
@@ -101,7 +105,7 @@ function renderSingleValue(c: AutocompleteComponent) {
 		${when(
 			showClear,
 			() => html`
-				<button type="button" class="ml-autocomplete__clear" aria-label="Clear selection" @click=${c.handleClear}>
+				<button type="button" part="clear" class="ml-autocomplete__clear" aria-label="Clear selection" @click=${c.handleClear}>
 					<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 				</button>
 			`
@@ -111,18 +115,18 @@ function renderSingleValue(c: AutocompleteComponent) {
 
 function renderMultiValue(c: AutocompleteComponent) {
 	return html`
-		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" class="ml-autocomplete__search-icon"></ml-icon>`)}
-		<span class="ml-autocomplete__tags">
+		${when(c.showIcon, () => html`<ml-icon icon="magnifying-glass" size="sm" format="regular" part="search-icon" class="ml-autocomplete__search-icon"></ml-icon>`)}
+		<span part="tags" class="ml-autocomplete__tags">
 			${repeat(
 				c.selectedOptions,
 				(option) => option.value,
 				(option) => html`
-					<span class="ml-autocomplete__tag">
+					<span part="tag" class="ml-autocomplete__tag">
 						${option.avatarUrl
-							? html`<img class="ml-autocomplete__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`
+							? html`<img part="tag-avatar" class="ml-autocomplete__tag-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`
 							: html``}
-						<span class="ml-autocomplete__tag-label">${option.label}</span>
-						<button type="button" class="ml-autocomplete__tag-remove" aria-label="Remove ${option.label}" @click=${(event: Event) => c.handleTagRemove(event, option.value)}>
+						<span part="tag-label" class="ml-autocomplete__tag-label">${option.label}</span>
+						<button type="button" part="tag-remove" class="ml-autocomplete__tag-remove" aria-label="Remove ${option.label}" @click=${(event: Event) => c.handleTagRemove(event, option.value)}>
 							<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 						</button>
 					</span>
@@ -130,6 +134,7 @@ function renderMultiValue(c: AutocompleteComponent) {
 			)}
 		</span>
 		<input
+			part="input"
 			class="ml-autocomplete__input"
 			type="text"
 			role="combobox"
@@ -160,6 +165,7 @@ function renderOption(c: AutocompleteComponent, option: AutocompleteOption, inde
 	return html`
 		<div
 			id=${c.optionId(index)}
+			part="option"
 			class=${classMap({
 				'ml-autocomplete__option': true,
 				'ml-autocomplete__option--selected': isSelected,
@@ -171,13 +177,13 @@ function renderOption(c: AutocompleteComponent, option: AutocompleteOption, inde
 			aria-disabled=${option.disabled || false}
 			@click=${(e: Event) => c.handleOptionClick(e, option)}
 		>
-			${when(!!option.avatarUrl, () => html`<img class="ml-autocomplete__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
-			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" class="ml-autocomplete__option-icon"></ml-icon>`)}
-			<span class="ml-autocomplete__option-content">
-				<span class="ml-autocomplete__option-label">${option.label}</span>
-				${when(!!option.subtitle, () => html`<span class="ml-autocomplete__option-subtitle">${option.subtitle}</span>`)}
+			${when(!!option.avatarUrl, () => html`<img part="option-avatar" class="ml-autocomplete__option-avatar" src="${option.avatarUrl}" alt="${option.avatarAlt || option.label}" />`)}
+			${when(!option.avatarUrl && !!option.icon, () => html`<ml-icon icon="${option.icon}" size="sm" part="option-icon" class="ml-autocomplete__option-icon"></ml-icon>`)}
+			<span part="option-content" class="ml-autocomplete__option-content">
+				<span part="option-label" class="ml-autocomplete__option-label">${option.label}</span>
+				${when(!!option.subtitle, () => html`<span part="option-subtitle" class="ml-autocomplete__option-subtitle">${option.subtitle}</span>`)}
 			</span>
-			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" class="ml-autocomplete__option-check"></ml-icon>`)}
+			${when(isSelected, () => html`<ml-icon icon="check" size="sm" format="regular" part="option-check" class="ml-autocomplete__option-check"></ml-icon>`)}
 		</div>
 	`;
 }

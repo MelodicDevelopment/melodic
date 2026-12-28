@@ -1,6 +1,6 @@
 # Melodic Components Library — Complete Reference
 
-> Reference for `@melodicdev/components`, checked against source. It reflects 4.1.0. Covers every component, prop, event, slot and design token, plus the key CSS custom properties of each component — the complete token list for a component is the comment block at the top of its styles source file.
+> Reference for `@melodicdev/components`, checked against source. It reflects 4.3.0. Covers every component, prop, event, slot and design token, plus the key CSS custom properties of each component — the complete token list for a component is the comment block at the top of its styles source file.
 
 ---
 
@@ -828,9 +828,12 @@ ml-button.cta {
 }
 ```
 
-Two limits apply to both paths:
+A component token applies to every variant and size. Variants and sizes also have their own tokens (`--ml-button-secondary-bg`, `--ml-button-sm-height`), used when the component token is not set. Hover, active and focus have separate tokens, so set `--ml-button-hover-bg` along with `--ml-button-bg`.
 
-- Variant and size modifiers reassign tokens on the component's inner element (`.ml-button--secondary { --ml-button-bg: … }`), so those specific tokens cannot be overridden from outside. Where the default variant or size has a modifier class too, the token is never overridable: `ml-button` (colors, and height / padding / font size), `ml-badge` (background, border color, text color, padding, font size), `ml-progress` (fill colors), `ml-checkbox` / `ml-radio` / `ml-toggle` (box, circle and track sizes), `ml-spinner` (size). Use the global tokens the modifier references instead, scoped to the element — `ml-button.cta { --ml-color-primary: #c9a84c; }` — or the per-variant global tokens (`--ml-badge-primary-bg`, …).
+For anything without a token, use `::part()`: `ml-button::part(base) { text-transform: uppercase; }`. The parts of every component, and how global `melodic-styles` rules interact with component styles, are in `packages/melodic-components/docs/styling.md`.
+
+One limit applies:
+
 - A few tokens are read by the component's JavaScript rather than by a rule and stay declared on `:host`: `--ml-drawer-transition-duration`, `--ml-drawer-transition-easing` and `--ml-app-shell-mobile-breakpoint`. Set those with an element selector.
 
 Each component's available custom properties and their defaults are listed in the comment block at the top of its styles source file. See the individual component sections below for key properties.

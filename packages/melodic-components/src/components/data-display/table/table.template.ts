@@ -5,7 +5,7 @@ import { renderCell } from '../table-core/index.js';
 
 export function tableTemplate(c: TableComponent) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-table': true,
 			[`ml-table--${c.size}`]: true,
 			'ml-table--striped': c.striped,
@@ -16,23 +16,24 @@ export function tableTemplate(c: TableComponent) {
 			'ml-table--loading': c.loading
 		})}>
 			${when(!!c.tableTitle || !!c.description, () => html`
-				<div class="ml-table__header">
-					<div class="ml-table__header-text">
-						${when(!!c.tableTitle, () => html`<h3 class="ml-table__title">${c.tableTitle}</h3>`)}
-						${when(!!c.description, () => html`<p class="ml-table__description">${c.description}</p>`)}
+				<div part="header" class="ml-table__header">
+					<div part="header-text" class="ml-table__header-text">
+						${when(!!c.tableTitle, () => html`<h3 part="title" class="ml-table__title">${c.tableTitle}</h3>`)}
+						${when(!!c.description, () => html`<p part="description" class="ml-table__description">${c.description}</p>`)}
 					</div>
 					<slot name="header-actions"></slot>
 				</div>
 			`)}
 
-			<div class="ml-table__wrapper">
+			<div part="wrapper" class="ml-table__wrapper">
 				<table aria-rowcount=${c.virtual ? c.sortedRows.length + 1 : undefined} aria-busy=${c.loading ? 'true' : undefined}>
 					<thead>
 						<tr aria-rowindex=${c.virtual ? 1 : undefined}>
 							${when(c.selectable, () => html`
-								<th class="ml-table__check-cell">
+								<th part="check-cell" class="ml-table__check-cell">
 									<input
 										type="checkbox"
+										part="checkbox"
 										class="ml-table__checkbox"
 										.checked=${c.allSelected}
 										.indeterminate=${c.someSelected}
@@ -57,10 +58,10 @@ export function tableTemplate(c: TableComponent) {
 									@keydown=${(e: KeyboardEvent) => c.handleHeaderKeyDown(col, e)}
 									aria-sort=${col.sortable ? (c.sortKey === col.key ? (c.sortDirection === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
 								>
-									<span class="ml-table__th-content">
+									<span part="th-content" class="ml-table__th-content">
 										${col.label}
 										${when(!!col.sortable, () => html`
-											<span class="ml-table__sort-icon">
+											<span part="sort-icon" class="ml-table__sort-icon">
 												${c.sortKey === col.key
 													? (c.sortDirection === 'asc'
 														? html`<ml-icon icon="caret-up" size="xs"></ml-icon>`
@@ -76,7 +77,7 @@ export function tableTemplate(c: TableComponent) {
 					</thead>
 					<tbody>
 						${when(c.virtual && c.topSpacerHeight > 0, () => html`
-							<tr class="ml-table__spacer" aria-hidden="true">
+							<tr part="spacer" class="ml-table__spacer" aria-hidden="true">
 								<td colspan="${c.colCount}" style="height: ${c.topSpacerHeight}px"></td>
 							</tr>
 						`)}
@@ -95,9 +96,10 @@ export function tableTemplate(c: TableComponent) {
 									@keydown=${(e: KeyboardEvent) => c.handleRowKeyDown(row, absoluteIndex, e)}
 								>
 									${when(c.selectable, () => html`
-										<td class="ml-table__check-cell">
+										<td part="check-cell" class="ml-table__check-cell">
 											<input
 												type="checkbox"
+												part="checkbox"
 												class="ml-table__checkbox"
 												.checked=${c.isRowSelected(absoluteIndex)}
 												@change=${(e: Event) => c.handleSelectRow(absoluteIndex, e)}
@@ -121,26 +123,26 @@ export function tableTemplate(c: TableComponent) {
 							`;
 						})}
 						${when(c.virtual && c.bottomSpacerHeight > 0, () => html`
-							<tr class="ml-table__spacer" aria-hidden="true">
+							<tr part="spacer" class="ml-table__spacer" aria-hidden="true">
 								<td colspan="${c.colCount}" style="height: ${c.bottomSpacerHeight}px"></td>
 							</tr>
 						`)}
 					</tbody>
 				</table>
-				<div class="ml-table__state" role="status">
-					<div class=${classMap({
+				<div part="state" class="ml-table__state" role="status">
+					<div part="loading" class=${classMap({
 						'ml-table__loading': true,
 						'ml-table__state--hidden': !c.loading,
 						'ml-table__state--sr-only': c.loading && c.sortedRows.length > 0
 					})}><slot name="loading">${c.loadingText}</slot></div>
-					<div class=${classMap({
+					<div part="empty" class=${classMap({
 						'ml-table__empty': true,
 						'ml-table__state--hidden': !c.showEmpty
 					})}><slot name="empty">${c.emptyText}</slot></div>
 				</div>
 			</div>
 
-			<div class=${classMap({
+			<div part="footer" class=${classMap({
 				'ml-table__footer': true,
 				'ml-table__footer--visible': c.hasFooter
 			})}>

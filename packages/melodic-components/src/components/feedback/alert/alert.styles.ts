@@ -44,6 +44,12 @@ export const alertStyles = () => css`
 	 * --ml-alert-error-border: var(--ml-color-error-border, var(--ml-color-border))
 	 * --ml-alert-error-text: var(--ml-color-error-text, var(--ml-color-text))
 	 * --ml-alert-error-icon: var(--ml-color-error, var(--ml-color-text-secondary))
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-alert-bg: unset (every variant; falls back to the variant token)
+	 * --ml-alert-border-color: unset (every variant; falls back to the variant token)
+	 * --ml-alert-color: unset (every variant; falls back to the variant token)
+	 * --ml-alert-icon-color: unset (every variant; falls back to the variant token)
 	 */
 
 	:host {
@@ -69,43 +75,43 @@ export const alertStyles = () => css`
 	}
 
 	.ml-alert--info {
-		background-color: var(--ml-alert-info-bg, var(--ml-color-info-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-info-border, var(--ml-color-info-border, var(--ml-color-border)));
-		color: var(--ml-alert-info-text, var(--ml-color-info-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-info-bg, var(--ml-color-info-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-info-border, var(--ml-color-info-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-info-text, var(--ml-color-info-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--info .ml-alert__icon {
-		color: var(--ml-alert-info-icon, var(--ml-color-info, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-info-icon, var(--ml-color-info, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--success {
-		background-color: var(--ml-alert-success-bg, var(--ml-color-success-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-success-border, var(--ml-color-success-border, var(--ml-color-border)));
-		color: var(--ml-alert-success-text, var(--ml-color-success-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-success-bg, var(--ml-color-success-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-success-border, var(--ml-color-success-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-success-text, var(--ml-color-success-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--success .ml-alert__icon {
-		color: var(--ml-alert-success-icon, var(--ml-color-success, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-success-icon, var(--ml-color-success, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--warning {
-		background-color: var(--ml-alert-warning-bg, var(--ml-color-warning-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-warning-border, var(--ml-color-warning-border, var(--ml-color-border)));
-		color: var(--ml-alert-warning-text, var(--ml-color-warning-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-warning-bg, var(--ml-color-warning-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-warning-border, var(--ml-color-warning-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-warning-text, var(--ml-color-warning-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--warning .ml-alert__icon {
-		color: var(--ml-alert-warning-icon, var(--ml-color-warning, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-warning-icon, var(--ml-color-warning, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert--error {
-		background-color: var(--ml-alert-error-bg, var(--ml-color-error-subtle, var(--ml-color-surface-secondary)));
-		border-color: var(--ml-alert-error-border, var(--ml-color-error-border, var(--ml-color-border)));
-		color: var(--ml-alert-error-text, var(--ml-color-error-text, var(--ml-color-text)));
+		background-color: var(--ml-alert-bg, var(--ml-alert-error-bg, var(--ml-color-error-subtle, var(--ml-color-surface-secondary))));
+		border-color: var(--ml-alert-border-color, var(--ml-alert-error-border, var(--ml-color-error-border, var(--ml-color-border))));
+		color: var(--ml-alert-color, var(--ml-alert-error-text, var(--ml-color-error-text, var(--ml-color-text))));
 	}
 
 	.ml-alert--error .ml-alert__icon {
-		color: var(--ml-alert-error-icon, var(--ml-color-error, var(--ml-color-text-secondary)));
+		color: var(--ml-alert-icon-color, var(--ml-alert-error-icon, var(--ml-color-error, var(--ml-color-text-secondary))));
 	}
 
 	.ml-alert__icon {

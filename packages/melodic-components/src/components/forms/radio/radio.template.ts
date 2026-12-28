@@ -4,6 +4,7 @@ import type { RadioComponent } from './radio.component.js';
 export function radioTemplate(c: RadioComponent) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 				'ml-radio': true,
 				[`ml-radio--${c.size}`]: true,
@@ -13,6 +14,7 @@ export function radioTemplate(c: RadioComponent) {
 		>
 			<input
 				type="radio"
+				part="input"
 				class="ml-radio__input"
 				name="${c.name}"
 				value="${c.value}"
@@ -23,11 +25,11 @@ export function radioTemplate(c: RadioComponent) {
 				aria-describedby=${c.hint ? 'hint' : undefined}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-radio__circle">
-				<span class="ml-radio__dot"></span>
+			<span part="circle" class="ml-radio__circle">
+				<span part="dot" class="ml-radio__dot"></span>
 			</span>
-			${when(!!c.label, () => html`<span class="ml-radio__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-radio__label">${c.label}</span>`)}
 		</label>
-		${when(!!c.hint, () => html`<span id="hint" class="ml-radio__hint">${c.hint}</span>`)}
+		${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-radio__hint">${c.hint}</span>`)}
 	`;
 }

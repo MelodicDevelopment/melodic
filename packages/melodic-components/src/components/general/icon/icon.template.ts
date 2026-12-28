@@ -18,5 +18,5 @@ export const iconTemplate = (c: IconComponent) => {
 
 	// aria-hidden: the ligature codepoint is presentational; without it screen
 	// readers announce the raw private-use character.
-	return html`<i class="${className}" aria-hidden="true">${codepoint}</i>`;
+	return html`<i part="base" class="${className}" aria-hidden="true">${codepoint}</i>`;
 };

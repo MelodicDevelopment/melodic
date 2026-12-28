@@ -6,6 +6,7 @@ export function heroSectionTemplate(c: HeroSectionComponent) {
 
 	return html`
 		<section
+			part="base"
 			class=${classMap({
 				'ml-hero': true,
 				[`ml-hero--${c.variant}`]: true,
@@ -13,50 +14,50 @@ export function heroSectionTemplate(c: HeroSectionComponent) {
 				[`ml-hero--bg-${c.background}`]: c.background !== 'none'
 			})}
 		>
-			<div class="ml-hero__container">
-				<div class="ml-hero__content">
+			<div part="container" class="ml-hero__container">
+				<div part="content" class="ml-hero__content">
 					<slot name="eyebrow">
 						${when(false, () => html``)}
 					</slot>
 
 					<slot name="title">
 						${when(!!c.heroTitle, () => html`
-							<h1 class="ml-hero__title">${c.heroTitle}</h1>
+							<h1 part="title" class="ml-hero__title">${c.heroTitle}</h1>
 						`)}
 					</slot>
 
 					<slot name="description">
 						${when(!!c.description, () => html`
-							<p class="ml-hero__description">${c.description}</p>
+							<p part="description" class="ml-hero__description">${c.description}</p>
 						`)}
 					</slot>
 
-					<div class="ml-hero__actions">
+					<div part="actions" class="ml-hero__actions">
 						<slot name="actions"></slot>
 					</div>
 
 					${when(!isSplit, () => html`
-						<div class="ml-hero__social-proof">
+						<div part="social-proof" class="ml-hero__social-proof">
 							<slot name="social-proof"></slot>
 						</div>
 					`)}
 				</div>
 
 				${when(isSplit, () => html`
-					<div class="ml-hero__media">
+					<div part="media" class="ml-hero__media">
 						<slot name="media"></slot>
 					</div>
 				`)}
 
 				${when(!isSplit, () => html`
-					<div class="ml-hero__media ml-hero__media--below">
+					<div part="media" class="ml-hero__media ml-hero__media--below">
 						<slot name="media"></slot>
 					</div>
 				`)}
 			</div>
 
 			${when(isSplit, () => html`
-				<div class="ml-hero__social-proof">
+				<div part="social-proof" class="ml-hero__social-proof">
 					<slot name="social-proof"></slot>
 				</div>
 			`)}

@@ -90,6 +90,14 @@ export const autocompleteStyles = () => css`
 	 * Transition
 	 * --ml-autocomplete-transition-duration: var(--ml-duration-150)
 	 * --ml-autocomplete-transition-easing: var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-autocomplete-sm-padding: var(--ml-space-2) var(--ml-space-3)
+	 * --ml-autocomplete-sm-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-md-padding: var(--ml-space-2-5) var(--ml-space-3-5)
+	 * --ml-autocomplete-md-font-size: var(--ml-text-sm)
+	 * --ml-autocomplete-lg-padding: var(--ml-space-3) var(--ml-space-3-5)
+	 * --ml-autocomplete-lg-font-size: var(--ml-text-base)
 	 */
 
 	:host {
@@ -427,18 +435,18 @@ export const autocompleteStyles = () => css`
 
 	/* Size variants */
 	.ml-autocomplete--sm .ml-autocomplete__trigger {
-		padding: var(--ml-space-2) var(--ml-space-3);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-sm-padding, var(--ml-space-2) var(--ml-space-3)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-sm-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-autocomplete--md .ml-autocomplete__trigger {
-		padding: var(--ml-space-2-5) var(--ml-space-3-5);
-		font-size: var(--ml-text-sm);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-md-padding, var(--ml-space-2-5) var(--ml-space-3-5)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-md-font-size, var(--ml-text-sm)));
 	}
 
 	.ml-autocomplete--lg .ml-autocomplete__trigger {
-		padding: var(--ml-space-3) var(--ml-space-3-5);
-		font-size: var(--ml-text-base);
+		padding: var(--ml-autocomplete-padding, var(--ml-autocomplete-lg-padding, var(--ml-space-3) var(--ml-space-3-5)));
+		font-size: var(--ml-autocomplete-font-size, var(--ml-autocomplete-lg-font-size, var(--ml-text-base)));
 	}
 
 	/* Disabled state */

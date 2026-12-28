@@ -70,6 +70,12 @@ export const stepStyles = () => css`
 	 * --ml-step-desc-font-size: var(--ml-text-xs)
 	 * --ml-step-desc-color: var(--ml-color-text-muted)
 	 * --ml-step-desc-line-height: var(--ml-leading-normal)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-step-primary-color: var(--ml-color-primary)
+	 * --ml-step-success-color: var(--ml-color-success)
+	 * --ml-step-primary-subtle-bg: var(--ml-color-primary-subtle)
+	 * --ml-step-success-subtle-bg: var(--ml-color-success-subtle)
 	 */
 
 	:host {
@@ -207,17 +213,17 @@ export const stepStyles = () => css`
 
 	/* Connector coloring - Completed: both halves colored */
 	.ml-step--completed.ml-step--primary .ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--completed.ml-step--success .ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--completed.ml-step--primary .ml-step--horizontal .ml-step__connector--dotted,
 	.ml-step--completed.ml-step--primary.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -225,8 +231,8 @@ export const stepStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--horizontal .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -234,8 +240,8 @@ export const stepStyles = () => css`
 	.ml-step--completed.ml-step--primary.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -243,8 +249,8 @@ export const stepStyles = () => css`
 	.ml-step--completed.ml-step--success.ml-step--vertical .ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -252,16 +258,16 @@ export const stepStyles = () => css`
 
 	/* Current: before-connector colored, after-connector gray */
 	.ml-step--current.ml-step--primary .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--current.ml-step--success .ml-step__connector-before.ml-step__connector--solid {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--current.ml-step--primary.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -269,8 +275,8 @@ export const stepStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--horizontal .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to right,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -278,8 +284,8 @@ export const stepStyles = () => css`
 	.ml-step--current.ml-step--primary.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-primary) 0,
-			var(--ml-color-primary) 4px,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 0,
+			var(--ml-step-primary-color, var(--ml-color-primary)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -287,8 +293,8 @@ export const stepStyles = () => css`
 	.ml-step--current.ml-step--success.ml-step--vertical .ml-step__connector-before.ml-step__connector--dotted {
 		background-image: repeating-linear-gradient(
 			to bottom,
-			var(--ml-color-success) 0,
-			var(--ml-color-success) 4px,
+			var(--ml-step-success-color, var(--ml-color-success)) 0,
+			var(--ml-step-success-color, var(--ml-color-success)) 4px,
 			transparent 4px,
 			transparent 8px
 		);
@@ -335,29 +341,29 @@ export const stepStyles = () => css`
 
 	/* Numbered - Current (primary) */
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--numbered {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
-		color: var(--ml-color-primary);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 
 	/* Numbered - Current (success) */
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--numbered {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
-		color: var(--ml-color-success);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
+		color: var(--ml-step-success-color, var(--ml-color-success));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 
 	/* Numbered - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
 	/* Numbered - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--numbered {
-		background-color: var(--ml-color-success);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
@@ -388,33 +394,33 @@ export const stepStyles = () => css`
 
 	/* Circles - Current (primary) */
 	.ml-step--current.ml-step--primary .ml-step__indicator-inner--circles {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--primary .ml-step__indicator-dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Circles - Current (success) */
 	.ml-step--current.ml-step--success .ml-step__indicator-inner--circles {
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		background-color: var(--ml-step-upcoming-bg, var(--ml-color-surface));
 	}
 	.ml-step--current.ml-step--success .ml-step__indicator-dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* Circles - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-primary);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-primary-color, var(--ml-color-primary));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
 	/* Circles - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--circles {
-		background-color: var(--ml-color-success);
-		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
+		border: var(--ml-step-indicator-border-width, 2px) solid var(--ml-step-success-color, var(--ml-color-success));
 		color: var(--ml-step-completed-indicator-text, #fff);
 	}
 
@@ -444,16 +450,16 @@ export const stepStyles = () => css`
 
 	/* Icons - Completed (primary) */
 	.ml-step--completed.ml-step--primary .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-primary);
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		border-color: var(--ml-step-primary-color, var(--ml-color-primary));
+		background-color: var(--ml-step-primary-subtle-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Icons - Completed (success) */
 	.ml-step--completed.ml-step--success .ml-step__indicator-inner--icons {
-		border-color: var(--ml-color-success);
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		border-color: var(--ml-step-success-color, var(--ml-color-success));
+		background-color: var(--ml-step-success-subtle-bg, var(--ml-color-success-subtle));
+		color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -476,13 +482,13 @@ export const stepStyles = () => css`
 	/* Bar - Current & Completed (primary) */
 	.ml-step--bar.ml-step--current.ml-step--primary .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--primary .ml-step__bar {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	/* Bar - Current & Completed (success) */
 	.ml-step--bar.ml-step--current.ml-step--success .ml-step__bar,
 	.ml-step--bar.ml-step--completed.ml-step--success .ml-step__bar {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* Bar - Vertical */
@@ -525,16 +531,16 @@ export const stepStyles = () => css`
 	}
 
 	.ml-step--compact.ml-step--current.ml-step--primary .ml-step__dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--compact.ml-step--current.ml-step--success .ml-step__dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 	.ml-step--compact.ml-step--completed.ml-step--primary .ml-step__dot {
-		background-color: var(--ml-color-primary);
+		background-color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 	.ml-step--compact.ml-step--completed.ml-step--success .ml-step__dot {
-		background-color: var(--ml-color-success);
+		background-color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	/* ============================================
@@ -561,11 +567,11 @@ export const stepStyles = () => css`
 	}
 
 	.ml-step--current.ml-step--primary .ml-step__label {
-		color: var(--ml-color-primary);
+		color: var(--ml-step-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-step--current.ml-step--success .ml-step__label {
-		color: var(--ml-color-success);
+		color: var(--ml-step-success-color, var(--ml-color-success));
 	}
 
 	.ml-step__description {

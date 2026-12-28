@@ -9,44 +9,44 @@ function linearTemplate(c: ProgressComponent) {
 	const showFloatingBottom = c.labelPosition === 'floating-bottom' && c.showValue;
 
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-progress': true,
 			[`ml-progress--${c.variant}`]: true,
 			[`ml-progress--${c.size}`]: true,
 			'ml-progress--label-right': showRight
 		})}>
 			${when(showHeader, () => html`
-				<div class="ml-progress__header">
-					${when(!!c.label, () => html`<span class="ml-progress__label">${c.label}</span>`)}
-					${when(c.showValue, () => html`<span class="ml-progress__value">${c.displayValue}</span>`)}
+				<div part="header" class="ml-progress__header">
+					${when(!!c.label, () => html`<span part="label" class="ml-progress__label">${c.label}</span>`)}
+					${when(c.showValue, () => html`<span part="value" class="ml-progress__value">${c.displayValue}</span>`)}
 				</div>
 			`)}
 
-			<div class="ml-progress__bar-row">
-				<div class="ml-progress__track-wrapper">
+			<div part="bar-row" class="ml-progress__bar-row">
+				<div part="track-wrapper" class="ml-progress__track-wrapper">
 					${when(showFloatingTop, () => html`
-						<div class="ml-progress__floating ml-progress__floating--top" style=${styleMap({ left: `${c.percentage}%` })}>
-							<span class="ml-progress__floating-value">${c.displayValue}</span>
-							<span class="ml-progress__floating-arrow ml-progress__floating-arrow--down"></span>
+						<div part="floating" class="ml-progress__floating ml-progress__floating--top" style=${styleMap({ left: `${c.percentage}%` })}>
+							<span part="floating-value" class="ml-progress__floating-value">${c.displayValue}</span>
+							<span part="floating-arrow" class="ml-progress__floating-arrow ml-progress__floating-arrow--down"></span>
 						</div>
 					`)}
 
-					<div class="ml-progress__track" role="progressbar" aria-valuenow=${c.clampedValue} aria-valuemin="0" aria-valuemax=${c.ariaMax} aria-label=${c.label || 'Progress'}>
-						<div class="ml-progress__fill" style=${styleMap({ width: `${c.percentage}%` })}></div>
+					<div part="track" class="ml-progress__track" role="progressbar" aria-valuenow=${c.clampedValue} aria-valuemin="0" aria-valuemax=${c.ariaMax} aria-label=${c.label || 'Progress'}>
+						<div part="fill" class="ml-progress__fill" style=${styleMap({ width: `${c.percentage}%` })}></div>
 					</div>
 
 					${when(showFloatingBottom, () => html`
-						<div class="ml-progress__floating ml-progress__floating--bottom" style=${styleMap({ left: `${c.percentage}%` })}>
-							<span class="ml-progress__floating-arrow ml-progress__floating-arrow--up"></span>
-							<span class="ml-progress__floating-value">${c.displayValue}</span>
+						<div part="floating" class="ml-progress__floating ml-progress__floating--bottom" style=${styleMap({ left: `${c.percentage}%` })}>
+							<span part="floating-arrow" class="ml-progress__floating-arrow ml-progress__floating-arrow--up"></span>
+							<span part="floating-value" class="ml-progress__floating-value">${c.displayValue}</span>
 						</div>
 					`)}
 				</div>
 
-				${when(showRight, () => html`<span class="ml-progress__value">${c.displayValue}</span>`)}
+				${when(showRight, () => html`<span part="value" class="ml-progress__value">${c.displayValue}</span>`)}
 			</div>
 
-			${when(showBottom, () => html`<span class="ml-progress__value ml-progress__value--bottom">${c.displayValue}</span>`)}
+			${when(showBottom, () => html`<span part="value" class="ml-progress__value ml-progress__value--bottom">${c.displayValue}</span>`)}
 		</div>
 	`;
 }
@@ -54,6 +54,7 @@ function linearTemplate(c: ProgressComponent) {
 function circleTemplate(c: ProgressComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-progress-circle': true,
 				[`ml-progress-circle--${c.variant}`]: true,
@@ -69,9 +70,11 @@ function circleTemplate(c: ProgressComponent) {
 				width=${c.svgSize}
 				height=${c.svgSize}
 				viewBox="0 0 ${c.svgSize} ${c.svgSize}"
+				part="svg"
 				class="ml-progress-circle__svg"
 			>
 				<circle
+					part="track"
 					class="ml-progress-circle__track"
 					cx=${c.svgCenter}
 					cy=${c.svgCenter}
@@ -80,6 +83,7 @@ function circleTemplate(c: ProgressComponent) {
 					stroke-width=${c.circleStroke}
 				/>
 				<circle
+					part="fill"
 					class="ml-progress-circle__fill"
 					cx=${c.svgCenter}
 					cy=${c.svgCenter}
@@ -93,9 +97,9 @@ function circleTemplate(c: ProgressComponent) {
 				/>
 			</svg>
 			${when(c.showValue || !!c.label, () => html`
-				<div class="ml-progress-circle__center">
-					${when(c.showValue, () => html`<span class="ml-progress-circle__value">${c.displayValue}</span>`)}
-					${when(!!c.label, () => html`<span class="ml-progress-circle__label">${c.label}</span>`)}
+				<div part="center" class="ml-progress-circle__center">
+					${when(c.showValue, () => html`<span part="value" class="ml-progress-circle__value">${c.displayValue}</span>`)}
+					${when(!!c.label, () => html`<span part="label" class="ml-progress-circle__label">${c.label}</span>`)}
 				</div>
 			`)}
 		</div>
@@ -105,6 +109,7 @@ function circleTemplate(c: ProgressComponent) {
 function halfCircleTemplate(c: ProgressComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-progress-half': true,
 				[`ml-progress-half--${c.variant}`]: true,
@@ -120,9 +125,11 @@ function halfCircleTemplate(c: ProgressComponent) {
 				width=${c.svgSize}
 				height=${c.svgCenter + c.circleStroke}
 				viewBox="0 0 ${c.svgSize} ${c.svgCenter + c.circleStroke}"
+				part="svg"
 				class="ml-progress-half__svg"
 			>
 				<path
+					part="track"
 					class="ml-progress-half__track"
 					d="M ${c.circleStroke} ${c.svgCenter} A ${c.circleRadius} ${c.circleRadius} 0 0 1 ${c.svgSize - c.circleStroke} ${c.svgCenter}"
 					fill="none"
@@ -130,6 +137,7 @@ function halfCircleTemplate(c: ProgressComponent) {
 					stroke-linecap="round"
 				/>
 				<path
+					part="fill"
 					class="ml-progress-half__fill"
 					d="M ${c.circleStroke} ${c.svgCenter} A ${c.circleRadius} ${c.circleRadius} 0 0 1 ${c.svgSize - c.circleStroke} ${c.svgCenter}"
 					fill="none"
@@ -140,9 +148,9 @@ function halfCircleTemplate(c: ProgressComponent) {
 				/>
 			</svg>
 			${when(c.showValue || !!c.label, () => html`
-				<div class="ml-progress-half__center">
-					${when(c.showValue, () => html`<span class="ml-progress-half__value">${c.displayValue}</span>`)}
-					${when(!!c.label, () => html`<span class="ml-progress-half__label">${c.label}</span>`)}
+				<div part="center" class="ml-progress-half__center">
+					${when(c.showValue, () => html`<span part="value" class="ml-progress-half__value">${c.displayValue}</span>`)}
+					${when(!!c.label, () => html`<span part="label" class="ml-progress-half__label">${c.label}</span>`)}
 				</div>
 			`)}
 		</div>

@@ -5,35 +5,35 @@ export function loginPageTemplate(c: LoginPageComponent) {
 	const isSplit = c.variant === 'split';
 
 	const cardContent = html`
-		<div class="ml-auth__logo">
+		<div part="logo" class="ml-auth__logo">
 			<slot name="logo"></slot>
 		</div>
 
-		<div class="ml-auth__header">
+		<div part="header" class="ml-auth__header">
 			<!-- Native slot fallback keeps header-slot presence reactive: content
 			     assigned after mount projects and hides the default title, with no
 			     render-time querySelector snapshot involved. -->
 			<slot name="header">
-				<h1 class="ml-auth__title">${c.pageTitle}</h1>
-				<p class="ml-auth__description">${c.description}</p>
+				<h1 part="title" class="ml-auth__title">${c.pageTitle}</h1>
+				<p part="description" class="ml-auth__description">${c.description}</p>
 			</slot>
 		</div>
 
-		<div class="ml-auth__social">
+		<div part="social" class="ml-auth__social">
 			<slot name="social"></slot>
 		</div>
 
-		<div class="ml-auth__form">
+		<div part="form" class="ml-auth__form">
 			<slot name="form"></slot>
 		</div>
 
-		<div class="ml-auth__footer">
+		<div part="footer" class="ml-auth__footer">
 			<slot name="footer"></slot>
 		</div>
 	`;
 
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-auth': true,
 			'ml-auth--centered': !isSplit,
 			'ml-auth--split': isSplit
@@ -41,19 +41,19 @@ export function loginPageTemplate(c: LoginPageComponent) {
 			${when(
 				isSplit,
 				() => html`
-					<div class="ml-auth__form-side">
-						<div class="ml-auth__card">
+					<div part="form-side" class="ml-auth__form-side">
+						<div part="card" class="ml-auth__card">
 							${cardContent}
 						</div>
 					</div>
-					<div class="ml-auth__brand-side">
-						<div class="ml-auth__brand-content">
+					<div part="brand-side" class="ml-auth__brand-side">
+						<div part="brand-content" class="ml-auth__brand-content">
 							<slot name="brand"></slot>
 						</div>
 					</div>
 				`,
 				() => html`
-					<div class="ml-auth__card">
+					<div part="card" class="ml-auth__card">
 						${cardContent}
 					</div>
 				`

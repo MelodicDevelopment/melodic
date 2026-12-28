@@ -9,6 +9,7 @@ export function stepsTemplate(c: StepsComponent) {
 
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-steps': true,
 				[`ml-steps--${c.variant}`]: true,
@@ -17,6 +18,7 @@ export function stepsTemplate(c: StepsComponent) {
 			})}
 		>
 			<div
+				part="list"
 				class="ml-steps__list"
 				role="tablist"
 				aria-orientation=${c.orientation}
@@ -35,12 +37,12 @@ export function stepsTemplate(c: StepsComponent) {
 			</div>
 
 			${when(isCompact, () => html`
-				<div class="ml-steps__compact-label">
+				<div part="compact-label" class="ml-steps__compact-label">
 					Step ${c.getCurrentStepNumber()} of ${c.getTotalSteps()}
 				</div>
 			`)}
 
-			<div class="ml-steps__panels">
+			<div part="panels" class="ml-steps__panels">
 				<slot></slot>
 			</div>
 		</div>
@@ -57,6 +59,7 @@ function renderConfigStep(c: StepsComponent, step: StepConfig, index: number, is
 
 	return html`
 		<div
+			part="step"
 			class=${classMap({
 				'ml-step': true,
 				[`ml-step--${status}`]: true,
@@ -93,53 +96,53 @@ function renderConfigStep(c: StepsComponent, step: StepConfig, index: number, is
 
 function renderBarStep(_c: StepsComponent, step: StepConfig) {
 	return html`
-		<div class="ml-step__bar"></div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${step.label}</span>
-			${when(!!step.description, () => html`<span class="ml-step__description">${step.description}</span>`)}
+		<div part="bar" class="ml-step__bar"></div>
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${step.label}</span>
+			${when(!!step.description, () => html`<span part="description" class="ml-step__description">${step.description}</span>`)}
 		</div>
 	`;
 }
 
 function renderStandardStep(c: StepsComponent, step: StepConfig, index: number, isFirst: boolean, isLast: boolean, status: string) {
 	return html`
-		<div class="ml-step__track">
-			<div class="ml-step__connector-before ${isFirst ? 'ml-step__connector--hidden' : `ml-step__connector--${c.connector}`}"></div>
-			<div class="ml-step__indicator">
+		<div part="track" class="ml-step__track">
+			<div part="connector-before" class="ml-step__connector-before ${isFirst ? 'ml-step__connector--hidden' : `ml-step__connector--${c.connector}`}"></div>
+			<div part="indicator" class="ml-step__indicator">
 				${renderConfigIndicator(c, step, index, status)}
 			</div>
-			<div class="ml-step__connector-after ${isLast ? 'ml-step__connector--hidden' : `ml-step__connector--${c.connector}`}"></div>
+			<div part="connector-after" class="ml-step__connector-after ${isLast ? 'ml-step__connector--hidden' : `ml-step__connector--${c.connector}`}"></div>
 		</div>
-		<div class="ml-step__content">
-			<span class="ml-step__label">${step.label}</span>
-			${when(!!step.description, () => html`<span class="ml-step__description">${step.description}</span>`)}
+		<div part="content" class="ml-step__content">
+			<span part="label" class="ml-step__label">${step.label}</span>
+			${when(!!step.description, () => html`<span part="description" class="ml-step__description">${step.description}</span>`)}
 		</div>
 	`;
 }
 
 function renderCompactDot(_c: StepsComponent, _status: string) {
-	return html`<div class="ml-step__dot"></div>`;
+	return html`<div part="dot" class="ml-step__dot"></div>`;
 }
 
 function renderConfigIndicator(c: StepsComponent, step: StepConfig, index: number, status: string) {
 	switch (c.variant) {
 		case 'numbered':
 			return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--numbered">
 					${when(status === 'completed', () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
 					${when(status !== 'completed', () => html`<span>${index + 1}</span>`)}
 				</div>
 			`;
 		case 'circles':
 			return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--circles">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--circles">
 					${when(status === 'completed', () => html`<ml-icon icon="check" size="sm"></ml-icon>`)}
-					${when(status !== 'completed', () => html`<div class="ml-step__indicator-dot"></div>`)}
+					${when(status !== 'completed', () => html`<div part="indicator-dot" class="ml-step__indicator-dot"></div>`)}
 				</div>
 			`;
 		case 'icons':
 			return html`
-				<div class="ml-step__indicator-inner ml-step__indicator-inner--icons">
+				<div part="indicator-inner" class="ml-step__indicator-inner ml-step__indicator-inner--icons">
 					<ml-icon icon=${step.icon || 'circle'} size="sm"></ml-icon>
 				</div>
 			`;

@@ -9,6 +9,7 @@ import type { SliderComponent } from './slider.component.js';
 export function sliderTemplate(c: SliderComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-slider': true,
 				[`ml-slider--${c.size}`]: true,
@@ -19,18 +20,19 @@ export function sliderTemplate(c: SliderComponent) {
 			${when(
 				!!c.label || c.showValue,
 				() => html`
-					<div class="ml-slider__header">
-						${when(!!c.label, () => html`<label class="ml-slider__label">${c.label}</label>`)}
-						${when(c.showValue, () => html`<span class="ml-slider__value">${c.value}</span>`)}
+					<div part="header" class="ml-slider__header">
+						${when(!!c.label, () => html`<label part="label" class="ml-slider__label">${c.label}</label>`)}
+						${when(c.showValue, () => html`<span part="value" class="ml-slider__value">${c.value}</span>`)}
 					</div>
 				`
 			)}
 
-			<div class="ml-slider__track-wrapper">
-				<div class="ml-slider__track">
-					<div class="ml-slider__fill" style=${styleMap({ width: c.fillWidth })}></div>
+			<div part="track-wrapper" class="ml-slider__track-wrapper">
+				<div part="track" class="ml-slider__track">
+					<div part="fill" class="ml-slider__fill" style=${styleMap({ width: c.fillWidth })}></div>
 				</div>
 				<input
+					part="input"
 					class="ml-slider__input"
 					type="range"
 					min=${c.min}
@@ -48,8 +50,8 @@ export function sliderTemplate(c: SliderComponent) {
 
 			${when(
 				!!c.error,
-				() => html`<span id="error" class="ml-slider__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-slider__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" part="error" class="ml-slider__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-slider__hint">${c.hint}</span>`)}`
 			)}
 		</div>
 	`;

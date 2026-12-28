@@ -7,17 +7,17 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 	const isCollapsed = c.collapsed;
 
 	const content = html`
-		<div class="ml-sidebar-item__leading">
+		<div part="leading" class="ml-sidebar-item__leading">
 			<slot name="leading">
 				${when(!!c.icon, () => html`<ml-icon icon=${c.icon} size="sm" format=${c.iconFormat || 'regular'}></ml-icon>`)}
 			</slot>
 		</div>
 		${when(!isCollapsed, () => html`
-			<span class="ml-sidebar-item__label">${c.label}</span>
-			<div class="ml-sidebar-item__trailing">
+			<span part="label" class="ml-sidebar-item__label">${c.label}</span>
+			<div part="trailing" class="ml-sidebar-item__trailing">
 				<slot name="trailing">
 					${when(!!c.badge, () => html`
-						<span class=${classMap({
+						<span part="badge" class=${classMap({
 							'ml-sidebar-item__badge': true,
 							[`ml-sidebar-item__badge--${c.badgeColor}`]: true
 						})}>${c.badge}</span>
@@ -26,6 +26,7 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 				</slot>
 				${when(c.hasChildren, () => html`
 					<ml-icon
+						part="chevron"
 						class="ml-sidebar-item__chevron"
 						icon="caret-right"
 						size="xs"
@@ -48,11 +49,12 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 	});
 
 	return html`
-		<div class="ml-sidebar-item" style="--level: ${level}">
+		<div part="base" class="ml-sidebar-item" style="--level: ${level}">
 			${when(
 				!!c.href && !c.hasChildren,
 				() => html`
 					<a
+						part="link"
 						class=${linkClasses}
 						href=${c.disabled ? undefined : c.href}
 						aria-label=${collapsedLabel}
@@ -71,6 +73,7 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 				() => html`
 					<button
 						type="button"
+						part="link"
 						class=${linkClasses}
 						aria-label=${collapsedLabel}
 						aria-current=${c.active ? 'page' : undefined}
@@ -83,7 +86,7 @@ export function sidebarItemTemplate(c: SidebarItemComponent) {
 				`
 			)}
 			${when(c.hasChildren && c.expanded && !isCollapsed, () => html`
-				<div class="ml-sidebar-item__submenu">
+				<div part="submenu" class="ml-sidebar-item__submenu">
 					<slot @slotchange=${c.handleSlotChange}></slot>
 				</div>
 			`)}

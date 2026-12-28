@@ -110,6 +110,17 @@ export const sidebarStyles = () => css`
 	 *
 	 * Chevron transition
 	 * --ml-sidebar-chevron-transition: var(--ml-duration-200) var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-sidebar-badge-primary-bg: var(--ml-color-primary-subtle)
+	 * --ml-sidebar-badge-primary-color: var(--ml-color-primary)
+	 * --ml-sidebar-badge-success-bg: var(--ml-color-success-subtle)
+	 * --ml-sidebar-badge-success-color: var(--ml-color-success)
+	 * --ml-sidebar-badge-warning-bg: var(--ml-color-warning-subtle)
+	 * --ml-sidebar-badge-warning-color: var(--ml-color-warning)
+	 * --ml-sidebar-badge-error-bg: var(--ml-color-error-subtle)
+	 * --ml-sidebar-badge-error-color: var(--ml-color-error)
+	 * --ml-sidebar-slim-width: 64px
 	 */
 
 	:host {
@@ -132,13 +143,13 @@ export const sidebarStyles = () => css`
 
 	/* Slim variant - collapsed (icons only) */
 	.ml-sidebar--slim {
-		--ml-sidebar-width: 64px;
+		width: var(--ml-sidebar-slim-width, 64px);
 		overflow: hidden;
 	}
 
 	/* Slim variant - expanded on hover */
 	.ml-sidebar--slim:not(.ml-sidebar--collapsed) {
-		--ml-sidebar-width: 280px;
+		width: var(--ml-sidebar-width, 280px);
 		box-shadow: var(--ml-sidebar-slim-expanded-shadow, var(--ml-shadow-lg));
 		z-index: 50;
 		position: relative;
@@ -360,23 +371,23 @@ export const sidebarStyles = () => css`
 	}
 
 	.ml-sidebar__item-badge--primary {
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		background-color: var(--ml-sidebar-badge-primary-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-sidebar-badge-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-sidebar__item-badge--success {
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		background-color: var(--ml-sidebar-badge-success-bg, var(--ml-color-success-subtle));
+		color: var(--ml-sidebar-badge-success-color, var(--ml-color-success));
 	}
 
 	.ml-sidebar__item-badge--warning {
-		background-color: var(--ml-color-warning-subtle);
-		color: var(--ml-color-warning);
+		background-color: var(--ml-sidebar-badge-warning-bg, var(--ml-color-warning-subtle));
+		color: var(--ml-sidebar-badge-warning-color, var(--ml-color-warning));
 	}
 
 	.ml-sidebar__item-badge--error {
-		background-color: var(--ml-color-error-subtle);
-		color: var(--ml-color-error);
+		background-color: var(--ml-sidebar-badge-error-bg, var(--ml-color-error-subtle));
+		color: var(--ml-sidebar-badge-error-color, var(--ml-color-error));
 	}
 
 	.ml-sidebar__item-link--active .ml-sidebar__item-badge {

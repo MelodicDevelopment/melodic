@@ -7,19 +7,19 @@ import type { ListItemComponent } from './list-item.component.js';
 // after mount still projects.
 export function listItemTemplate(c: ListItemComponent) {
 	return html`
-		<div class="ml-li">
-			<div class=${classMap({
+		<div part="base" class="ml-li">
+			<div part="leading" class=${classMap({
 				'ml-li__leading': true,
 				'ml-li__leading--hidden': !c.hasLeadingSlot
 			})}>
 				<slot name="leading"></slot>
 			</div>
-			<div class="ml-li__content">
-				${when(!!c.primary, () => html`<span class="ml-li__primary">${c.primary}</span>`)}
-				${when(!!c.secondary, () => html`<span class="ml-li__secondary">${c.secondary}</span>`)}
+			<div part="content" class="ml-li__content">
+				${when(!!c.primary, () => html`<span part="primary" class="ml-li__primary">${c.primary}</span>`)}
+				${when(!!c.secondary, () => html`<span part="secondary" class="ml-li__secondary">${c.secondary}</span>`)}
 				<slot></slot>
 			</div>
-			<div class=${classMap({
+			<div part="trailing" class=${classMap({
 				'ml-li__trailing': true,
 				'ml-li__trailing--hidden': !c.hasTrailingSlot
 			})}>

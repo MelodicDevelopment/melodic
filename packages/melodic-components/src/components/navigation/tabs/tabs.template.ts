@@ -8,6 +8,7 @@ export function tabsTemplate(c: TabsComponent) {
 
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-tabs': true,
 				[`ml-tabs--${c.variant}`]: true,
@@ -16,6 +17,7 @@ export function tabsTemplate(c: TabsComponent) {
 			})}
 		>
 			<div
+				part="list"
 				class="ml-tabs__list"
 				role="tablist"
 				aria-orientation=${c.orientation}
@@ -34,7 +36,7 @@ export function tabsTemplate(c: TabsComponent) {
 					: html`<slot name="tab" @slotchange=${c.handleTabSlotChange}></slot>`}
 			</div>
 
-			<div class="ml-tabs__panels">
+			<div part="panels" class="ml-tabs__panels">
 				<slot></slot>
 			</div>
 		</div>
@@ -48,6 +50,7 @@ function renderTabButton(c: TabsComponent, tab: TabConfig, isTabStop: boolean) {
 		<button
 			type="button"
 			role="tab"
+			part="tab"
 			class=${classMap({
 				'ml-tabs__tab': true,
 				'ml-tabs__tab--active': isActive,
@@ -61,7 +64,7 @@ function renderTabButton(c: TabsComponent, tab: TabConfig, isTabStop: boolean) {
 			@click=${() => c.handleTabClick(tab.value, tab.href)}
 		>
 			${when(!!tab.icon, () => html`<ml-icon icon=${tab.icon} size="sm"></ml-icon>`)}
-			<span class="ml-tabs__tab-label">${tab.label}</span>
+			<span part="tab-label" class="ml-tabs__tab-label">${tab.label}</span>
 		</button>
 	`;
 }

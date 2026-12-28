@@ -40,6 +40,10 @@ export const statCardStyles = () => css`
 	 * --ml-stat-card-trend-down-color: var(--ml-color-error)
 	 *
 	 * --ml-stat-card-min-width: 200px
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-stat-card-value-sans-font: var(--ml-font-sans)
+	 * --ml-stat-card-value-sans-weight: var(--ml-font-bold)
 	 */
 
 	:host {
@@ -98,9 +102,9 @@ export const statCardStyles = () => css`
 	}
 
 	.ml-stat-card__value--sans {
-		font-family: var(--ml-font-sans);
+		font-family: var(--ml-stat-card-value-sans-font, var(--ml-font-sans));
 		font-size: var(--ml-stat-card-value-sans-size, 2rem);
-		font-weight: var(--ml-font-bold);
+		font-weight: var(--ml-stat-card-value-sans-weight, var(--ml-font-bold));
 	}
 
 	.ml-stat-card__trend {

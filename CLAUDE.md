@@ -36,9 +36,9 @@ melodic/
 
 | Package | Version | Description |
 |---------|---------|-------------|
-| `@melodicdev/core` | 4.1.0 | Core framework |
-| `@melodicdev/components` | 4.1.0 | Themeable UI component library |
-| `@melodicdev/cli` | 4.1.1 | CLI scaffolding tool |
+| `@melodicdev/core` | 4.2.0 | Core framework |
+| `@melodicdev/components` | 4.3.0 | Themeable UI component library |
+| `@melodicdev/cli` | 4.2.0 | CLI scaffolding tool |
 
 ## Build Commands
 
@@ -470,7 +470,8 @@ Every component **must** expose component-scoped CSS custom properties for all v
 - Naming: `--ml-{component}-{state?}-{property}` (states: hover, active, focus, disabled, checked)
 - Do NOT declare a token on the plain `:host` block; a test in `packages/melodic-components/tests/components/token-inheritance.test.ts` fails if a rule-read token is. The only exception is a token read by the component's JavaScript instead of a rule (drawer timing, app-shell breakpoint).
 - A token whose default is another component token nests the fallback: `var(--ml-button-hover-border-color, var(--ml-button-hover-bg, var(--ml-color-primary-hover)))`
-- Variants (e.g. primary/secondary) reassign the base `--ml-{component}-*` properties on the variant class; sizes (e.g. sm/md/lg) override them on the size modifier class
+- Variant and size classes must never declare or bypass the public token. They set a private `--_ml-{component}-{property}` from a per-variant token, and the rule reads public, then private, then default: `.ml-button--secondary { --_ml-button-bg: var(--ml-button-secondary-bg, var(--ml-color-surface)); }` with `background-color: var(--ml-button-bg, var(--_ml-button-bg, var(--ml-color-primary)))`
+- Every element with a class in a template also carries `part="…"`: `base` for the outermost, otherwise the BEM element name. List them in `docs/styling.md`
 - Expose `border-width` and `border-color` separately, not the full shorthand
 - Expose transitions as `--ml-{component}-transition-duration` and `--ml-{component}-transition-easing`
 - Do NOT expose structural properties (display, overflow, position, flex-direction)
@@ -543,6 +544,7 @@ Core framework docs in `/docs/`:
 
 Component library docs in `packages/melodic-components/docs/`:
 - `theming.md` - Token system, theme API, dark mode, custom themes
+- `styling.md` - Restyling components: tokens, variant tokens, `::part()` names
 - `utilities.md` - Positioning, accessibility, virtual scroll, style utilities
 - `directives-and-functions.md` - clickOutside, newID, token objects
 - `components/forms.md`
@@ -571,7 +573,7 @@ npm test
 
 - **Directive state caching:** Custom directives should always return state from render functions
 - **Property observation:** The `observe()` method preserves existing getters/setters on component properties
-- **Shadow DOM styling:** All components use Shadow DOM. External styles reach internals only via CSS custom properties (tokens). Override tokens on the host element or a parent selector.
+- **Shadow DOM styling:** All components use Shadow DOM. External styles reach internals via CSS custom properties (tokens) and `::part()`. Override tokens on the host element or a parent selector.
 - **Virtual scroll layout:** When using the `virtual` attribute on `ml-table` or `ml-data-grid`, the parent must have a defined height. The host uses `:host([virtual]) { height: 100% }` so it fills that container via a flex column layout.
 - **`ml-list` virtual scrolling:** `ml-list` uses `<slot>` for composition and cannot support virtual scrolling — use `ml-table` or `ml-data-grid` for large virtualized datasets.
 - **Overlays:** Popover and dropdown use the Popover API + `computePosition`/`autoUpdate` from `utils/positioning/`; tooltip uses the same positioning but is a fixed-position element (`--ml-tooltip-z-index`), not a popover. Import `Placement` type from `../../../types/index.js` in component files.

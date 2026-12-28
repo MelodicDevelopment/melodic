@@ -11,6 +11,7 @@ export function sidebarTemplate(c: SidebarComponent) {
 
 	return html`
 		<aside
+			part="base"
 			class=${classMap({
 				'ml-sidebar': true,
 				[`ml-sidebar--${c.variant}`]: true,
@@ -19,17 +20,17 @@ export function sidebarTemplate(c: SidebarComponent) {
 			role="navigation"
 			@keydown=${c.handleKeyDown}
 		>
-			<div class="ml-sidebar__header">
+			<div part="header" class="ml-sidebar__header">
 				<slot name="header"></slot>
 			</div>
 
 			${when(c.hasSearch && !isCollapsed, () => html`
-				<div class="ml-sidebar__search">
+				<div part="search" class="ml-sidebar__search">
 					<slot name="search"></slot>
 				</div>
 			`)}
 
-			<div class="ml-sidebar__main">
+			<div part="main" class="ml-sidebar__main">
 				${hasNavConfig
 					? repeat(
 							c.navigation,
@@ -39,10 +40,10 @@ export function sidebarTemplate(c: SidebarComponent) {
 					: html`<slot @slotchange=${c.handleDefaultSlotChange}></slot>`}
 			</div>
 
-			<div class="ml-sidebar__footer">
+			<div part="footer" class="ml-sidebar__footer">
 				${hasFooterConfig
 					? html`
-						<div class="ml-sidebar__footer-nav">
+						<div part="footer-nav" class="ml-sidebar__footer-nav">
 							${repeat(
 								c.footerNavigation,
 								(item) => item.value,
@@ -51,19 +52,19 @@ export function sidebarTemplate(c: SidebarComponent) {
 						</div>
 					`
 					: html`
-						<div class="ml-sidebar__footer-nav">
+						<div part="footer-nav" class="ml-sidebar__footer-nav">
 							<slot name="footer-nav"></slot>
 						</div>
 					`}
 
 				${when(c.hasFeature && !isCollapsed, () => html`
-					<div class="ml-sidebar__feature">
+					<div part="feature" class="ml-sidebar__feature">
 						<slot name="feature"></slot>
 					</div>
 				`)}
 
 				${when(c.hasUser, () => html`
-					<div class="ml-sidebar__user">
+					<div part="user" class="ml-sidebar__user">
 						<slot name="user"></slot>
 					</div>
 				`)}
@@ -76,11 +77,11 @@ function renderNavGroup(c: SidebarComponent, group: SidebarNavGroup) {
 	const isCollapsed = c.collapsed;
 
 	return html`
-		<div class="ml-sidebar__group">
+		<div part="group" class="ml-sidebar__group">
 			${when(!!group.label && !isCollapsed, () => html`
-				<span class="ml-sidebar__group-label">${group.label}</span>
+				<span part="group-label" class="ml-sidebar__group-label">${group.label}</span>
 			`)}
-			<div class="ml-sidebar__group-items">
+			<div part="group-items" class="ml-sidebar__group-items">
 				${repeat(
 					group.items,
 					(item) => item.value,
@@ -123,14 +124,14 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 	};
 
 	const content = html`
-		<div class="ml-sidebar__item-leading">
+		<div part="item-leading" class="ml-sidebar__item-leading">
 			${when(!!item.icon, () => html`<ml-icon icon=${item.icon} size="sm"></ml-icon>`)}
 		</div>
 		${when(!isCollapsed, () => html`
-			<span class="ml-sidebar__item-label">${item.label}</span>
-			<div class="ml-sidebar__item-trailing">
+			<span part="item-label" class="ml-sidebar__item-label">${item.label}</span>
+			<div part="item-trailing" class="ml-sidebar__item-trailing">
 				${when(!!item.badge, () => html`
-					<span class=${classMap({
+					<span part="item-badge" class=${classMap({
 						'ml-sidebar__item-badge': true,
 						[`ml-sidebar__item-badge--${item.badgeColor || 'default'}`]: true
 					})}>${item.badge}</span>
@@ -138,6 +139,7 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 				${when(!!item.external, () => html`<ml-icon icon="arrow-square-out" size="xs"></ml-icon>`)}
 				${when(hasChildren, () => html`
 					<ml-icon
+						part="item-chevron"
 						class="ml-sidebar__item-chevron"
 						icon="caret-right"
 						size="xs"
@@ -148,11 +150,12 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 	`;
 
 	return html`
-		<div class="ml-sidebar__item" style="--level: ${level}">
+		<div part="item" class="ml-sidebar__item" style="--level: ${level}">
 			${when(
 				!!item.href && !hasChildren,
 				() => html`
 					<a
+						part="item-link"
 						class=${linkClasses}
 						href=${item.disabled ? undefined : item.href}
 						aria-label=${collapsedLabel}
@@ -171,6 +174,7 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 				() => html`
 					<button
 						type="button"
+						part="item-link"
 						class=${linkClasses}
 						aria-label=${collapsedLabel}
 						aria-current=${isActive ? 'page' : undefined}
@@ -183,7 +187,7 @@ function renderNavItem(c: SidebarComponent, item: SidebarNavItem, level: number)
 				`
 			)}
 			${when(hasChildren && isExpanded && !isCollapsed, () => html`
-				<div class="ml-sidebar__item-submenu">
+				<div part="item-submenu" class="ml-sidebar__item-submenu">
 					${repeat(
 						item.children!,
 						(child) => child.value,

@@ -7,6 +7,7 @@ export function drawerTemplate(c: DrawerComponent) {
 
 	return html`
 		<dialog
+			part="base"
 			class=${classMap({
 				'ml-drawer': true,
 				'ml-drawer--left': side === 'left',
@@ -17,24 +18,24 @@ export function drawerTemplate(c: DrawerComponent) {
 				'ml-drawer--xl': size === 'xl'
 			})}
 		>
-			<div class="ml-drawer__panel">
-				<div class="ml-drawer__header">
-					<div class="ml-drawer__header-content">
+			<div part="panel" class="ml-drawer__panel">
+				<div part="header" class="ml-drawer__header">
+					<div part="header-content" class="ml-drawer__header-content">
 						<slot name="drawer-header"></slot>
 					</div>
 					${when(
 						c.showClose,
 						() => html`
-							<button class="ml-drawer__close" @click=${c.close} aria-label="Close">
+							<button part="close" class="ml-drawer__close" @click=${c.close} aria-label="Close">
 								<ml-icon icon="x" size="sm" format="bold"></ml-icon>
 							</button>
 						`
 					)}
 				</div>
-				<div class="ml-drawer__body">
+				<div part="body" class="ml-drawer__body">
 					<slot></slot>
 				</div>
-				<div class="ml-drawer__footer">
+				<div part="footer" class="ml-drawer__footer">
 					<slot name="drawer-footer"></slot>
 				</div>
 			</div>

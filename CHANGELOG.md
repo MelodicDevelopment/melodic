@@ -1,10 +1,26 @@
 # Changelog
 
-## Unreleased
+## core 4.2.0, components 4.3.0, CLI 4.2.0
 
 A review-driven pass (December 2026) over all three packages; findings and IDs are in
 `docs/REVIEW_2026-12-28.md`. No export, attribute, event, token or CLI command was removed.
 Behaviour changes are listed in `MIGRATION.md`.
+
+### Overriding component styles
+
+- **A component token now applies to every variant and size.** `--ml-button-bg`,
+  `--ml-badge-background`, `--ml-toggle-track-width`, `--ml-input-padding` and others were
+  ignored because variant or size classes overrode them.
+- About 220 tokens for a single variant, size or status, such as `--ml-button-secondary-bg`,
+  `--ml-button-sm-height` and `--ml-steps-success-color`.
+- `--ml-alert-bg`, `-border-color`, `-color` and `-icon-color` apply to every alert variant;
+  `--ml-badge-bg` and `--ml-badge-color` to every badge variant. `--ml-card-shadow` and
+  `--ml-spinner-color`, previously read by nothing, now work.
+- `::part()` on every component. Names are in `packages/melodic-components/docs/styling.md`.
+- `melodic-styles` rules now always win over a component's own rules of equal specificity.
+  Before, that depended on whether the component was created before they loaded (R2).
+
+With no overrides set, every component renders as before.
 
 ### @melodicdev/core
 
@@ -70,7 +86,8 @@ Behaviour changes are listed in `MIGRATION.md`.
 - `ml-data-grid`: `total-rows`, which makes `server-side` paging work.
 - `ml-calendar`, `ml-date-picker`, `ml-date-time-picker`: `locale` and `week-starts-on`.
 - `getFocusableElements` accepts `{ tabbable: true }`.
-- The CDN bundle now includes autocomplete, file-upload, time-picker and date-time-picker.
+- The CDN bundle now includes every component: autocomplete, file-upload, time-picker,
+  date-time-picker, stat-card, profile-card and page-section were missing.
 
 #### Fixed
 

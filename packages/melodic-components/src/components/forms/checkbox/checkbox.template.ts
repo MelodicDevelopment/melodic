@@ -4,6 +4,7 @@ import type { CheckboxComponent } from './checkbox.component.js';
 export function checkboxTemplate(c: CheckboxComponent) {
 	return html`
 		<label
+			part="base"
 			class=${classMap({
 				'ml-checkbox': true,
 				[`ml-checkbox--${c.size}`]: true,
@@ -15,6 +16,7 @@ export function checkboxTemplate(c: CheckboxComponent) {
 		>
 			<input
 				type="checkbox"
+				part="input"
 				class="ml-checkbox__input"
 				name="${c.name}"
 				value="${c.value}"
@@ -26,11 +28,11 @@ export function checkboxTemplate(c: CheckboxComponent) {
 				aria-invalid=${c.error ? 'true' : undefined}
 				@change=${c.handleChange}
 			/>
-			<span class="ml-checkbox__box">
+			<span part="box" class="ml-checkbox__box">
 				${when(
 					c.checked && !c.indeterminate,
 					() => html`
-						<svg class="ml-checkbox__check" viewBox="0 0 12 12" fill="none">
+						<svg part="check" class="ml-checkbox__check" viewBox="0 0 12 12" fill="none">
 							<path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
 					`
@@ -38,18 +40,18 @@ export function checkboxTemplate(c: CheckboxComponent) {
 				${when(
 					c.indeterminate,
 					() => html`
-						<svg class="ml-checkbox__minus" viewBox="0 0 12 12" fill="none">
+						<svg part="minus" class="ml-checkbox__minus" viewBox="0 0 12 12" fill="none">
 							<path d="M2.5 6H9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
 						</svg>
 					`
 				)}
 			</span>
-			${when(!!c.label, () => html`<span class="ml-checkbox__label">${c.label}</span>`)}
+			${when(!!c.label, () => html`<span part="label" class="ml-checkbox__label">${c.label}</span>`)}
 		</label>
 		${when(
 			!!c.error,
-			() => html`<span id="error" class="ml-checkbox__error">${c.error}</span>`,
-			() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`
+			() => html`<span id="error" part="error" class="ml-checkbox__error">${c.error}</span>`,
+			() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-checkbox__hint">${c.hint}</span>`)}`
 		)}
 	`;
 }

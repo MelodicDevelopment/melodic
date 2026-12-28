@@ -180,6 +180,7 @@ applyGlobalStyles(myShadowRoot);
 ```
 
 Notes:
+- Global sheets come **after** the component's own styles, so a global rule wins when specificity is equal, whenever the component was created. A more specific component rule still wins.
 - A `<link>` tag can point at a file under `/src` (minified + cache-busted in Vite builds) or at a public asset like `/styles/global.css` (path is preserved).
 - `<link melodic-styles>` sheets are read through the CSSOM, so the file must be same-origin — a cross-origin stylesheet exposes no `cssRules` and contributes nothing.
 - The `melodic-styles` attribute name is fixed; it is not currently configurable at runtime.

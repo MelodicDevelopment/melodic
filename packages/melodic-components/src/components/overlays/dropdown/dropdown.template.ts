@@ -3,11 +3,12 @@ import type { DropdownComponent } from './dropdown.component.js';
 
 export function dropdownTemplate(c: DropdownComponent) {
 	return html`
-		<div class="ml-dropdown">
-			<div class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
+		<div part="base" class="ml-dropdown">
+			<div part="trigger" class="ml-dropdown__trigger" @pointerdown=${c.handleTriggerPress} @click=${c.handleTriggerClick}>
 				<slot name="trigger"></slot>
 			</div>
 			<div
+				part="menu"
 				class="ml-dropdown__menu"
 				role="menu"
 				popover="auto"
@@ -15,7 +16,7 @@ export function dropdownTemplate(c: DropdownComponent) {
 				<slot></slot>
 				${when(
 					c.arrow,
-					() => html`<div class="ml-dropdown__arrow"></div>`
+					() => html`<div part="arrow" class="ml-dropdown__arrow"></div>`
 				)}
 			</div>
 		</div>

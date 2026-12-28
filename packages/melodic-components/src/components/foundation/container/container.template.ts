@@ -3,7 +3,7 @@ import type { ContainerComponent } from './container.component.js';
 
 export function containerTemplate(c: ContainerComponent) {
 	return html`
-		<div class="ml-container" style=${styleMap(c.getStyles())}>
+		<div part="base" class="ml-container" style=${styleMap(c.getStyles())}>
 			<slot></slot>
 		</div>
 	`;

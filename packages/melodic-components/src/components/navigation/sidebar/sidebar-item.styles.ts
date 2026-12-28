@@ -63,6 +63,16 @@ export const sidebarItemStyles = () => css`
 	 *
 	 * Chevron transition
 	 * --ml-sidebar-item-chevron-transition: var(--ml-duration-200) var(--ml-ease-in-out)
+	 *
+	 * Per variant, size or status (used when the generic token is not set)
+	 * --ml-sidebar-item-badge-primary-bg: var(--ml-color-primary-subtle)
+	 * --ml-sidebar-item-badge-primary-color: var(--ml-color-primary)
+	 * --ml-sidebar-item-badge-success-bg: var(--ml-color-success-subtle)
+	 * --ml-sidebar-item-badge-success-color: var(--ml-color-success)
+	 * --ml-sidebar-item-badge-warning-bg: var(--ml-color-warning-subtle)
+	 * --ml-sidebar-item-badge-warning-color: var(--ml-color-warning)
+	 * --ml-sidebar-item-badge-error-bg: var(--ml-color-error-subtle)
+	 * --ml-sidebar-item-badge-error-color: var(--ml-color-error)
 	 */
 
 	:host {
@@ -190,23 +200,23 @@ export const sidebarItemStyles = () => css`
 	}
 
 	.ml-sidebar-item__badge--primary {
-		background-color: var(--ml-color-primary-subtle);
-		color: var(--ml-color-primary);
+		background-color: var(--ml-sidebar-item-badge-primary-bg, var(--ml-color-primary-subtle));
+		color: var(--ml-sidebar-item-badge-primary-color, var(--ml-color-primary));
 	}
 
 	.ml-sidebar-item__badge--success {
-		background-color: var(--ml-color-success-subtle);
-		color: var(--ml-color-success);
+		background-color: var(--ml-sidebar-item-badge-success-bg, var(--ml-color-success-subtle));
+		color: var(--ml-sidebar-item-badge-success-color, var(--ml-color-success));
 	}
 
 	.ml-sidebar-item__badge--warning {
-		background-color: var(--ml-color-warning-subtle);
-		color: var(--ml-color-warning);
+		background-color: var(--ml-sidebar-item-badge-warning-bg, var(--ml-color-warning-subtle));
+		color: var(--ml-sidebar-item-badge-warning-color, var(--ml-color-warning));
 	}
 
 	.ml-sidebar-item__badge--error {
-		background-color: var(--ml-color-error-subtle);
-		color: var(--ml-color-error);
+		background-color: var(--ml-sidebar-item-badge-error-bg, var(--ml-color-error-subtle));
+		color: var(--ml-sidebar-item-badge-error-color, var(--ml-color-error));
 	}
 
 	.ml-sidebar-item__link--active .ml-sidebar-item__badge {

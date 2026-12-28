@@ -6,16 +6,17 @@ function dayGrid(c: CalendarComponent) {
 	const dayTabStop = c.dayTabStop;
 
 	return html`
-		<div class="ml-calendar__weekdays" role="row">
+		<div part="weekdays" class="ml-calendar__weekdays" role="row">
 			${repeat(c.weekdays, (_: string, index: number) => index, (d: string) => html`
-				<span class="ml-calendar__weekday" role="columnheader">${d}</span>
+				<span part="weekday" class="ml-calendar__weekday" role="columnheader">${d}</span>
 			`)}
 		</div>
 
-		<div class="ml-calendar__grid" @keydown=${c.handleGridKeyDown}>
+		<div part="grid" class="ml-calendar__grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.days, (day: CalendarDay) => day.iso, (day: CalendarDay) => html`
 				<button
 					type="button"
+					part="day"
 					class=${classMap({
 						'ml-calendar__day': true,
 						'ml-calendar__day--other-month': !day.isCurrentMonth,
@@ -30,8 +31,8 @@ function dayGrid(c: CalendarComponent) {
 					aria-label=${c.dayLabel(day)}
 					@click=${() => c.selectDay(day)}
 				>
-					<span class="ml-calendar__day-number">${day.date}</span>
-					${day.isToday ? html`<span class="ml-calendar__today-dot"></span>` : ''}
+					<span part="day-number" class="ml-calendar__day-number">${day.date}</span>
+					${day.isToday ? html`<span part="today-dot" class="ml-calendar__today-dot"></span>` : ''}
 				</button>
 			`)}
 		</div>
@@ -40,10 +41,11 @@ function dayGrid(c: CalendarComponent) {
 
 function monthGrid(c: CalendarComponent) {
 	return html`
-		<div class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
+		<div part="cell-grid" class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.months, (m: CalendarMonth) => m.index, (m: CalendarMonth) => html`
 				<button
 					type="button"
+					part="cell"
 					class=${classMap({
 						'ml-calendar__cell': true,
 						'ml-calendar__cell--selected': m.isSelected,
@@ -66,10 +68,11 @@ function monthGrid(c: CalendarComponent) {
 
 function yearGrid(c: CalendarComponent) {
 	return html`
-		<div class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
+		<div part="cell-grid" class="ml-calendar__cell-grid" @keydown=${c.handleGridKeyDown}>
 			${repeat(c.years, (y: CalendarYear) => y.year, (y: CalendarYear) => html`
 				<button
 					type="button"
+					part="cell"
 					class=${classMap({
 						'ml-calendar__cell': true,
 						'ml-calendar__cell--selected': y.isSelected,
@@ -92,17 +95,17 @@ function yearGrid(c: CalendarComponent) {
 
 export function calendarTemplate(c: CalendarComponent) {
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-calendar': true,
 			[`ml-calendar--view-${c.view}`]: true
 		})} role="grid" aria-label=${c.headerLabel}>
-			<div class="ml-calendar__header">
-				<div class="ml-calendar__nav-group">
-					<button type="button" class="ml-calendar__nav" aria-label="Previous" @click=${c.headerPrevFar}>
+			<div part="header" class="ml-calendar__header">
+				<div part="nav-group" class="ml-calendar__nav-group">
+					<button type="button" part="nav" class="ml-calendar__nav" aria-label="Previous" @click=${c.headerPrevFar}>
 						<ml-icon icon="caret-double-left" size="sm"></ml-icon>
 					</button>
 					${when(c.view === 'day', () => html`
-						<button type="button" class="ml-calendar__nav" aria-label="Previous month" @click=${c.prevMonth}>
+						<button type="button" part="nav" class="ml-calendar__nav" aria-label="Previous month" @click=${c.prevMonth}>
 							<ml-icon icon="caret-left" size="sm"></ml-icon>
 						</button>
 					`)}
@@ -111,9 +114,10 @@ export function calendarTemplate(c: CalendarComponent) {
 				${when(
 					c.view === 'day',
 					() => html`
-						<div class="ml-calendar__title">
+						<div part="title" class="ml-calendar__title">
 							<button
 								type="button"
+								part="title-btn"
 								class="ml-calendar__title-btn"
 								aria-label="Select month"
 								aria-expanded="false"
@@ -121,6 +125,7 @@ export function calendarTemplate(c: CalendarComponent) {
 							>${c.monthLabel}</button>
 							<button
 								type="button"
+								part="title-btn"
 								class="ml-calendar__title-btn"
 								aria-label="Select year"
 								aria-expanded="false"
@@ -131,6 +136,7 @@ export function calendarTemplate(c: CalendarComponent) {
 					() => html`
 						<button
 							type="button"
+							part="title-btn"
 							class="ml-calendar__title-btn ml-calendar__title-btn--wide"
 							aria-label=${c.view === 'month' ? 'Back to day view' : 'Select year'}
 							aria-expanded="true"
@@ -139,13 +145,13 @@ export function calendarTemplate(c: CalendarComponent) {
 					`
 				)}
 
-				<div class="ml-calendar__nav-group">
+				<div part="nav-group" class="ml-calendar__nav-group">
 					${when(c.view === 'day', () => html`
-						<button type="button" class="ml-calendar__nav" aria-label="Next month" @click=${c.nextMonth}>
+						<button type="button" part="nav" class="ml-calendar__nav" aria-label="Next month" @click=${c.nextMonth}>
 							<ml-icon icon="caret-right" size="sm"></ml-icon>
 						</button>
 					`)}
-					<button type="button" class="ml-calendar__nav" aria-label="Next" @click=${c.headerNextFar}>
+					<button type="button" part="nav" class="ml-calendar__nav" aria-label="Next" @click=${c.headerNextFar}>
 						<ml-icon icon="caret-double-right" size="sm"></ml-icon>
 					</button>
 				</div>
@@ -155,8 +161,8 @@ export function calendarTemplate(c: CalendarComponent) {
 			${when(c.view === 'month', () => monthGrid(c))}
 			${when(c.view === 'year', () => yearGrid(c))}
 
-			<div class="ml-calendar__footer">
-				<button type="button" class="ml-calendar__today-btn" @click=${c.goToToday}>Today</button>
+			<div part="footer" class="ml-calendar__footer">
+				<button type="button" part="today-btn" class="ml-calendar__today-btn" @click=${c.goToToday}>Today</button>
 			</div>
 		</div>
 	`;

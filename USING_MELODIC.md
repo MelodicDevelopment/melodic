@@ -4,8 +4,8 @@ The reference for projects that **build on** Melodic. It says which API to reach
 one right way to write each common thing, and the mistakes that cost the most time. It is
 written for developers and for AI coding agents working in a consuming project.
 
-Written against `@melodicdev/core` 4.1.0, `@melodicdev/components` 4.1.0 and
-`@melodicdev/cli` 4.1.1.
+Written against `@melodicdev/core` 4.2.0, `@melodicdev/components` 4.3.0 and
+`@melodicdev/cli` 4.2.0.
 
 **How to reference this file from another project.** Point your project's agent
 instructions (`CLAUDE.md`, `AGENTS.md`, or equivalent) at it:
@@ -498,7 +498,8 @@ share base styles with all your components, mark the stylesheet:
 <link rel="stylesheet" href="/src/styles/global.css" melodic-styles />
 ```
 
-Melodic adopts every `melodic-styles` sheet into each component's shadow root. The tag
+Melodic adopts every `melodic-styles` sheet into each component's shadow root, after
+the component's own styles, so your rule wins when specificity is equal. The tag
 must be in the initial HTML and the file must be same-origin. After changing the tags at
 runtime, call `await refreshGlobalStyles()`.
 
@@ -1079,12 +1080,14 @@ ml-button.cta { --ml-button-font-weight: 700; --ml-button-border-radius: 999px; 
   block at the top of its styles file and in `MELODIC_COMPONENTS.md`.
 - Since 4.0.1 a component token set on **any ancestor** is inherited, including on the
   `:host` of your own wrapper component.
-- Variant and size modifiers reassign some tokens on the component's inner element, and
-  those cannot be overridden from outside. This matters most for `ml-button`: every
-  variant (including the default `primary`) owns the color tokens such as
-  `--ml-button-bg`, and every size owns the sizing tokens. To recolor a button, pick a
-  `variant` or change the global token it points at (`--ml-color-primary`). Each
-  component's section in `MELODIC_COMPONENTS.md` says which tokens are overridable.
+- Since components 4.3.0 a component token applies to **every variant and size**. To change
+  just one, use its own token (`--ml-button-secondary-bg`, `--ml-button-sm-height`). Do not
+  put `--ml-button-bg` on `:root`: it makes all variants look the same.
+- Hover, active and focus have separate tokens: set `--ml-button-hover-bg` along with
+  `--ml-button-bg`.
+- For anything without a token, use `::part()`:
+  `ml-button::part(base) { text-transform: uppercase; }`. See
+  `packages/melodic-components/docs/styling.md` for every component's parts.
 - **Use tokens in your own component styles** (`var(--ml-space-4)`, `var(--ml-color-text)`,
   `var(--ml-radius)`) instead of literal values, so your components follow the theme and
   dark mode.
@@ -1093,7 +1096,7 @@ ml-button.cta { --ml-button-font-weight: 700; --ml-button-border-radius: 999px; 
   logical properties (`margin-inline-start`, `padding-inline`) in your own styles to get
   the same behaviour.
 - Do not try to style a component's internals with descendant selectors. They are in
-  shadow DOM and the selector will never match.
+  shadow DOM and the selector will never match. Use tokens or `::part()`.
 
 ---
 

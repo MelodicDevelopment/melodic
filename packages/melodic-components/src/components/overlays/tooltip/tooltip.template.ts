@@ -3,8 +3,9 @@ import type { TooltipComponent } from './tooltip.component.js';
 
 export function tooltipTemplate(c: TooltipComponent) {
 	return html`
-		<div class="ml-tooltip">
+		<div part="base" class="ml-tooltip">
 			<div
+				part="trigger"
 				class="ml-tooltip__trigger"
 				@mouseenter=${c.show}
 				@mouseleave=${c.hide}
@@ -15,6 +16,7 @@ export function tooltipTemplate(c: TooltipComponent) {
 			</div>
 			<div
 				id=${c.tooltipID}
+				part="content"
 				class=${classMap({
 					'ml-tooltip__content': true,
 					'ml-tooltip__content--visible': c.isVisible
@@ -23,7 +25,7 @@ export function tooltipTemplate(c: TooltipComponent) {
 				aria-hidden=${!c.isVisible}
 			>
 				${c.content}
-				<div class="ml-tooltip__arrow"></div>
+				<div part="arrow" class="ml-tooltip__arrow"></div>
 			</div>
 		</div>
 	`;

@@ -393,6 +393,54 @@ check(
 	true
 );
 
+/** Computed style inside a component, with transitions off so it is the final value. */
+const styleOf = (page, path, property) => page.evaluate(`(() => {
+	const element = q(${path.map((part) => JSON.stringify(part)).join(', ')});
+	element.style.transition = 'none';
+	return getComputedStyle(element)[${JSON.stringify(property)}];
+})()`);
+
+// Each token has to beat the variant or size class that sets the same property.
+for (const [name, body, path, property, expected] of [
+	['component token over a variant', '<ml-button variant="secondary" style="--ml-button-bg: rgb(1, 2, 3)">B</ml-button>', ['ml-button', '.ml-button'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['variant token', '<div style="--ml-button-secondary-bg: rgb(1, 2, 3)"><ml-button variant="secondary">B</ml-button></div>', ['ml-button', '.ml-button'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['component token over a variant token', '<div style="--ml-button-secondary-bg: red"><ml-button variant="secondary" style="--ml-button-bg: rgb(1, 2, 3)">B</ml-button></div>', ['ml-button', '.ml-button'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['inherited size token', '<div style="--ml-button-height: 61px"><ml-button size="sm">B</ml-button></div>', ['ml-button', '.ml-button'], 'height', '61px'],
+	['badge variant', '<ml-badge variant="secondary" style="--ml-badge-secondary-bg: rgb(1, 2, 3)">B</ml-badge>', ['ml-badge', '.ml-badge'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['badge short name', '<ml-badge variant="success" style="--ml-badge-color: rgb(1, 2, 3)">B</ml-badge>', ['ml-badge', '.ml-badge'], 'color', 'rgb(1, 2, 3)'],
+	['alert', '<ml-alert variant="error" style="--ml-alert-bg: rgb(1, 2, 3)">B</ml-alert>', ['ml-alert', '.ml-alert'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['card shadow', '<ml-card variant="elevated" style="--ml-card-shadow: none">B</ml-card>', ['ml-card', '.ml-card'], 'boxShadow', 'none'],
+	['input size', '<ml-input size="lg" style="--ml-input-font-size: 31px"></ml-input>', ['ml-input', '.ml-input__field'], 'fontSize', '31px'],
+	['textarea size', '<ml-textarea size="lg" style="--ml-textarea-font-size: 31px"></ml-textarea>', ['ml-textarea', '.ml-textarea__field'], 'fontSize', '31px'],
+	['circle progress', '<ml-progress shape="circle" variant="success" value="40" style="--ml-progress-circle-success-fill-color: rgb(1, 2, 3)"></ml-progress>', ['ml-progress', '.ml-progress-circle__fill'], 'stroke', 'rgb(1, 2, 3)'],
+	['half-circle progress', '<ml-progress shape="half-circle" value="40" style="--ml-progress-half-fill-color: rgb(1, 2, 3)"></ml-progress>', ['ml-progress', '.ml-progress-half__fill'], 'stroke', 'rgb(1, 2, 3)'],
+	['spinner color', '<ml-spinner style="--ml-spinner-color: rgb(1, 2, 3)"></ml-spinner>', ['ml-spinner', '.spinner__indicator'], 'stroke', 'rgb(1, 2, 3)'],
+	['icon size', '<ml-icon icon="house" size="lg" style="--ml-icon-size: 61px"></ml-icon>', ['ml-icon', 'i'], 'fontSize', '61px'],
+	['checked toggle offset', '<ml-toggle size="lg" checked style="--ml-toggle-thumb-translate: 61px"></ml-toggle>', ['ml-toggle', '.ml-toggle__thumb'], 'transform', 'matrix(1, 0, 0, 1, 61, 0)'],
+	['sans stat value', '<ml-stat-card value="1" value-font="sans" style="--ml-stat-card-value-sans-weight: 300"></ml-stat-card>', ['ml-stat-card', '[part="value"]'], 'fontWeight', '300'],
+	['sidebar item badge', '<ml-sidebar-item label="A" badge="3" badge-color="error" style="--ml-sidebar-item-badge-error-bg: rgb(1, 2, 3)"></ml-sidebar-item>', ['ml-sidebar-item', '.ml-sidebar-item__badge'], 'backgroundColor', 'rgb(1, 2, 3)'],
+	['form-field size', '<ml-form-field size="lg" label="L" style="--ml-form-field-input-font-size: 31px"><input id="slotted"></ml-form-field>', ['#slotted'], 'fontSize', '31px'],
+	['slim sidebar stays collapsed', '<ml-sidebar variant="slim" style="--ml-sidebar-width: 300px"></ml-sidebar>', ['ml-sidebar', '.ml-sidebar'], 'width', '64px'],
+	['::part()', '<style>ml-button::part(base) { letter-spacing: 7px }</style><ml-button>B</ml-button>', ['ml-button', '.ml-button'], 'letterSpacing', '7px']
+]) {
+	check(`Style override: ${name}`, body, (page) => styleOf(page, path, property), expected);
+}
+
+check(
+	'Style override: melodic-styles rules win for components created before and after they load',
+	'<ml-button id="before">B</ml-button>',
+	async (page) => {
+		await page.evaluate(`(async () => {
+			document.head.insertAdjacentHTML('beforeend', '<style melodic-styles>.ml-button { text-align: right }</style>');
+			await M.refreshGlobalStyles();
+			document.body.insertAdjacentHTML('beforeend', '<ml-button id="after">B</ml-button>');
+		})()`);
+		await page.settle(100);
+		return [await styleOf(page, ['#before', '.ml-button'], 'textAlign'), await styleOf(page, ['#after', '.ml-button'], 'textAlign')];
+	},
+	['right', 'right']
+);
+
 const site = mkdtempSync(join(tmpdir(), 'melodic-component-smoke-'));
 writeFileSync(join(site, 'index.html'), PAGE);
 copyFileSync(bundle, join(site, 'bundle.js'));

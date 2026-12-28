@@ -4,6 +4,7 @@ import type { ButtonGroupComponent } from './button-group.component.js';
 export function buttonGroupTemplate(c: ButtonGroupComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-button-group': true,
 				'ml-button-group--disabled': c.disabled,
@@ -15,6 +16,6 @@ export function buttonGroupTemplate(c: ButtonGroupComponent) {
 		>
 			<slot @slotchange=${c.handleSlotChange}></slot>
 		</div>
-		${when(!!c.error, () => html`<span id="error" class="ml-button-group__error">${c.error}</span>`)}
+		${when(!!c.error, () => html`<span id="error" part="error" class="ml-button-group__error">${c.error}</span>`)}
 	`;
 }

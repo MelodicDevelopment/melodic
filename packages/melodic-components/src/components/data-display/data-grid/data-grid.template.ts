@@ -12,7 +12,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 	const pinStyle = (col: DataGridColumn): string => layout.pinStyles.get(col.key) ?? '';
 
 	return html`
-		<div class=${classMap({
+		<div part="base" class=${classMap({
 			'ml-data-grid': true,
 			[`ml-data-grid--${c.size}`]: true,
 			'ml-data-grid--striped': c.striped,
@@ -23,24 +23,25 @@ export function dataGridTemplate(c: DataGridComponent) {
 		})}>
 
 			${when(!!c.gridTitle || !!c.description, () => html`
-				<div class="ml-data-grid__toolbar">
-					<div class="ml-data-grid__toolbar-text">
-						${when(!!c.gridTitle, () => html`<h3 class="ml-data-grid__title">${c.gridTitle}</h3>`)}
-						${when(!!c.description, () => html`<p class="ml-data-grid__description">${c.description}</p>`)}
+				<div part="toolbar" class="ml-data-grid__toolbar">
+					<div part="toolbar-text" class="ml-data-grid__toolbar-text">
+						${when(!!c.gridTitle, () => html`<h3 part="title" class="ml-data-grid__title">${c.gridTitle}</h3>`)}
+						${when(!!c.description, () => html`<p part="description" class="ml-data-grid__description">${c.description}</p>`)}
 					</div>
 					<slot name="toolbar-actions"></slot>
 				</div>
 			`)}
 
-			<div class="ml-data-grid__viewport">
-				<div class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? 'true' : undefined}>
+			<div part="viewport" class="ml-data-grid__viewport">
+				<div part="inner" class="ml-data-grid__inner" style="min-width: ${totalW}px" role="table" aria-rowcount=${c.totalRows + 1} aria-busy=${c.loading ? 'true' : undefined}>
 
 					<!-- Header row -->
-					<div class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
+					<div part="header-row" class="ml-data-grid__header-row" style="grid-template-columns: ${gtc}" role="row" aria-rowindex="1">
 						${when(c.selectable, () => html`
-							<div class="ml-data-grid__th ml-data-grid__check-cell" role="columnheader">
+							<div part="th" class="ml-data-grid__th ml-data-grid__check-cell" role="columnheader">
 								<input
 									type="checkbox"
+									part="checkbox"
 									class="ml-data-grid__checkbox"
 									.checked=${c.allSelected}
 									.indeterminate=${c.someSelected}
@@ -51,6 +52,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 						`)}
 						${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 							<div
+								part="th"
 								class=${classMap({
 									'ml-data-grid__th': true,
 									[`ml-data-grid__th--${col.align ?? 'left'}`]: true,
@@ -79,10 +81,10 @@ export function dataGridTemplate(c: DataGridComponent) {
 									? (c.sortDirection === 'asc' ? 'ascending' : 'descending')
 									: 'none'}
 							>
-								<span class="ml-data-grid__th-content">
+								<span part="th-content" class="ml-data-grid__th-content">
 									${col.label}
 									${when(!!col.sortable, () => html`
-										<span class="ml-data-grid__sort-icon">
+										<span part="sort-icon" class="ml-data-grid__sort-icon">
 											${c.sortKey === col.key
 												? (c.sortDirection === 'asc'
 													? html`<ml-icon icon="caret-up" size="xs"></ml-icon>`
@@ -94,6 +96,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 								</span>
 								${when(col.resizable !== false, () => html`
 									<div
+										part="resize-handle"
 										class="ml-data-grid__resize-handle"
 										@pointerdown=${(e: PointerEvent) => c.handleResizeStart(col.key, e)}
 										@pointermove=${(e: PointerEvent) => c.handleResizeMove(col.key, e)}
@@ -109,12 +112,13 @@ export function dataGridTemplate(c: DataGridComponent) {
 
 					<!-- Filter row -->
 					${when(c.showFilterRow, () => html`
-						<div class="ml-data-grid__filter-row" style="grid-template-columns: ${gtc}" role="row">
+						<div part="filter-row" class="ml-data-grid__filter-row" style="grid-template-columns: ${gtc}" role="row">
 							${when(c.selectable, () => html`
-								<div class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
+								<div part="filter-cell" class="ml-data-grid__filter-cell ml-data-grid__check-cell" role="cell"></div>
 							`)}
 							${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 								<div
+									part="filter-cell"
 									class=${classMap({
 										'ml-data-grid__filter-cell': true,
 										'ml-data-grid__filter-cell--pinned-left': col.pinned === 'left',
@@ -126,6 +130,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 									${when(!!col.filterable, () => html`
 										<input
 											type="text"
+											part="filter-input"
 											class="ml-data-grid__filter-input"
 											placeholder="Filter..."
 											aria-label=${`Filter ${col.label}`}
@@ -140,7 +145,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 
 					<!-- Virtual top spacer -->
 					${when(c.virtual && c.topSpacerHeight > 0, () => html`
-						<div class="ml-data-grid__top-spacer" style="height: ${c.topSpacerHeight}px" aria-hidden="true"></div>
+						<div part="top-spacer" class="ml-data-grid__top-spacer" style="height: ${c.topSpacerHeight}px" aria-hidden="true"></div>
 					`)}
 
 					<!-- Data rows -->
@@ -149,6 +154,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 						(row: Record<string, unknown>, i: number) => c.getRowKey(row, c.startIndex + i),
 						(row: Record<string, unknown>, i: number) => html`
 							<div
+								part="row"
 								class=${classMap({
 									'ml-data-grid__row': true,
 									'ml-data-grid__row--selected': c.isRowSelected(c.startIndex + i),
@@ -162,9 +168,10 @@ export function dataGridTemplate(c: DataGridComponent) {
 								@keydown=${(e: KeyboardEvent) => c.handleRowKeyDown(row, c.startIndex + i, e)}
 							>
 								${when(c.selectable, () => html`
-									<div class="ml-data-grid__td ml-data-grid__check-cell" role="cell">
+									<div part="td" class="ml-data-grid__td ml-data-grid__check-cell" role="cell">
 										<input
 											type="checkbox"
+											part="checkbox"
 											class="ml-data-grid__checkbox"
 											.checked=${c.isRowSelected(c.startIndex + i)}
 											@change=${(e: Event) => c.handleSelectRow(c.startIndex + i, e)}
@@ -175,6 +182,7 @@ export function dataGridTemplate(c: DataGridComponent) {
 								`)}
 								${repeat(layout.columns, (col: DataGridColumn) => col.key, (col: DataGridColumn) => html`
 									<div
+										part="td"
 										class=${classMap({
 											'ml-data-grid__td': true,
 											[`ml-data-grid__td--${col.align ?? 'left'}`]: true,
@@ -195,18 +203,18 @@ export function dataGridTemplate(c: DataGridComponent) {
 
 					<!-- Virtual bottom spacer -->
 					${when(c.virtual && c.bottomSpacerHeight > 0, () => html`
-						<div class="ml-data-grid__bottom-spacer" style="height: ${c.bottomSpacerHeight}px" aria-hidden="true"></div>
+						<div part="bottom-spacer" class="ml-data-grid__bottom-spacer" style="height: ${c.bottomSpacerHeight}px" aria-hidden="true"></div>
 					`)}
 
 				</div>
 
-				<div class="ml-data-grid__state" role="status">
-					<div class=${classMap({
+				<div part="state" class="ml-data-grid__state" role="status">
+					<div part="loading" class=${classMap({
 						'ml-data-grid__loading': true,
 						'ml-data-grid__state--hidden': !c.loading,
 						'ml-data-grid__state--sr-only': c.loading && c.processedRows.length > 0
 					})}><slot name="loading">${c.loadingText}</slot></div>
-					<div class=${classMap({
+					<div part="empty" class=${classMap({
 						'ml-data-grid__empty': true,
 						'ml-data-grid__state--hidden': !c.showEmpty
 					})}><slot name="empty">${c.emptyText}</slot></div>
@@ -214,37 +222,41 @@ export function dataGridTemplate(c: DataGridComponent) {
 			</div>
 
 			<!-- Footer / Pagination -->
-			<div class="ml-data-grid__footer">
-				<span class="ml-data-grid__footer-count">
+			<div part="footer" class="ml-data-grid__footer">
+				<span part="footer-count" class="ml-data-grid__footer-count">
 					${when(
 						c.selectable && c.selectedCount > 0,
 						() => html`${c.selectedCount} of ${c.totalRows} rows selected`,
 						() => html`${c.totalRows} rows`
 					)}
 				</span>
-				<div class="ml-data-grid__footer-pagination">
+				<div part="footer-pagination" class="ml-data-grid__footer-pagination">
 					${when(lastPage > 1, () => html`
-						<span class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
-						<div class="ml-data-grid__page-controls">
+						<span part="page-info" class="ml-data-grid__page-info">Page ${c.currentPage} of ${lastPage}</span>
+						<div part="page-controls" class="ml-data-grid__page-controls">
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
 								@click=${() => c.goToPage(1)}
 								aria-label="First page"
 							><ml-icon icon="caret-double-left" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage === 1}
 								@click=${() => c.goToPage(Math.min(c.currentPage - 1, lastPage))}
 								aria-label="Previous page"
 							><ml-icon icon="caret-left" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(c.currentPage + 1)}
 								aria-label="Next page"
 							><ml-icon icon="caret-right" size="xs"></ml-icon></button>
 							<button
+								part="page-btn"
 								class="ml-data-grid__page-btn"
 								.disabled=${c.currentPage >= lastPage}
 								@click=${() => c.goToPage(lastPage)}

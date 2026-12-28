@@ -4,6 +4,7 @@ import type { RadioCardComponent } from './radio-card.component.js';
 export function radioCardTemplate(c: RadioCardComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-radio-card': true,
 				'ml-radio-card--selected': c.selected,
@@ -16,25 +17,25 @@ export function radioCardTemplate(c: RadioCardComponent) {
 			@click=${c.handleClick}
 			@keydown=${(e: KeyboardEvent) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); c.handleClick(); } }}
 		>
-			<div class="ml-radio-card__radio">
-				<span class="ml-radio-card__circle">
-					<span class="ml-radio-card__dot"></span>
+			<div part="radio" class="ml-radio-card__radio">
+				<span part="circle" class="ml-radio-card__circle">
+					<span part="dot" class="ml-radio-card__dot"></span>
 				</span>
 			</div>
 
-			<div class="ml-radio-card__content">
+			<div part="content" class="ml-radio-card__content">
 				${when(!!c.icon, () => html`
-					<ml-icon icon=${c.icon} size="md" class="ml-radio-card__icon"></ml-icon>
+					<ml-icon icon=${c.icon} size="md" part="icon" class="ml-radio-card__icon"></ml-icon>
 				`)}
-				<div class="ml-radio-card__text">
-					${when(!!c.label, () => html`<span class="ml-radio-card__label">${c.label}</span>`)}
-					${when(!!c.description, () => html`<span class="ml-radio-card__description">${c.description}</span>`)}
+				<div part="text" class="ml-radio-card__text">
+					${when(!!c.label, () => html`<span part="label" class="ml-radio-card__label">${c.label}</span>`)}
+					${when(!!c.description, () => html`<span part="description" class="ml-radio-card__description">${c.description}</span>`)}
 					<slot></slot>
 				</div>
 			</div>
 
 			${when(!!c.detail, () => html`
-				<span class="ml-radio-card__detail">${c.detail}</span>
+				<span part="detail" class="ml-radio-card__detail">${c.detail}</span>
 			`)}
 		</div>
 	`;

@@ -4,6 +4,7 @@ import type { RadioGroupComponent } from './radio-group.component.js';
 export function radioGroupTemplate(c: RadioGroupComponent) {
 	return html`
 		<fieldset
+			part="base"
 			class=${classMap({
 				'ml-radio-group': true,
 				[`ml-radio-group--${c.orientation}`]: true,
@@ -20,21 +21,21 @@ export function radioGroupTemplate(c: RadioGroupComponent) {
 			${when(
 				!!c.label,
 				() => html`
-					<legend id="legend" class="ml-radio-group__legend">
+					<legend id="legend" part="legend" class="ml-radio-group__legend">
 						${c.label}
-						${when(c.required, () => html`<span class="ml-radio-group__required">*</span>`)}
+						${when(c.required, () => html`<span part="required" class="ml-radio-group__required">*</span>`)}
 					</legend>
 				`
 			)}
 
-			<div class="ml-radio-group__options">
+			<div part="options" class="ml-radio-group__options">
 				<slot @slotchange=${c.handleSlotChange}></slot>
 			</div>
 
 			${when(
 				!!c.error,
-				() => html`<span id="error" class="ml-radio-group__error">${c.error}</span>`,
-				() => html`${when(!!c.hint, () => html`<span id="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`
+				() => html`<span id="error" part="error" class="ml-radio-group__error">${c.error}</span>`,
+				() => html`${when(!!c.hint, () => html`<span id="hint" part="hint" class="ml-radio-group__hint">${c.hint}</span>`)}`
 			)}
 		</fieldset>
 	`;

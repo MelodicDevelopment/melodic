@@ -9,6 +9,7 @@ import type { DividerComponent } from './divider.component.js';
 export function dividerTemplate(c: DividerComponent) {
 	return html`
 		<div
+			part="base"
 			class=${classMap({
 				'ml-divider': true,
 				[`ml-divider--${c.orientation}`]: true,
@@ -17,7 +18,7 @@ export function dividerTemplate(c: DividerComponent) {
 			role="separator"
 			aria-orientation=${c.orientation}
 		>
-			<span class="ml-divider__label">
+			<span part="label" class="ml-divider__label">
 				<slot></slot>
 			</span>
 		</div>
